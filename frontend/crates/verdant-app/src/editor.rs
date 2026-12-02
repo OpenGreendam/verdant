@@ -336,6 +336,9 @@ pub struct Editor {
     pub(crate) chrome: crate::view::ChromeViews,
     pub(crate) compiled_roll: gpui::Entity<verdant_pitch_gesture_surface::PitchGestureSurface>,
     pub(crate) compiled_pitch_move: crate::proto_roll::PitchMove,
+    pub(crate) runtime_status: gpui::Entity<verdant_runtime_status::VerdantRuntimeStatus>,
+    pub(crate) runtime_status_theme: std::rc::Rc<std::cell::Cell<Theme>>,
+    pub(crate) runtime_status_subscription: gpui::Subscription,
 
     pub theme: Theme,
     pub tool: Tool,
@@ -530,6 +533,25 @@ impl Editor {
         let point_scroll = gpui::UniformListScrollHandle::new();
         let table_native_scroll = crate::proto_scroll::NativeScroll::new(table_scroll.0.borrow().base_handle.clone());
         let point_native_scroll = crate::proto_scroll::NativeScroll::new(point_scroll.0.borrow().base_handle.clone());
+        let theme = Theme::resolve(window.appearance(), None, &opts.prefs);
+        let runtime_status_theme = std::rc::Rc::new(std::cell::Cell::new(theme));
+        let runtime_status = cx.new(|_| {
+            verdant_runtime_status::VerdantRuntimeStatus::new(
+                verdant_runtime_status::VerdantRuntimeStatusProps {
+                    label: "就绪".into(),
+                    tone: "success".into(),
+                },
+                crate::view::runtime_status_tokens(runtime_status_theme.clone()),
+            )
+        });
+        let runtime_status_subscription = cx.subscribe(
+            &runtime_status,
+            |editor, _source, signal: &verdant_runtime_status::VerdantRuntimeStatusSignal, cx| {
+                if let verdant_runtime_status::VerdantRuntimeStatusSignal::openDockRequest(_) = signal {
+                    editor.open_right_dock(crate::ui_controls::RightDockTab::RenderInserts, cx);
+                }
+            },
+        );
         let mut ed = Editor {
             persistence,
             project_path,
@@ -590,7 +612,10 @@ impl Editor {
             chrome,
             compiled_roll,
             compiled_pitch_move,
-            theme: Theme::resolve(window.appearance(), None, &opts.prefs),
+            runtime_status,
+            runtime_status_theme,
+            runtime_status_subscription,
+            theme,
             tool: Tool::Pointer,
             lane_tool: LaneTool::default(),
             bottom: Bottom::Editor,

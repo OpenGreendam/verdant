@@ -2205,6 +2205,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-verdant-runtime-status"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4924,6 +4932,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "proto-ui-gpui-support"
+version = "0.4.0"
+dependencies = [
+ "gpui",
+]
+
+[[package]]
 name = "psm"
 version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6749,6 +6764,7 @@ dependencies = [
  "generated-gpui-b8f8e244dac0df4f4611d3e51ba13395",
  "generated-gpui-dbb31cd3f3da7e7935e3b34012331e0e",
  "generated-gpui-fbbe0e3ae5af96f49b0a223dd2f8db95",
+ "generated-gpui-verdant-runtime-status",
  "gpui",
  "gpui_platform",
  "proto-ui-gpui-native",

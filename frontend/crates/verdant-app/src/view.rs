@@ -164,6 +164,58 @@ fn cached_view<V: Render>(view: &Entity<V>, style: StyleRefinement, a11y: bool) 
     if a11y { view.clone().into_any_element() } else { view.clone().cached(style).into_any_element() }
 }
 
+pub(crate) fn runtime_status_tokens(theme: std::rc::Rc<std::cell::Cell<Theme>>) -> impl Fn(&str, &mut StyleRefinement) + 'static {
+    move |token, style| {
+        let theme = theme.get();
+        if let Some(suffix) = token.strip_prefix("verdant-runtime-chip") {
+            style.display = Some(gpui::Display::Flex);
+            style.flex_direction = Some(gpui::FlexDirection::Row);
+            style.align_items = Some(gpui::AlignItems::Center);
+            style.gap = gpui::SizeRefinement { width: Some(px(6.0).into()), height: Some(px(0.0).into()) };
+            style.size.height = Some(px(22.0).into());
+            style.padding = gpui::EdgesRefinement {
+                left: Some(px(8.0).into()),
+                right: Some(px(8.0).into()),
+                top: Some(px(3.0).into()),
+                bottom: Some(px(3.0).into()),
+            };
+            style.corner_radii = gpui::CornersRefinement {
+                top_left: Some(px(6.0).into()),
+                top_right: Some(px(6.0).into()),
+                bottom_right: Some(px(6.0).into()),
+                bottom_left: Some(px(6.0).into()),
+            };
+            style.text.font_size = Some(px(11.0).into());
+            style.text.color = Some(theme.text_secondary.into());
+            let background = match suffix {
+                "-success" => mix(theme.control, theme.success, 0.14),
+                "-warning" => mix(theme.control, theme.warning, 0.16),
+                "-error" => mix(theme.control, theme.error, 0.16),
+                "-info" => mix(theme.control, theme.accent, 0.14),
+                _ => theme.control,
+            };
+            style.background = Some(background.into());
+        } else if let Some(suffix) = token.strip_prefix("verdant-runtime-dot") {
+            style.size.width = Some(px(6.0).into());
+            style.size.height = Some(px(6.0).into());
+            style.corner_radii = gpui::CornersRefinement {
+                top_left: Some(px(3.0).into()),
+                top_right: Some(px(3.0).into()),
+                bottom_right: Some(px(3.0).into()),
+                bottom_left: Some(px(3.0).into()),
+            };
+            let color = match suffix {
+                "-success" => theme.success,
+                "-warning" => theme.warning,
+                "-error" => theme.error,
+                "-info" => theme.accent,
+                _ => theme.text_secondary,
+            };
+            style.background = Some(color.into());
+        }
+    }
+}
+
 fn th_for_frame(ed: &Editor) -> Theme { ed.theme }
 
 fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, th: Theme) -> crate::proto_controls::Action {
@@ -352,6 +404,28 @@ impl Editor {
             (WorkerStatus::SpawnFailed(s), _) => format!("后端无法启动：{s}"),
             _ => "正在连接后端…".into(),
         };
+        let (runtime_label, runtime_tone) = if self.scheduler.active().is_some() {
+            ("渲染中".to_string(), "info")
+        } else if errors > 0 {
+            (format!("{errors} 处错误"), "error")
+        } else if matches!(self.worker_status, WorkerStatus::Exited(_) | WorkerStatus::SpawnFailed(_)) {
+            ("后端离线".to_string(), "error")
+        } else if self.scheduler.capabilities.as_ref().is_some_and(|c| c.test_double) {
+            ("测试替身".to_string(), "warning")
+        } else if voice.starts_with("尚无") || voice.starts_with("正在连接") {
+            ("未就绪".to_string(), "warning")
+        } else {
+            ("就绪".to_string(), "success")
+        };
+        self.runtime_status.update(cx, |status, cx| {
+            status.set_props(
+                verdant_runtime_status::VerdantRuntimeStatusProps {
+                    label: runtime_label,
+                    tone: runtime_tone.to_string(),
+                },
+                cx,
+            );
+        });
 
         let top_menu_btn = |id: &'static str, label: &'static str| {
             crate::proto_controls::action(id, label)
@@ -463,6 +537,11 @@ impl Editor {
             .when(!phone, |bar| bar.child(command_icon(self, Cmd::ToggleLoop, "repeat", "循环播放", "transport-loop", pb.looping, cx)))
             .when(!phone, |bar| bar.child(command_icon(self, Cmd::ToggleMetronome, "bell", "节拍器", "transport-click", pb.metronome, cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
+            .when(medium_up, |bar| bar.child(cached_view(
+                &self.runtime_status,
+                StyleRefinement::default().flex_none().h(px(24.0)),
+                false,
+            )))
             // End: render (badge carries errors), primary menu, dock.
             .when(!phone, |bar| bar.child(command_icon(self, Cmd::RenderNow, "audio-waveform", "立即渲染", "render", self.scheduler.active().is_some(), cx)
                 .relative()
@@ -1947,6 +2026,10 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::resolve_appearance(window.appearance(), self.appearance_override, &self.prefs)
             .with_pride(self.theme.pride);
+        if self.runtime_status_theme.get() != self.theme {
+            self.runtime_status_theme.set(self.theme);
+            self.runtime_status.update(cx, |_, cx| cx.notify());
+        }
         crate::alert::remember_theme(self.theme);
         let chrome = crate::window_chrome::ChromeState::read(window);
         if chrome != self.window_chrome {

@@ -38,6 +38,7 @@ verdant-overlay-control = { package = "generated-gpui-dbb31cd3f3da7e7935e3b34012
 verdant-text-field = { package = "generated-gpui-b8f8e244dac0df4f4611d3e51ba13395", path = "../../proto-ui/generated/text-field" }
 verdant-graph-point = { package = "generated-gpui-a65732c58dfcc8e6b9f62b38692c6a29", path = "../../proto-ui/generated/graph-point" }
 verdant-scroll-region = { package = "generated-gpui-6012b390eaecf9b1d4e65f4aaf390322", path = "../../proto-ui/generated/scroll-region" }
+verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui/generated/runtime-status" }
 serde.workspace = true
 serde_json.workspace = true
 semver.workspace = true
