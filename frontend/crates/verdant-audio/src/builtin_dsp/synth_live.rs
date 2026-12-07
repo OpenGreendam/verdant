@@ -3,7 +3,7 @@ use super::{SynthParams,SynthNote,SYNTH_SPECS,SYNTH_ID,ONE_SYNTH_ID,instrument_s
 use super::synth::{osc,Svf};
 use super::modulation::{Modulator,denormalize};
 use super::quality::Oversampler;
-use crate::proto::{self,ParamDesc,ParamEvent};
+use crate::params::{self as proto, ParamDesc, ParamEvent};
 use std::f64::consts::{TAU,PI};
 
 /// A native editor control change, distinct from sample automation. The low
@@ -411,8 +411,7 @@ impl RealtimeSynth {
    let end=events.get(event).map_or(l.len(),|e|e.1 as usize);self.process(&mut l[at..end],&mut r[at..end]);at=end;}true
  }
 }
-#[cfg(feature="client")]
-impl verdant_audio::Processor for RealtimeSynth{
+impl crate::Processor for RealtimeSynth{
  fn name(&self)->&str{"Verdant Synth"}
  fn reset(&mut self){RealtimeSynth::reset(self);}
  fn process(&mut self,left:&mut[f32],right:&mut[f32]){RealtimeSynth::process(self,left,right);}

@@ -1,7 +1,7 @@
 //! Fixed-capacity modulation and MIDI-learn shared by native processors.
 //! Source values are normalized; target scaling respects frequency/time units.
 use super::Spec;
-use crate::proto::ParamDesc;
+use crate::params::ParamDesc;
 pub const MOD_SLOTS: usize = 8;
 pub const MOD_COUNT: usize = 164;
 pub const MOD_SOURCE_LABELS: [&str;15] = ["关闭","LFO 1","LFO 2","包络跟随","触发包络","CC / 调制轮","力度","键盘跟踪","压力","音色","X","Y","随机","弯音","步进"];

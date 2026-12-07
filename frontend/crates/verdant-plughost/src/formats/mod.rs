@@ -1,9 +1,9 @@
-//! Format dispatch: `builtin` (always) + `clap`/`vst3`/`au` (feature/platform
+//! Format dispatch: external desktop formats (`clap`/`vst3`/`au`, feature/platform
 //! gated). A `HostedPlugin` is one live plugin instance inside this process —
 //! plugin crashes crash *this* process only, which is exactly the isolation
 //! PLUGIN-HOST.md wants (the parent sees it as `InsertStatus::Crashed`).
+//! Built-in effects run in-process inside `verdant-audio`, never here.
 
-pub mod builtin;
 #[cfg(feature = "clap")]
 pub mod clap;
 #[cfg(all(feature = "au", target_os = "macos"))]
@@ -56,10 +56,6 @@ pub trait HostedPlugin {
 
     /// Whether this instance plays notes (and so accepts note events).
     fn is_instrument(&self) -> bool { false }
-
-    /// Internal processors may consume the private project-tempo event. This
-    /// is separate from third-party parameter ids and never a saved parameter.
-    fn uses_transport_tempo(&self) -> bool { false }
 
     /// Plugin-reported processing latency in samples.
     fn latency(&mut self) -> u64 {
@@ -124,7 +120,8 @@ pub type EventTx = std::sync::mpsc::Sender<(
 )>;
 
 /// Instantiate `plugin_id` from `path` for `format`.
-/// `format` is the persisted tag (`clap`|`vst3`|`au`|`builtin`).
+/// `format` is the persisted tag (`clap`|`vst3`|`au`). Built-in DSP runs
+/// in-process in `verdant-audio` and is not hosted by `verdant-plughost`.
 pub fn instantiate(
     format: &str,
     plugin_id: &str,
@@ -138,21 +135,6 @@ pub fn instantiate(
         return Err(PluginError::Host("effects require an admitted sample rate and a bounded nonzero block".into()));
     }
     match format {
-        "builtin" if plugin_id == verdant_plugins::BUILTIN_GAIN_ID => {
-            let p = builtin::Gain::new();
-            Ok((
-                Box::new(p),
-                InstDesc {
-                    id: verdant_plugins::BUILTIN_GAIN_ID.into(),
-                    name: "Verdant Gain (builtin)".into(),
-                },
-            ))
-        }
-        "builtin" if verdant_plugins::builtin_dsp::EFFECT_IDS.contains(&plugin_id) => {
-            let p = builtin::effect(plugin_id, sample_rate).expect("checked builtin effect");
-            let name = verdant_plugins::builtin_dsp::display_name(plugin_id).unwrap_or(plugin_id).to_string();
-            Ok((p, InstDesc { id: plugin_id.into(), name }))
-        }
         #[cfg(feature = "clap")]
         "clap" => clap::instantiate(path, plugin_id, sample_rate, max_frames, events),
         #[cfg(feature = "vst3")]
@@ -169,7 +151,7 @@ pub fn instantiate(
 
 /// Formats this binary was built with.
 pub fn supported_formats() -> Vec<String> {
-    let mut v = vec!["builtin".to_string()];
+    let mut v = Vec::new();
     #[cfg(feature = "clap")]
     v.push("clap".into());
     #[cfg(feature = "vst3")]
@@ -256,7 +238,11 @@ mod tests {
         plugin.process_events(&[1.0], &[1.0], &mut l, &mut r, &[]).unwrap();
         assert_eq!(plugin.calls, 1);
     }
-}
 
-#[cfg(test)]
-mod factory_preset_tests;
+    #[test]
+    fn builtin_format_is_not_hosted_out_of_process() {
+        assert!(!supported_formats().iter().any(|f| f == "builtin"));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        assert!(instantiate("builtin", verdant_plugins::BUILTIN_GAIN_ID, "", 48_000.0, 256, tx).is_err());
+    }
+}

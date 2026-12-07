@@ -22,9 +22,10 @@
 //! Discrete parameters accept native step values; changing linear curves must
 //! be rejected by the schedule compiler rather than silently quantized.
 
+pub use verdant_audio::builtin_dsp;
+pub use verdant_audio::telemetry;
 #[cfg(feature = "client")]
 pub mod bridge;
-pub mod builtin_dsp;
 pub mod error;
 #[cfg(feature = "client")]
 pub mod insert;
@@ -36,10 +37,11 @@ pub mod preset_interop;
 pub mod factory_presets;
 pub mod scan;
 pub mod shm;
-pub mod telemetry;
 
 #[cfg(feature = "client")]
-pub use bridge::{DelayPad, RemoteInsert, RemoteState};
+pub use verdant_audio::DelayPad;
+#[cfg(all(feature = "client", not(target_os = "android")))]
+pub use bridge::{RemoteInsert, RemoteState};
 pub use error::PluginError;
 #[cfg(feature = "client")]
 pub use insert::{InsertHandle, InsertSlot, InsertStatus};
@@ -52,53 +54,51 @@ pub use project::InsertSpec;
 pub use scan::{ScanReport, ScanSummary};
 pub use shm::{MAX_BLOCK_FRAMES, STATUS_CRASHED, STATUS_MISSING, STATUS_OK, STATUS_STALE_RATE};
 
-/// Fixed source, insert and export rate; hardware adaptation belongs to audio.
-pub const SAMPLE_RATE: f64 = 48_000.0;
-
-/// The always-available in-host diagnostic plugin (see PLUGIN-HOST.md step 1).
-pub const BUILTIN_GAIN_ID: &str = "verdant.builtin.gain";
+pub use verdant_audio::{BUILTIN_GAIN_ID, OFFLINE_SAMPLE_RATES, SAMPLE_RATE, supported_sample_rate};
 
 /// Resolution order for the `verdant-plughost` binary:
 /// explicit path → `VERDANT_PLUGIN_HOST` → `VERDANT_PLUGHOST` → sibling of the
 /// current executable → `exe/../libexec/verdant/verdant-plughost` (package
 /// layout set by the launcher).
 pub fn resolve_plughost(explicit: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
-    use std::path::{Path, PathBuf};
-    fn non_empty_path(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
-        v.and_then(|s| if s.is_empty() { None } else { Some(PathBuf::from(s)) })
-            .filter(|p| p.is_file())
+    #[cfg(target_os = "android")]
+    {
+        let _ = explicit;
+        return None;
     }
-    if let Some(p) = explicit.filter(|p| p.is_file()) {
-        return Some(p.to_path_buf());
-    }
-    if let Some(p) = non_empty_path(std::env::var_os("VERDANT_PLUGIN_HOST")) {
-        return Some(p);
-    }
-    if let Some(p) = non_empty_path(std::env::var_os("VERDANT_PLUGHOST")) {
-        return Some(p);
-    }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    let binary = if cfg!(windows) { "verdant-plughost.exe" } else { "verdant-plughost" };
-    for cand in [
-        dir.join(binary),
-        dir.join("..").join("libexec").join("verdant").join(binary),
-    ] {
-        if cand.is_file() {
-            return Some(cand);
+    #[cfg(not(target_os = "android"))]
+    {
+        use std::path::{Path, PathBuf};
+        fn non_empty_path(v: Option<std::ffi::OsString>) -> Option<PathBuf> {
+            v.and_then(|s| if s.is_empty() { None } else { Some(PathBuf::from(s)) })
+                .filter(|p| p.is_file())
         }
+        if let Some(p) = explicit.filter(|p| p.is_file()) {
+            return Some(p.to_path_buf());
+        }
+        if let Some(p) = non_empty_path(std::env::var_os("VERDANT_PLUGIN_HOST")) {
+            return Some(p);
+        }
+        if let Some(p) = non_empty_path(std::env::var_os("VERDANT_PLUGHOST")) {
+            return Some(p);
+        }
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let binary = if cfg!(windows) { "verdant-plughost.exe" } else { "verdant-plughost" };
+        for cand in [
+            dir.join(binary),
+            dir.join("..").join("libexec").join("verdant").join(binary),
+        ] {
+            if cand.is_file() {
+                return Some(cand);
+            }
+        }
+        let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
+            .map(|p| std::env::split_paths(&p).collect())
+            .unwrap_or_default();
+        path_dirs
+            .into_iter()
+            .map(|d| d.join(binary))
+            .find(|p| Path::new(p).is_file())
     }
-    let path_dirs: Vec<PathBuf> = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect())
-        .unwrap_or_default();
-    path_dirs
-        .into_iter()
-        .map(|d| d.join(binary))
-        .find(|p| Path::new(p).is_file())
-}
-
-/// Admitted offline processing rates; live engine rate is negotiated separately.
-pub const OFFLINE_SAMPLE_RATES: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
-pub fn supported_sample_rate(rate:f64)->bool {
-    rate.is_finite() && OFFLINE_SAMPLE_RATES.iter().any(|r|f64::from(*r)==rate)
 }

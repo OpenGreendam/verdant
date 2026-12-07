@@ -4,7 +4,7 @@
 
 use super::filters::{db_to_lin, lin_to_db, response_db, rbj, time_coefficient, Biquad, DelayLine, Coefficients, Lattice, LatticeState, Rbj, IDENTITY};
 use super::{desc, Spec};
-use crate::proto::ParamDesc;
+use crate::params::ParamDesc;
 use super::spectral::{Complex, PhaseFir, SpectralFrame, SPECTRAL_SIZE};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
