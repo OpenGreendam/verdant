@@ -41,7 +41,6 @@ impl Target {
     pub(crate) fn data_dir(self) -> &'static str { if self.mac() { "Verdant.app/Contents/Resources/share/verdant" } else { "share/verdant" } }
     pub(crate) fn docs_dir(self) -> &'static str { if self.mac() { "Verdant.app/Contents/Resources/share/doc/verdant" } else { "share/doc/verdant" } }
     pub(crate) fn program_path(self, program: &str) -> String {
-        if program == "verdant-launcher" { return format!("{program}{}", self.extension()); }
         let directory = if !self.windows() && !self.mac() && matches!(program, "verdant-gui" | "verdant-plughost") { "libexec/verdant" } else { self.executable_dir() };
         format!("{directory}/{program}{}", self.extension())
     }
@@ -93,7 +92,7 @@ impl Target {
             let mut offset = [0u8; 4]; file.read_exact(&mut offset)?;
             file.seek(SeekFrom::Start(u32::from_le_bytes(offset) as u64 + 24 + 68))?;
             let mut subsystem = [0u8; 2]; file.read_exact(&mut subsystem)?;
-            let expected = if matches!(program, "verdant-gui" | "verdant-launcher") { 2 } else { 3 };
+            let expected = if program == "verdant-gui" { 2 } else { 3 };
             ensure!(u16::from_le_bytes(subsystem) == expected, "wrong Windows GUI/console subsystem for {program}");
         }
         Ok(())

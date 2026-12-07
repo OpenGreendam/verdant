@@ -127,6 +127,16 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,p
         if settings.options.effects{keys.extend(project_audio::master_insert_specs(project).iter().filter(|s|!s.bypass).filter_map(project_audio::sidechain_source).filter_map(|id|project.tracks.iter().position(|t|t.id.as_str()==id)));}
         timeline.clips.retain(|c|keys.contains(&(c.track as usize)));timeline.stereo_clips.retain(|c|keys.contains(&(c.track as usize)));
     }
+    let builtin_fallback = if plugins.is_none() && settings.options.effects {
+        Some(PluginClient::builtin_only(verdant_plugins::PluginClientOpts {
+            plughost_path: None,
+            cache_dir: PathBuf::new(),
+            sample_rate: verdant_plugins::SAMPLE_RATE,
+            max_frames: BLOCK,
+        }).map_err(|e| format!("内置效果器初始化失败：{e}"))?)
+    } else {
+        None
+    };
     let mut sidechains=Vec::new();
     for(index,track)in project.tracks.iter().enumerate(){
         let end=if target_slot.is_some_and(|slot|slot!=index){0}else{timeline.clips.iter().filter(|c|c.track as usize==index).map(|c|c.start+c.samples.len()as u64).chain(timeline.stereo_clips.iter().filter(|c|c.track as usize==index).map(|c|c.start+(c.samples.len()/2)as u64)).max().unwrap_or(0)};
@@ -134,7 +144,11 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,p
         if target_slot.is_none_or(|slot|slot==index)&&settings.options.effects{
             for spec in verdant_plugins::project::read_inserts(&track.unknown){
                 if spec.bypass{matched.insert(spec.instance_id.clone());continue;}
-                let client=plugins.ok_or_else(||format!("轨道 {} 需要插件 {}，但宿主不可用",track.name,spec.name))?;
+                let client = if spec.format == "builtin" {
+                    plugins.or(builtin_fallback.as_deref()).expect("builtin fallback initialized")
+                } else {
+                    plugins.ok_or_else(||format!("轨道 {} 需要插件 {}，但宿主不可用",track.name,spec.name))?
+                };
                 let handle=client.offline_insert_at_rate(spec.clone(),f64::from(engine_rate)).map_err(|e|format!("插件 {}：{e}",spec.name))?;
                 let schedule=project_audio::plugin_schedule(&timeline.automation.tracks[index],&document,&verdant_domain::automation::AutomationOwner::Track{track_id:track.id.clone()},&spec.instance_id,&handle,&transport_tempo,latency,None)?;
                 sidechains.extend(project_audio::sidechain_route(project,index,&spec,chain.len(),latency));
@@ -151,7 +165,11 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,p
     if settings.options.effects{
         for spec in project_audio::master_insert_specs(project){
             if spec.bypass{matched.insert(spec.instance_id.clone());continue;}
-            let client=plugins.ok_or_else(||format!("主总线需要插件 {}，但宿主不可用",spec.name))?;
+            let client = if spec.format == "builtin" {
+                plugins.or(builtin_fallback.as_deref()).expect("builtin fallback initialized")
+            } else {
+                plugins.ok_or_else(||format!("主总线需要插件 {}，但宿主不可用",spec.name))?
+            };
             let handle=client.offline_insert_at_rate(spec.clone(),f64::from(engine_rate)).map_err(|error|format!("主总线插件 {}：{error}",spec.name))?;
             let input_latency=maximum.checked_add(master_latency).ok_or("主总线插件节拍延迟超出范围")?;
             let schedule=project_audio::plugin_schedule(&timeline.automation.master,&document,&verdant_domain::automation::AutomationOwner::Master,&spec.instance_id,&handle,&transport_tempo,input_latency,None)?;

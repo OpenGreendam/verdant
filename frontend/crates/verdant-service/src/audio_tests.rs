@@ -349,3 +349,18 @@ fn bypassed_native_instrument_exports_silence_and_reenables_without_state_loss()
         assert_eq!(stereo_pcm(&restored),sounding);
     }
 }
+
+#[test]
+fn builtin_effect_inserts_render_in_process_without_plughost() {
+    let dir = Scratch::new();
+    let (mut project, sources) = fixture();
+    let mut eq = verdant_plugins::InsertSpec::new("builtin", verdant_plugins::builtin_dsp::EQ_ID, "EQ", "");
+    eq.state_b64 = verdant_plugins::factory_presets::parameter_state(
+        &verdant_plugins::factory_presets::default_parameters(verdant_plugins::builtin_dsp::EQ_ID).unwrap(),
+    ).unwrap();
+    verdant_plugins::project::write_inserts(&mut project.tracks[0].unknown, &[eq]);
+    let out = dir.0.join("builtin-eq.wav");
+    let rendered = render_outputs(&out, &project, sources, None, &settings(&project), false, &|| false).unwrap();
+    assert!(rendered.frames > 0);
+    assert!(stereo_pcm(&out).iter().any(|v| v.abs() > 1e-4));
+}

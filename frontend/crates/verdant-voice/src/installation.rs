@@ -2,10 +2,14 @@ use std::{collections::BTreeMap, fs, io::{self, Read, Seek, SeekFrom, Write}, pa
 
 use serde_json::{Value, json};
 use verdant_backend::voices::{DESKTOP_ORIGINAL_REFERENCE, PackageReceipt, VoiceAdmission, VoiceAssets, VoiceError, VoiceRegistry, verify_original_raw_pair};
+use verdant_domain::voice_format as format;
 use verdant_synthesis::model;
-use verdant_voice_format as format;
 
-use crate::{Error, Result, args::{self, ReviewedPolicy}, files, platform::{self, RegistryLock}, require, strict_json};
+use crate::{Error, Result, args::{self, ReviewedPolicy}, files, platform::{self, RegistryLock}, require};
+
+fn parse_json(bytes: &[u8]) -> Result<Value> {
+    format::parse_json(bytes).map_err(|error| Error::Invalid(error.to_string()))
+}
 
 fn registry_error(error: VoiceError) -> Error { Error::Invalid(error.to_string()) }
 
@@ -28,7 +32,7 @@ impl RegistryEdit {
         let (before, mode, document, registry) = if files::present(&path)? {
             platform::require_registry_owner(&path)?;
             let bytes = files::read(&path)?;
-            let document = strict_json::parse(&bytes)?;
+            let document = parse_json(&bytes)?;
             let registry = VoiceRegistry::load(&path).map_err(registry_error)?;
             require(files::read(&path)? == bytes, "registry changed during inspection")?;
             let mode = platform::file_mode(&files::regular(&path)?);
@@ -70,7 +74,7 @@ impl RegistryEdit {
     }
 
     fn commit(&self) -> Result<()> {
-        let after = strict_json::bytes(&self.document)?;
+        let after = files::json_bytes(&self.document)?;
         self.unchanged()?;
         if let Err(error) = files::atomic_bytes(&self.path, &after, self.mode, self.before.is_some()) {
             if matches!(&error, Error::Io(cause) if cause.kind() == io::ErrorKind::AlreadyExists) { return Err(error); }
@@ -224,8 +228,70 @@ fn verify_files(root: &Path, members: &BTreeMap<String, (u64, String)>) -> Resul
 }
 
 pub(crate) fn install(input: &Path, registry: &Path, set_default: bool, policy: Option<&ReviewedPolicy>) -> Result<Value> {
-    let input = args::absolute(input)?;
     let parent = args::absolute(&platform::user_directory("data")?.join("voices"))?;
+    install_into(input, registry, &parent, set_default, policy)
+}
+
+/// Extract, verify, and install a voice package ZIP or original source archive
+/// directly into app-private directories (`state_dir/voices.json` and `voice_dir`).
+pub fn install_voice_zip(zip_path: &Path, state_dir: &Path, voice_dir: &Path, set_default: bool) -> Result<Value> {
+    let zip_path = args::absolute(zip_path)?;
+    let state_dir = args::absolute(state_dir)?;
+    let voice_dir = args::absolute(voice_dir)?;
+    files::create_private_parents(&state_dir)?;
+    files::create_private_parents(&voice_dir)?;
+    let registry = state_dir.join("voices.json");
+    if is_voice_package_input(&zip_path)? {
+        return install_into(&zip_path, &registry, &voice_dir, set_default, None);
+    }
+    let (token_bytes, model_bytes) = crate::extract::extract_pair(&zip_path)
+        .map_err(Error::Invalid)?;
+    let dest = fs::canonicalize(&voice_dir)?.join(DESKTOP_ORIGINAL_REFERENCE);
+    if files::present(&dest)? {
+        files::directory(&dest)?;
+    } else {
+        let stage = files::OwnedDirectory::temporary(&fs::canonicalize(&voice_dir)?, ".verdant-voice-orig-")?;
+        files::atomic_bytes(&stage.path.join("sn16k.tkn"), &token_bytes, 0o600, false)?;
+        files::atomic_bytes(&stage.path.join("sn16k.bin"), &model_bytes, 0o600, false)?;
+        platform::publish_directory(&stage.path, &dest)?;
+    }
+    let token_path = dest.join("sn16k.tkn");
+    let model_path = dest.join("sn16k.bin");
+    require(files::read(&token_path)? == token_bytes && files::read(&model_path)? == model_bytes,
+        "existing original voice bytes differ from archive")?;
+    let mut result = import_originals(&registry, &token_path, &model_path)?;
+    if set_default {
+        set_default_voice(&registry, DESKTOP_ORIGINAL_REFERENCE)?;
+        result["default_voice"] = json!(DESKTOP_ORIGINAL_REFERENCE);
+    }
+    result["directory"] = json!(dest);
+    Ok(result)
+}
+
+fn is_voice_package_input(path: &Path) -> Result<bool> {
+    let meta = fs::symlink_metadata(path)?;
+    if meta.is_dir() {
+        return files::present(&path.join("manifest.json"));
+    }
+    let file = files::open_regular(path)?;
+    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+        return Ok(false);
+    };
+    let mut found = false;
+    for i in 0..archive.len() {
+        if let Ok(member) = archive.by_index(i)
+            && member.name() == "manifest.json"
+        {
+            found = true;
+            break;
+        }
+    }
+    Ok(found)
+}
+
+pub(crate) fn install_into(input: &Path, registry: &Path, voice_dir: &Path, set_default: bool, policy: Option<&ReviewedPolicy>) -> Result<Value> {
+    let input = args::absolute(input)?;
+    let parent = args::absolute(voice_dir)?;
     let parent_resolved = files::resolve_missing(&parent)?;
     let metadata = fs::symlink_metadata(&input)?;
     if metadata.is_dir() {
@@ -292,7 +358,7 @@ pub(crate) fn list(registry: &Path) -> Result<Value> {
     let snapshot = files::read(&path)?;
     let registry = VoiceRegistry::load(&path).map_err(registry_error)?;
     require(files::read(&path)? == snapshot, "registry changed during inspection")?;
-    let document = strict_json::parse(&snapshot)?;
+    let document = parse_json(&snapshot)?;
     Ok(json!({"registry":path, "default_voice":registry.default_reference(), "voices":document.get("voices").cloned().unwrap_or_else(|| json!({}))}))
 }
 
@@ -314,6 +380,10 @@ pub(crate) fn remove(registry: &Path, reference: &str) -> Result<Value> {
 }
 
 pub(crate) fn set_default(registry: &Path, reference: &str) -> Result<Value> {
+    set_default_voice(registry, reference)
+}
+
+fn set_default_voice(registry: &Path, reference: &str) -> Result<Value> {
     let mut edit = RegistryEdit::begin(registry)?;
     edit.registry.set_default(Some(reference)).map_err(registry_error)?;
     edit.save_default()?;
@@ -414,12 +484,12 @@ mod tests {
             "files":{"token":files::digest(b"token"), "model":files::digest(b"model")}});
         let before = json!({"version":1,"default_voice":"selected","managed_default":"selected",
             "voices":{"selected":entry,"other":entry}});
-        fs::write(&registry, strict_json::bytes(&before).unwrap()).unwrap();
+        fs::write(&registry, files::json_bytes(&before).unwrap()).unwrap();
         let listed = list(&registry).unwrap();
         assert_eq!(listed["default_voice"], "selected");
         assert_eq!(listed["voices"], before["voices"]);
         assert_eq!(remove(&registry, "selected").unwrap()["files_retained"], true);
-        let after = strict_json::parse(&fs::read(&registry).unwrap()).unwrap();
+        let after = parse_json(&fs::read(&registry).unwrap()).unwrap();
         assert_eq!(after, json!({"version":1,"voices":{"other":entry}}));
         assert_eq!(fs::read(root.join("sample.tkn")).unwrap(), b"token");
         assert_eq!(fs::read(root.join("sample.bin")).unwrap(), b"model");
@@ -449,5 +519,24 @@ mod tests {
         let error = import_originals(&registry, &token, &model).unwrap_err();
         assert!(error.to_string().contains("do not match"));
         assert!(!registry.parent().unwrap().exists());
+    }
+
+    #[test]
+    fn install_voice_zip_rejects_corrupt_package_and_source_zips_cleanly() {
+        let scratch = tempfile::tempdir().unwrap();
+        let state_dir = scratch.path().join("state");
+        let voice_dir = scratch.path().join("voices");
+
+        // Package ZIP with invalid manifest is rejected without polluting voice_dir or voices.json.
+        let bad_pkg = scratch.path().join("bad-pkg.zip");
+        fs::write(&bad_pkg, zip_with(&[("manifest.json", b"{\"schema\":\"wrong\"}")])).unwrap();
+        assert!(install_voice_zip(&bad_pkg, &state_dir, &voice_dir, true).is_err());
+        assert!(!state_dir.join("voices.json").exists());
+
+        // Source-pair ZIP with invalid raw pair is rejected without writing originals.
+        let bad_src = scratch.path().join("bad-src.zip");
+        fs::write(&bad_src, zip_with(&[("sn16k.tkn", b"bad"), ("sn16k.bin", b"bad")])).unwrap();
+        assert!(install_voice_zip(&bad_src, &state_dir, &voice_dir, false).is_err());
+        assert!(!state_dir.join("voices.json").exists());
     }
 }

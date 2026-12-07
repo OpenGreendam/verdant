@@ -125,13 +125,26 @@ pub(crate) fn replace_file(source: &Path, destination: &Path) -> Result<()> {
 pub(crate) fn publish_directory(source: &Path, destination: &Path) -> Result<()> {
     // A competing process must never have its new directory replaced, even if
     // it is still empty when this transaction finishes worker admission.
-    #[cfg(target_os = "linux")] {
+    #[cfg(any(target_os = "linux", target_os = "android"))] {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        let source = CString::new(source.as_os_str().as_bytes()).map_err(|_| Error::Invalid("directory path contains NUL".into()))?;
-        let destination = CString::new(destination.as_os_str().as_bytes()).map_err(|_| Error::Invalid("directory path contains NUL".into()))?;
-        if unsafe { libc::renameat2(libc::AT_FDCWD, source.as_ptr(), libc::AT_FDCWD, destination.as_ptr(), libc::RENAME_NOREPLACE) } != 0 {
-            return Err(std::io::Error::last_os_error().into());
+        let source_c = CString::new(source.as_os_str().as_bytes()).map_err(|_| Error::Invalid("directory path contains NUL".into()))?;
+        let dest_c = CString::new(destination.as_os_str().as_bytes()).map_err(|_| Error::Invalid("directory path contains NUL".into()))?;
+        const RENAME_NOREPLACE: libc::c_uint = 1;
+        let rc = unsafe {
+            libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, source_c.as_ptr(), libc::AT_FDCWD, dest_c.as_ptr(), RENAME_NOREPLACE)
+        };
+        if rc != 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(libc::ENOSYS) {
+                if files::present(destination)? {
+                    return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "destination exists").into());
+                }
+                fs::rename(source, destination)?;
+                return Ok(());
+            }
+            return Err(err.into());
         }
+        return Ok(());
     }
     #[cfg(target_os = "macos")] {
         use std::{ffi::CString, os::unix::ffi::OsStrExt};
@@ -140,13 +153,16 @@ pub(crate) fn publish_directory(source: &Path, destination: &Path) -> Result<()>
         if unsafe { libc::renamex_np(source.as_ptr(), destination.as_ptr(), libc::RENAME_EXCL) } != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        return Ok(());
     }
-    #[cfg(windows)] { windows::move_file(source, destination, false)?; }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))] {
+    #[cfg(windows)] {
+        windows::move_file(source, destination, false)?;
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_os = "macos", windows)))] {
         let _ = (source, destination);
-        return Err(Error::Invalid("unsupported installation platform".into()));
+        Err(Error::Invalid("unsupported installation platform".into()))
     }
-    Ok(())
 }
 
 pub(crate) struct RegistryLock { file: File, path: PathBuf }

@@ -328,7 +328,7 @@ impl Audit<'_> {
             ensure!(observed.entry.sha256 == program.sha256 && observed.entry.mode == 0o755, "native program digest/executable permission mismatch");
             let native = observed.native.as_deref().context("program is not a compiled native executable")?;
             target.admit_program_reader(&mut Cursor::new(native), name)?;
-            if matches!(*role, "gpui" | "worker" | "cli" | "launcher") {
+            if matches!(*role, "gpui" | "worker" | "cli") {
                 let features = program.runtime_features.as_ref().context("app/worker runtime identity probe missing")?;
                 ensure!(features["schema"] == "verdant-runtime-features/1" && features["role"] == *role && features["version"] == manifest.version
                     && features["voice_package"] == json!({"name":"verdant-voice","version":manifest.version}), "app/worker probe identity differs from package");
@@ -336,9 +336,6 @@ impl Audit<'_> {
                     ensure!(features["headless"] == true && features["default_command"] == "help"
                         && features["workflow_worker"]["protocol"] == "verdant-cli/1"
                         && features["workflow_worker"]["max_active_requests"] == 1, "CLI default/worker contract changed");
-                }
-                if *role == "launcher" {
-                    ensure!(features["gui_executable"] == "verdant-gui" && features["headless_probe"] == true, "launcher contract changed");
                 }
                 if *role == "worker" {
                     let pin = features.get("bundled_voice_policy_sha256");

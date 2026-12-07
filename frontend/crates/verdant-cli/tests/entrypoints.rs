@@ -97,6 +97,25 @@ fn offline_skills_install_idempotently_and_preserve_user_edits() {
 }
 
 #[test]
+fn dynamic_skills_generate_and_install_from_live_capabilities_without_static_bundle() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let destination = root.join("dyn-skills");
+    let listed = result(Command::new(cli()).args(["skill", "list", "--json"]));
+    assert_eq!(listed["source"], "dynamic:capabilities");
+    let skills = listed["skills"].as_array().unwrap();
+    assert!(skills.iter().any(|s| s["name"] == "verdant"));
+    assert!(skills.iter().any(|s| s["name"] == "verdant-capabilities"));
+    let shown = result(Command::new(cli()).args(["skill", "show", "verdant-render", "--json"]));
+    assert!(shown["skills"][0]["content"].as_str().unwrap().contains("verdant schema --op render --json"));
+    let installed = result(Command::new(cli()).args(["skill", "install", "verdant-capabilities", "--dest"]).arg(&destination).arg("--json"));
+    assert_eq!(installed["skills"][0]["status"], "installed");
+    assert!(destination.join("verdant-capabilities/SKILL.md").is_file());
+    let removed = result(Command::new(cli()).args(["skill", "uninstall", "--all", "--dest"]).arg(&destination).arg("--json"));
+    assert_eq!(removed["skills"][0]["status"], "removed");
+}
+
+#[test]
 fn workflow_worker_and_legacy_serve_share_sequential_ndjson_dispatch() {
     let temp = tempfile::tempdir().unwrap();
     let bundle = bundle(&temp.path().canonicalize().unwrap());

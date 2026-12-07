@@ -164,6 +164,12 @@ impl Request {
         s.push('\n');
         Ok(s)
     }
+
+    /// Direct JSON `Value` representation for in-process `ogd-worker/1` execution
+    /// without intermediate string formatting or pipe framing.
+    pub fn to_value(&self) -> Result<Value, String> {
+        serde_json::to_value(self).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -527,75 +533,89 @@ pub fn parse_event(line: &str) -> Result<WorkerEvent, ParseError> {
     parse_event_value(v)
 }
 
-pub fn parse_event_value(v: Value) -> Result<WorkerEvent, ParseError> {
-    let o = v.as_object().ok_or_else(|| ParseError::Json("record is not an object".into()))?;
+pub fn parse_event_value(mut v: Value) -> Result<WorkerEvent, ParseError> {
+    let o = v.as_object_mut().ok_or_else(|| ParseError::Json("record is not an object".into()))?;
     let protocol = o.get("protocol").and_then(Value::as_str);
     if protocol != Some(PROTOCOL) {
         return Err(ParseError::Protocol(protocol.map(str::to_string)));
     }
     let event = o.get("event").and_then(Value::as_str).unwrap_or_default().to_string();
-    let s = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
-    let need_s = |k: &'static str| s(k).ok_or(ParseError::Field { event: event.clone(), field: k });
-    let need_u = |k: &'static str| o.get(k).and_then(Value::as_u64).ok_or(ParseError::Field { event: event.clone(), field: k });
+    let s = |o: &Map<String, Value>, k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+    let need_s = |o: &Map<String, Value>, k: &'static str| s(o, k).ok_or(ParseError::Field { event: event.clone(), field: k });
+    let need_u = |o: &Map<String, Value>, k: &'static str| o.get(k).and_then(Value::as_u64).ok_or(ParseError::Field { event: event.clone(), field: k });
     Ok(match event.as_str() {
-        "ready" => WorkerEvent::Ready { session_id: need_s("session_id")?, workspace: need_s("workspace")? },
+        "ready" => WorkerEvent::Ready { session_id: need_s(o, "session_id")?, workspace: need_s(o, "workspace")? },
         "capabilities" => {
-            let caps = o.get("capabilities").cloned().ok_or(ParseError::Field { event: event.clone(), field: "capabilities" })?;
+            let caps = o.remove("capabilities").ok_or(ParseError::Field { event: event.clone(), field: "capabilities" })?;
             let caps: Capabilities =
                 serde_json::from_value(caps).map_err(|_| ParseError::Field { event: event.clone(), field: "capabilities" })?;
-            WorkerEvent::Capabilities { request_id: s("request_id"), capabilities: Box::new(caps) }
+            WorkerEvent::Capabilities { request_id: s(o, "request_id"), capabilities: Box::new(caps) }
         }
         "accepted" => WorkerEvent::Accepted {
-            request_id: s("request_id"),
-            job_id: need_s("job_id")?,
-            revision: need_u("revision")?,
-            job_directory: s("job_directory"),
+            request_id: s(o, "request_id"),
+            job_id: need_s(o, "job_id")?,
+            revision: need_u(o, "revision")?,
+            job_directory: s(o, "job_directory"),
         },
-        "voice_admitted" => WorkerEvent::VoiceAdmitted {
-            request_id:s("request_id"),reference:need_s("reference")?,display_name:need_s("display_name")?,cache_identity:need_s("cache_identity")?,
-            source_sha256:serde_json::from_value(o.get("source_sha256").cloned().ok_or_else(||ParseError::Field{event:event.clone(),field:"source_sha256"})?).map_err(|_|ParseError::Field{event:event.clone(),field:"source_sha256"})?,
-            historical_identity_confirmed:o.get("historical_identity_confirmed").and_then(Value::as_bool).ok_or_else(||ParseError::Field{event:event.clone(),field:"historical_identity_confirmed"})?,
-        },
+        "voice_admitted" => {
+            let request_id = s(o, "request_id");
+            let reference = need_s(o, "reference")?;
+            let display_name = need_s(o, "display_name")?;
+            let cache_identity = need_s(o, "cache_identity")?;
+            let historical_identity_confirmed = o.get("historical_identity_confirmed").and_then(Value::as_bool)
+                .ok_or_else(|| ParseError::Field { event: event.clone(), field: "historical_identity_confirmed" })?;
+            let source_sha256_val = o.remove("source_sha256")
+                .ok_or_else(|| ParseError::Field { event: event.clone(), field: "source_sha256" })?;
+            let source_sha256 = serde_json::from_value(source_sha256_val)
+                .map_err(|_| ParseError::Field { event: event.clone(), field: "source_sha256" })?;
+            WorkerEvent::VoiceAdmitted {
+                request_id, reference, display_name, cache_identity, source_sha256, historical_identity_confirmed,
+            }
+        }
         "progress" => WorkerEvent::Progress {
-            job_id: need_s("job_id")?,
-            stage: s("stage"),
-            phase: s("phase"),
+            job_id: need_s(o, "job_id")?,
+            stage: s(o, "stage"),
+            phase: s(o, "phase"),
             fraction: o.get("fraction").and_then(Value::as_f64),
         },
         "completed" => {
-            let artifacts = o.get("artifacts").cloned().ok_or(ParseError::Field { event: event.clone(), field: "artifacts" })?;
+            let job_id = need_s(o, "job_id")?;
+            let revision = need_u(o, "revision")?;
+            let identity_status = s(o, "identity_status");
+            let elapsed_seconds = o.get("elapsed_seconds").and_then(Value::as_f64);
+            let artifacts = o.remove("artifacts").ok_or(ParseError::Field { event: event.clone(), field: "artifacts" })?;
             WorkerEvent::Completed {
-                job_id: need_s("job_id")?,
-                revision: need_u("revision")?,
+                job_id,
+                revision,
                 artifacts: serde_json::from_value(artifacts).map_err(|_| ParseError::Field { event: event.clone(), field: "artifacts" })?,
-                identity_status: s("identity_status"),
-                elapsed_seconds: o.get("elapsed_seconds").and_then(Value::as_f64),
+                identity_status,
+                elapsed_seconds,
             }
         }
         "failed" => WorkerEvent::Failed {
-            job_id: need_s("job_id")?,
-            revision: need_u("revision")?,
-            code: s("code").unwrap_or_else(|| "RENDER_FAILED".into()),
-            message: s("message").unwrap_or_default(),
+            job_id: need_s(o, "job_id")?,
+            revision: need_u(o, "revision")?,
+            code: s(o, "code").unwrap_or_else(|| "RENDER_FAILED".into()),
+            message: s(o, "message").unwrap_or_default(),
         },
         "cancelled" => WorkerEvent::Cancelled {
-            job_id: need_s("job_id")?,
-            revision: need_u("revision")?,
+            job_id: need_s(o, "job_id")?,
+            revision: need_u(o, "revision")?,
             partial_outputs_valid: o.get("partial_outputs_valid").and_then(Value::as_bool).unwrap_or(false),
         },
         "rejected" => WorkerEvent::Rejected {
-            request_id: s("request_id"),
-            job_id: s("job_id"),
-            code: s("code").unwrap_or_default(),
-            message: s("message").unwrap_or_default(),
+            request_id: s(o, "request_id"),
+            job_id: s(o, "job_id"),
+            code: s(o, "code").unwrap_or_default(),
+            message: s(o, "message").unwrap_or_default(),
         },
         "cancel_ack" => WorkerEvent::CancelAck {
-            request_id: s("request_id"),
-            job_id: need_s("job_id")?,
+            request_id: s(o, "request_id"),
+            job_id: need_s(o, "job_id")?,
             active_match: o.get("active_match").and_then(Value::as_bool).unwrap_or(false),
-            previous_terminal: s("previous_terminal"),
+            previous_terminal: s(o, "previous_terminal"),
         },
-        "shutdown" => WorkerEvent::Shutdown { request_id: s("request_id") },
+        "shutdown" => WorkerEvent::Shutdown { request_id: s(o, "request_id") },
         _ => WorkerEvent::Unknown { event, raw: v },
     })
 }

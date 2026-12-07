@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use verdant_domain::{Command, CommandBatch, Project, TrackId};
-pub use verdant_voice_format::{PACKAGE_FILES, RECORD_FILES};
+pub use verdant_domain::voice_format::{PACKAGE_FILES, RECORD_FILES};
 
 const REGISTRY_VERSION: u32 = 1;
 const KNOWN_TOKEN_SHA: &str = "821b7cd9e7b489077dd55bf581ba90e1dffd3816c6fedcedc320744b498deead";
@@ -120,8 +120,8 @@ fn check_package_file(path: &Path, role: &str, expected_bytes: u64) -> Result<()
     Ok(())
 }
 
-fn read_package_manifest(directory: &Path) -> Result<(verdant_voice_format::Manifest, Vec<u8>), VoiceError> {
-    verdant_voice_format::read_manifest(directory)
+fn read_package_manifest(directory: &Path) -> Result<(verdant_domain::voice_format::Manifest, Vec<u8>), VoiceError> {
+    verdant_domain::voice_format::read_manifest(directory)
         .map_err(|error| VoiceError::InvalidConfig(format!("invalid verdant-voice package: {error:#}")))
 }
 
@@ -258,10 +258,10 @@ impl PackageReceipt {
 
     pub fn validate_for(&self, manifest_sha256: &str, bank_sha256: &str, version: &str) -> Result<(), VoiceError> {
         if self.schema != "verdant-voice-package-installation/1"
-            || !verdant_voice_format::valid_sha256(manifest_sha256) || self.manifest_sha256 != manifest_sha256
-            || !verdant_voice_format::valid_sha256(bank_sha256) || self.bank_sha256 != bank_sha256
+            || !verdant_domain::voice_format::valid_sha256(manifest_sha256) || self.manifest_sha256 != manifest_sha256
+            || !verdant_domain::voice_format::valid_sha256(bank_sha256) || self.bank_sha256 != bank_sha256
             || !valid_voice_version(version) || self.app_version != version
-            || self.artifact_policy_sha256.as_deref().is_some_and(|hash| !verdant_voice_format::valid_sha256(hash)) {
+            || self.artifact_policy_sha256.as_deref().is_some_and(|hash| !verdant_domain::voice_format::valid_sha256(hash)) {
             return Err(VoiceError::InvalidConfig("invalid voice package installation receipt".into()));
         }
         Ok(())
@@ -948,7 +948,7 @@ mod voice_tests {
             let artifact = |file: &str| json!({"file":file,"bytes":file.len(),"sha256":hash_file(&self.0.join(file)).unwrap()});
             let artifacts = PACKAGE_FILES[1..].iter().map(|(role, file)| ((*role).to_string(), artifact(file)))
                 .collect::<serde_json::Map<_, _>>();
-            let manifest = json!({"schema":verdant_voice_format::SCHEMA,"name":VOICE_PACKAGE_NAME,"version":version,
+            let manifest = json!({"schema":verdant_domain::voice_format::SCHEMA,"name":VOICE_PACKAGE_NAME,"version":version,
                 "strategy":VOICE_STRATEGY,"artifacts":artifacts,
                 "records":{"notice":artifact("NOTICE.txt"),"authorization":artifact("AUTHORIZATION.json")}});
             fs::write(self.0.join("manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();

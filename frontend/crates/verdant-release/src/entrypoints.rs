@@ -37,9 +37,6 @@ pub(crate) fn verify(stage: &Path, target: Target, version: &str, skills: usize)
         let resolved = response(command(&executable, &cwd).args(["gui", "--check", "--json"]))?;
         ensure!(resolved["launched"] == false && path(&resolved["executable"])? == gui, "GUI command does not resolve this package");
     }
-    let launcher = stage.join(target.program_path("verdant-launcher"));
-    let resolved = run_bounded(command(&launcher, &cwd).arg("--check"), Duration::from_secs(5))?;
-    ensure!(PathBuf::from(resolved.trim()).canonicalize()? == gui, "root launcher does not resolve this package");
     let listed = response(command(&cli, &cwd).args(["skill", "list", "--json"]))?;
     ensure!(listed["version"] == version && listed["skills"].as_array().is_some_and(|items| items.len() == skills),
         "packaged CLI cannot read its complete offline Agent Skills bundle");

@@ -18,6 +18,7 @@ verdant-backend = { path = "../verdant-backend" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-media = { path = "../verdant-media" }
 verdant-plugins = { path = "../verdant-plugins" }
+verdant-worker = { path = "../verdant-worker" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
