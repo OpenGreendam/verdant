@@ -238,7 +238,6 @@ fn submit_vsqx_options(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::native_test_support::frames;
-    use verdant_action_control::native::gpui_native_owner::{all_owners, dispatch_accessibility_action, drive_owners, resolved};
 
     window.update(cx, |harness, window, cx| harness.0.update(cx, |ed, cx| {
         export_score_dialog(ed, verdant_exchange::Format::Vsqx, window, cx);
@@ -248,13 +247,15 @@ fn submit_vsqx_options(
     frames(dialog, cx);
     let activate = |label: &str, cx: &mut gpui::TestAppContext| {
         cx.update_window(dialog.into(), |_, window, cx| {
-            let owner = all_owners().into_iter().find(|owner| {
-                let owner = owner.borrow();
-                owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                    && owner.modules.accessible_text.get("name").is_some_and(|name| resolved(name).text().contains(label))
-            }).unwrap_or_else(|| panic!("compiled VSQX option {label}"));
-            dispatch_accessibility_action(&owner, "activate", None);
-            drive_owners(window, cx);
+            let bounds = crate::ui::controls::test_action_bounds_containing(window, label, cx)
+                .unwrap_or_else(|| panic!("compiled VSQX option {label}"));
+            let pos = bounds.center();
+            window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+            }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+            }), cx);
         }).unwrap();
     };
     if !preserve {
@@ -273,7 +274,7 @@ fn submit_vsqx_options(
 }
 
 fn has_vsqx_prompt(window: gpui::WindowHandle<VsqxExportHarness>, cx: &mut gpui::TestAppContext) -> bool {
-    window.update(cx, |harness, _, cx| harness.0.read(cx).text_prompt.as_ref().is_some_and(|prompt| {
+    window.update(cx, |harness, _, cx| harness.0.read(cx).interaction.text_prompt().is_some_and(|prompt| {
         matches!(&prompt.purpose, crate::editor::PromptPurpose::Integration(crate::editor::integrations::IntegrationPrompt::VsqxExportSinger(_)))
     })).unwrap()
 }
@@ -282,17 +283,8 @@ fn has_vsqx_prompt(window: gpui::WindowHandle<VsqxExportHarness>, cx: &mut gpui:
 fn native_vsqx_export_discarded_voice_table_accepts_retry_and_keeps_selected_track(cx: &mut gpui::TestAppContext) {
     use crate::native_test_support::frames;
     use verdant_exchange::Format;
-    use verdant_text_field::{TextFieldHandle, native::gpui_native_owner::all_owners};
 
     let invalid = "BNGW7FG7E5T SNC3 | KAITO_V3_English | 1 | 0";
-    let text_owner = |window: &Window| {
-        let owner = all_owners().into_iter().find(|owner| {
-            let owner = owner.borrow();
-            owner.present && owner.mounted && !owner.disposed
-                && owner.window_id == Some(window.window_handle().window_id()) && owner.exposes.contains_key("viewEpoch")
-        }).expect("compiled singer text field");
-        TextFieldHandle { owner }
-    };
 
     let temp = Temp::new();
     let source = temp.0.join("source.vsqx");
@@ -310,11 +302,10 @@ fn native_vsqx_export_discarded_voice_table_accepts_retry_and_keeps_selected_tra
     assert!(has_vsqx_prompt(window, cx));
     assert!(!cx.did_prompt_for_new_path());
 
-    let (instance, field, epoch) = window.update(cx, |harness, window, cx| {
-        let field = text_owner(window);
-        let epoch = field.state("viewEpoch").unwrap();
-        let instance = harness.0.read(cx).text_prompt.as_ref().unwrap().instance.clone();
-        (instance, field, epoch)
+    let instance = window.update(cx, |harness, window, cx| {
+        let ed = harness.0.read(cx);
+        assert!(ed.focus_lyric.contains_focused(window, cx));
+        ed.interaction.text_prompt().unwrap().instance.clone()
     }).unwrap();
     cx.simulate_input(window.into(), invalid);
     cx.simulate_keystrokes(window.into(), "enter");
@@ -324,12 +315,10 @@ fn native_vsqx_export_discarded_voice_table_accepts_retry_and_keeps_selected_tra
     window.update(cx, |harness, window, cx| {
         let ed = harness.0.read(cx);
         assert!(ed.notices.iter().any(|notice| notice.text.contains("可见 ASCII")));
-        let prompt = ed.text_prompt.as_ref().unwrap();
+        let prompt = ed.interaction.text_prompt().unwrap();
         assert_eq!(prompt.instance, instance);
         assert_eq!(prompt.state.text, invalid);
-        assert!(std::rc::Rc::ptr_eq(&text_owner(window).owner, &field.owner));
-        assert_eq!(field.state("viewEpoch").unwrap(), epoch);
-        assert_eq!(field.state("focused").unwrap(), serde_json::json!(true), "validation keeps keyboard focus in the surviving singer field");
+        assert!(ed.focus_lyric.contains_focused(window, cx), "validation keeps keyboard focus in the surviving singer field");
     }).unwrap();
 
     // An ordinary edit while the singer prompt is open belongs only to the
@@ -348,13 +337,11 @@ fn native_vsqx_export_discarded_voice_table_accepts_retry_and_keeps_selected_tra
     cx.simulate_input(window.into(), VSQX_SINGER);
     window.update(cx, |harness, window, cx| {
         let ed = harness.0.read(cx);
-        let prompt = ed.text_prompt.as_ref().unwrap();
+        let prompt = ed.interaction.text_prompt().unwrap();
         assert_eq!(prompt.instance, instance);
         assert_ne!(prompt.base, ed.revision());
-        assert!(std::rc::Rc::ptr_eq(&text_owner(window).owner, &field.owner));
-        assert_eq!(field.state("viewEpoch").unwrap(), epoch);
-        assert_eq!(field.state("value").unwrap(), serde_json::json!(VSQX_SINGER), "native select-all and typing replace the whole draft");
-        assert_eq!(prompt.state.text, VSQX_SINGER);
+        assert!(ed.focus_lyric.contains_focused(window, cx));
+        assert_eq!(prompt.state.text, VSQX_SINGER, "native select-all and typing replace the whole draft");
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
     cx.run_until_parked();

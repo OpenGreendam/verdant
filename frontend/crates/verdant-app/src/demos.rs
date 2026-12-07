@@ -10,7 +10,7 @@ use verdant_domain::{Pronunciation, PronunciationSource, Vibrato};
 #[cfg(test)]
 use verdant_domain::model::{Note, Track};
 #[cfg(test)]
-use crate::editor::{self, PINYIN_PROFILE};
+use crate::editor::PINYIN_PROFILE;
 
 pub const EXAMPLE_EXTENSION: &str = "verdant_builtin_example";
 pub const HEXIE_EXAMPLE_ID: &str = "hexie-title-excerpt";
@@ -384,20 +384,20 @@ mod foundation_tests {
 
     #[test]
     fn example_menu_uses_builtin_actions_without_displacing_local_projects() {
-        use crate::editor::MenuAction;
+        use crate::commands::AppCommand;
         use crate::menu::{MenuCommand, audition_menu_items, file_menu_items};
         let local = crate::auditions::AuditionProject { title:EXAMPLES[0].title.into(), path:"/local/edited.json".into() };
         let items = audition_menu_items(&[local.clone()]);
         for example in EXAMPLES {
             assert_eq!(items.iter().filter(|item| matches!(&item.command,
-                Some(MenuCommand::Editor(MenuAction::OpenBuiltinExample(id))) if id == example.id)).count(), 1);
+                Some(MenuCommand::Editor(AppCommand::OpenBuiltinExample(id))) if id == example.id)).count(), 1);
         }
         assert!(items.iter().any(|item| matches!(&item.command,
-            Some(MenuCommand::Editor(MenuAction::OpenAudition(path))) if path == &local.path)));
+            Some(MenuCommand::Editor(AppCommand::OpenAudition(path))) if path == &local.path)));
         assert!(items.iter().any(|item| matches!(&item.command,
-            Some(MenuCommand::Editor(MenuAction::ExampleCredits)))));
+            Some(MenuCommand::Editor(AppCommand::ExampleCredits)))));
         assert!(file_menu_items(&crate::files::Prefs::default()).iter().any(|item| matches!(&item.command,
-            Some(MenuCommand::Editor(MenuAction::ChooseExample)))));
+            Some(MenuCommand::Editor(AppCommand::ChooseExample)))));
         assert!(project("../unregistered-score").is_err());
     }
 

@@ -6,7 +6,8 @@ use verdant_domain::automation::{AutomationDocument,AutomationLane,AutomationOwn
 use verdant_media::{AssetPolicy,AudioClip,ImportLimits,MediaImporter};
 use verdant_midi::{CaptureOrigin,MidiCapture,MidiInputService,MidiPort,MidiTake};
 
-#[derive(Clone,Debug)]
+#[allow(dead_code)]
+#[derive(Clone,Debug,PartialEq,Eq)]
 pub enum IntegrationAction {
     AudioEdit(audio_edit_ui::AudioUiAction),Singers,ChooseSinger(String),InstallVoice,Phonemizers,ChoosePhonemizer(String),ChooseSingerPhonemizer(String,Option<String>),Segments,AddSegment,EditSegment(String),RemoveSegment(String),Dictionary,AddDictionaryEntry,EditDictionaryEntry(String,bool),RemoveDictionaryEntry(String,bool),ImportDictionary,ExportDictionary,
     MonitorPorts,Monitor(MidiPort),StopMonitoring,
@@ -14,6 +15,7 @@ pub enum IntegrationAction {
     Automation,EditAutomation(AutomationTarget),ToggleAutomation(AutomationTarget),RemoveAutomation(AutomationTarget),ScoreExport(verdant_exchange::Format),ExportScoreTrack(verdant_exchange::Format,usize),
     Scale,OtherTracks,ThreeLanes,AuditionSelection,Report,
 }
+#[allow(dead_code)]
 #[derive(Clone,Debug)]
 pub enum IntegrationPrompt { AudioEdit(audio_edit_ui::AudioPrompt),InstallVoice(super::voice_ui::VoiceImportDraft),Dictionary(Option<(String,bool)>),Segment(Option<String>),Clip(TrackId,String),Automation(AutomationTarget),VsqxExportSinger(async_channel::Sender<verdant_exchange::VocaloidVoice>),Scale }
 
@@ -33,7 +35,7 @@ impl Default for IntegrationState {
         report:String::new(),other_tracks:false,lanes:vec![Param::Pit],active_panel:0,scale_root:0,scale_intervals:Vec::new()}}
 }
 fn action(label:impl Into<gpui::SharedString>,command:IntegrationAction)->crate::menu::MenuItem{
-    crate::menu::MenuItem::action(label,MenuAction::Workflow(WorkflowAction::Integration(command)))
+    crate::menu::MenuItem::action(label,crate::commands::AppCommand::Integration(command))
 }
 impl Editor {
     pub fn run_integration(&mut self,command:IntegrationAction,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{

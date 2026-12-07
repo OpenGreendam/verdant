@@ -11,12 +11,21 @@
 //! DYN/BRE/BRI/CLE/GEN/OPE/GWL headers affect the selected note regions. The
 //! switch bypasses values without deleting point geometry; interpolation and
 //! point deletion each commit one undo step. Tension is not an engine control.
-use gpui::{App, Bounds, Context, CursorStyle, DispatchPhase, Entity, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, BorderStyle, TouchDragEvent, TouchPhase, Window, canvas, fill, prelude::*, px,quad};
+use gpui::{App, Bounds, Context, CursorStyle, Entity, Hitbox, HitboxBehavior, IntoElement, Pixels, BorderStyle, Window, canvas, fill, prelude::*, px,quad};
+#[cfg(test)]
+use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TouchPhase};
 use verdant_backend::params::Param;
 use verdant_session::PointerId;
-use crate::editor::{Editor, LaneTool, MenuAction, Tool};
+use crate::commands::AppCommand;
+use crate::editor::{Editor, LaneTool, Tool};
 use crate::paint::{Texts, b, flush_texts, polyline};
 use crate::theme::with_alpha;
+use crate::ui::UiAuthority;
+use crate::ui::controls::action;
+use crate::ui::gesture_surface::{
+    self, MotionIntent, PointerPhase, SelectionPolicy, SurfaceOperation,
+};
+use crate::ui::scroll;
 
 pub const DYN_MIN_DB: f64 = -24.0;
 pub const DYN_MAX_DB: f64 = 6.0;
@@ -103,7 +112,7 @@ pub fn phoneme_panel(ed: &Editor, editor: Entity<Editor>, cx: &App) -> impl Into
     }
     let durations = preview.as_deref().unwrap_or(&budget.durations_seconds);
     let rows_height = (budget.labels.len() as f32 * 22.0).min(180.0).max(22.0);
-    let mut rows = crate::proto_scroll::viewport("phoneme-duration-rows", "音素时长", "vertical").h(px(rows_height)).flex_none()
+    let mut rows = scroll::viewport("phoneme-duration-rows", "音素时长", "vertical").h(px(rows_height)).flex_none()
         .flex().flex_col().gap(px(3.0));
     for (index, (label, duration)) in budget.labels.iter().zip(durations).enumerate() {
         let scheduled = schedule.as_ref().and_then(|s| s.durations.get(index)).copied()
@@ -134,16 +143,16 @@ pub fn phoneme_panel(ed: &Editor, editor: Entity<Editor>, cx: &App) -> impl Into
 
 fn phoneme_strip(editor: Entity<Editor>) -> impl IntoElement {
     let draw = editor.clone(); let cancel = editor.clone();
-    crate::proto_editor_surface::surface(editor, "phoneme-boundaries", "音素时长边界", 0.0,
+    gesture_surface::surface(editor, "phoneme-boundaries", "音素时长边界", 0.0,
         move |input| native_phoneme_strip(draw.clone(), input).into_any_element(),
-        move |_, window, cx| {
+        move |_, _window, cx| {
             let owned = cx.try_global::<PhonemePanelState>().and_then(|state| state.drag.as_ref())
                 .is_some_and(|drag| drag.editor == cancel.entity_id());
-            if owned { cx.global_mut::<PhonemePanelState>().drag = None;  cancel.update(cx, |_, cx| cx.notify()); }
+            if owned { cx.global_mut::<PhonemePanelState>().drag = None; cancel.update(cx, |_, cx| cx.notify()); }
         })
 }
 
-fn native_phoneme_strip(editor: Entity<Editor>, input: crate::proto_editor_surface::Input) -> impl IntoElement {
+fn native_phoneme_strip(editor: Entity<Editor>, input: gesture_surface::Input) -> impl IntoElement {
     canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal), move |bounds, hitbox, window, cx| {
         if cx.try_global::<PhonemePanelState>().is_none() { cx.set_global(PhonemePanelState::default()); }
         let stale = cx.global::<PhonemePanelState>().drag.as_ref().is_some_and(|drag|
@@ -191,8 +200,8 @@ fn native_phoneme_strip(editor: Entity<Editor>, input: crate::proto_editor_surfa
     }).size_full()
 }
 
-fn begin_phoneme_drag(input: &crate::proto_editor_surface::Input, editor: &Entity<Editor>, pointer: PointerId, x: f64, bounds: Bounds<Pixels>,
-    window: &mut Window, cx: &mut App) -> bool {
+fn begin_phoneme_drag(input: &gesture_surface::Input, editor: &Entity<Editor>, pointer: PointerId, x: f64, bounds: Bounds<Pixels>,
+    _window: &mut Window, cx: &mut App) -> bool {
     if cx.global::<PhonemePanelState>().drag.is_some() { return false; }
     let (track, note, revision, boundary, position, total_seconds, lower_seconds, upper_seconds) = {
         let ed = editor.read(cx);
@@ -221,8 +230,11 @@ fn begin_phoneme_drag(input: &crate::proto_editor_surface::Input, editor: &Entit
             total_seconds * (left + minimum) as f64 / 1000.0,
             total_seconds * (right - minimum) as f64 / 1000.0)
     };
-    let accepted=editor.update(cx,|ed,cx|input.intent(ed,"phonemeGesture",vec![true.into(),true.into(),true.into()],window,cx)
-        .is_some_and(|intent|intent.kind=="phoneme-drag"));
+    let accepted = editor.update(cx, |ed, _| {
+        input
+            .phoneme_gesture(ed, true, true, true)
+            .is_some_and(|intent| intent.operation == SurfaceOperation::PhonemeDrag)
+    });
     if !accepted {return false;}
     let drag = PhonemeBoundaryDrag {
         editor: editor.entity_id(), track, note, revision, pointer, boundary, start_x: x,
@@ -244,7 +256,7 @@ fn move_phoneme_drag(editor: &Entity<Editor>, pointer: PointerId, x: f64, bounds
     editor.update(cx, |_, cx| cx.notify());
 }
 
-fn end_phoneme_drag(editor: &Entity<Editor>, pointer: PointerId, cancel: bool, window: &mut Window, cx: &mut App) {
+fn end_phoneme_drag(editor: &Entity<Editor>, pointer: PointerId, cancel: bool, _window: &mut Window, cx: &mut App) {
     if !cx.global::<PhonemePanelState>().drag.as_ref().is_some_and(|drag|
         drag.editor == editor.entity_id() && drag.pointer == pointer) { return; }
     let Some(drag) = cx.global_mut::<PhonemePanelState>().drag.take() else { return };
@@ -265,11 +277,10 @@ fn end_phoneme_drag(editor: &Entity<Editor>, pointer: PointerId, cancel: bool, w
 }
 
 fn install_phoneme_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &Hitbox,
-    input: &crate::proto_editor_surface::Input, window: &mut Window) {
+    input: &gesture_surface::Input, window: &mut Window) {
     if hitbox.is_hovered(window) { window.set_cursor_style(CursorStyle::ResizeLeftRight, hitbox); }
-    let e = editor.clone(); let policy=input.clone();
-    crate::proto_editor_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
-        use crate::proto_editor_surface::PointerPhase;
+    let e = editor.clone(); let policy = input.clone();
+    gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
         match event.phase {
             PointerPhase::Begin => begin_phoneme_drag(&policy,&e,event.pointer,event.x,bounds,window,cx),
             PointerPhase::Sample => { move_phoneme_drag(&e,event.pointer,event.x,bounds,cx); true }
@@ -306,7 +317,7 @@ pub fn lane(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usize) -> i
 fn parameter_lane(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usize) -> impl IntoElement {
     let surface_editor = editor.clone();
     let cancel = editor.clone();
-    let surface = crate::proto_editor_surface::surface(editor.clone(), format!("parameter-{slot}-{param:?}"),
+    let surface = gesture_surface::surface(editor.clone(), format!("parameter-{slot}-{param:?}"),
         format!("{param:?} 参数曲线"), 0.0,
         move |input| {
           let surface_editor = surface_editor.clone();
@@ -318,9 +329,10 @@ fn parameter_lane(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usize
         crate::roll::install_roll_scroll(&surface_editor, bounds, &hitbox, crate::roll::ScrollSurface::Timeline,&input,window);
           }).size_full().into_any_element()
         },
-        move |_,window,cx| cancel.update(cx, |ed,cx| {
-            if ed.integrations.active_panel == slot && ed.lane_stroke.as_ref().is_some_and(|s| !s.roll && s.param == param) {
-                ed.lane_stroke = None;  cx.notify();
+        move |_, _window, cx| cancel.update(cx, |ed, cx| {
+            if ed.integrations.active_panel == slot && ed.interaction.lane_stroke().is_some_and(|s| !s.roll && s.param == param) {
+                ed.interaction.clear_lane_stroke();
+                cx.notify();
             }
         }));
     if param == Param::Dyn || (param.is_expression() && param != Param::Portamento) {
@@ -336,9 +348,9 @@ fn region_controls(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usiz
     let any_disabled = !selected.is_empty() && selected.iter().all(|n| ed.region_lane_disabled(n, param));
     let current_interp = selected.first().map(|n| n.curves.interpolation(param.short()));
     let (th, enabled) = (ed.theme, !any_disabled);
-    let button = move |key: &str, label: &str, active: bool| crate::proto_controls::action(
+    let button = move |key: &str, label: &str, active: bool| action(
         format!("region-{}-{slot}-{key}", param.short()), format!("{}：{label}", param.name()))
-        .authority(crate::proto_controls::editor_authority(ed))
+        .authority(UiAuthority::for_editor(ed))
         .aria_selected(active)
         .cursor_pointer()
         .h(px(20.0))
@@ -444,16 +456,16 @@ fn tempo_points<'a>(points: &'a [verdant_domain::model::TempoPoint], drag: Optio
 pub fn tempo_lane(editor: Entity<Editor>) -> impl IntoElement {
     let held: std::rc::Rc<std::cell::RefCell<Option<TempoPreview>>> = Default::default();
     let draw_state = held.clone(); let draw = editor.clone(); let cancel = editor.clone();
-    crate::proto_editor_surface::surface(editor, "tempo-points", "速度曲线", 0.0,
+    gesture_surface::surface(editor, "tempo-points", "速度曲线", 0.0,
         move |input| native_tempo_lane(draw.clone(),input,draw_state.clone()).into_any_element(),
-        move |_,window,cx| {
+        move |_, _window, cx| {
             if let Some(preview) = held.borrow().as_ref() {
-                if preview.borrow_mut().take().is_some() {  cancel.update(cx,|_,cx|cx.notify()); }
+                if preview.borrow_mut().take().is_some() { cancel.update(cx, |_, cx| cx.notify()); }
             }
         })
 }
 
-fn native_tempo_lane(editor: Entity<Editor>, input: crate::proto_editor_surface::Input,
+fn native_tempo_lane(editor: Entity<Editor>, input: gesture_surface::Input,
     held: std::rc::Rc<std::cell::RefCell<Option<TempoPreview>>>) -> impl IntoElement {
     let prepaint_editor = editor.clone();
     let prepaint_input = input.clone();
@@ -519,8 +531,8 @@ fn paint_tempo(editor: &Entity<Editor>, bounds: Bounds<Pixels>, drag: Option<&Te
     });
 }
 
-fn begin_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f64, y: f64, height: f64, snap: bool, window: &mut Window, cx: &mut Context<Editor>) -> bool {
-    if preview.borrow().is_some() || ed.session.gesture.is_some() || ed.lane_stroke.is_some() || !ed.commit_pending_lyric(cx) { return false; }
+fn begin_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f64, y: f64, height: f64, snap: bool, _window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    if preview.borrow().is_some() || ed.session.gesture.is_some() || ed.interaction.lane_stroke().is_some() || !ed.commit_pending_lyric(cx) { return false; }
     let range = tempo_range(&ed.project().tempo_map);
     let hit = tempo_hit(ed, x, y, height, range);
     let raw_tick = ed.session.viewport.x_to_tick(x);
@@ -537,7 +549,7 @@ fn begin_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f
     true
 }
 
-fn move_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f64, y: f64, height: f64, intent: &crate::proto_editor_surface::MotionIntent, cx: &mut Context<Editor>) {
+fn move_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f64, y: f64, height: f64, intent: &MotionIntent, cx: &mut Context<Editor>) {
     let mut preview = preview.borrow_mut();
     let Some(drag) = preview.as_mut().filter(|drag| drag.pointer == pointer) else { return };
     if drag.base != ed.revision() || drag.project_id != ed.project().project_id { preview.take(); cx.notify(); return; }
@@ -562,7 +574,7 @@ fn move_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, x: f6
     cx.notify();
 }
 
-fn end_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, window: &mut Window, cx: &mut Context<Editor>) {
+fn end_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, _window: &mut Window, cx: &mut Context<Editor>) {
     if !preview.borrow().as_ref().is_some_and(|drag| drag.pointer == pointer) { return; }
     let drag = preview.borrow_mut().take().unwrap();
 
@@ -576,56 +588,49 @@ fn end_tempo(ed: &mut Editor, preview: &TempoPreview, pointer: PointerId, window
     cx.notify();
 }
 
-fn cancel_tempo(preview: &TempoPreview, pointer: PointerId, window: &mut Window, cx: &mut Context<Editor>) {
-    if !preview.borrow().as_ref().is_some_and(|drag| drag.pointer == pointer) { return; }
-    preview.borrow_mut().take();
-
-    cx.notify();
-}
-
 fn tempo_context(ed: &mut Editor, x: f64, y: f64, height: f64, window: &mut Window, cx: &mut Context<Editor>) {
-    use crate::editor::WorkflowAction;
     use crate::menu::MenuItem;
     let hit = tempo_hit(ed, x, y, height, tempo_range(&ed.project().tempo_map));
     let tick = hit.unwrap_or_else(|| ed.session.snap.snap(ed.session.viewport.x_to_tick(x)).max(0));
     ed.show_menu(window.mouse_position(), vec![
-        MenuItem::action("编辑 / 新增速度事件…", MenuAction::Workflow(WorkflowAction::EditTempo(tick))),
-        MenuItem::action("删除速度事件", MenuAction::Workflow(WorkflowAction::DeleteTempo(tick))).enabled(hit.is_some() && tick != 0),
+        MenuItem::action("编辑 / 新增速度事件…", AppCommand::EditTempo(Some(tick))),
+        MenuItem::action("删除速度事件", AppCommand::DeleteTempo(Some(tick))).enabled(hit.is_some() && tick != 0),
     ], window, cx);
 }
 
 fn install_tempo_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &Hitbox,
-    preview: &TempoPreview, input: &crate::proto_editor_surface::Input, window: &mut Window) {
+    preview: &TempoPreview, input: &gesture_surface::Input, window: &mut Window) {
     if hitbox.is_hovered(window) { window.set_cursor_style(CursorStyle::Crosshair, hitbox); }
-    let (e,state,policy) = (editor.clone(),preview.clone(),input.clone());
+    let (e, state, policy) = (editor.clone(), preview.clone(), input.clone());
     let height = f64::from(bounds.size.height);
-    crate::proto_editor_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
-        use crate::proto_editor_surface::PointerPhase;
+    gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
         e.update(cx, |ed,cx| match event.phase {
             PointerPhase::Begin => {
-                let hit=tempo_hit(ed,event.x,event.y,height,tempo_range(&ed.project().tempo_map));
-                let Some(intent)=policy.intent(ed,"pointGesture",vec!["tempo".into(),hit.is_some().into(),false.into(),
-                    (event.clicks as u64).into(),event.modifiers.alt.into()],window,cx) else{return false;};
-                if intent.kind=="edit-tempo" {
-                    let tick = tempo_hit(ed,event.x,event.y,height,tempo_range(&ed.project().tempo_map))
-                        .unwrap_or_else(||ed.session.snap.snap(ed.session.viewport.x_to_tick(event.x)).max(0));
-                    ed.run_workflow(crate::editor::WorkflowAction::EditTempo(tick),window,cx);
+                let hit = tempo_hit(ed, event.x, event.y, height, tempo_range(&ed.project().tempo_map));
+                let Some(intent) = policy.point_gesture(ed, "tempo", hit.is_some(), false, event.clicks, event.modifiers.alt) else { return false; };
+                if intent.operation == SurfaceOperation::EditTempo {
+                    let tick = tempo_hit(ed, event.x, event.y, height, tempo_range(&ed.project().tempo_map))
+                        .unwrap_or_else(|| ed.session.snap.snap(ed.session.viewport.x_to_tick(event.x)).max(0));
+                    ed.run_command(AppCommand::EditTempo(Some(tick)), window, cx);
                     false
-                } else if matches!(intent.kind.as_str(),"move-tempo"|"create-tempo") { begin_tempo(ed,&state,event.pointer,event.x,event.y,height,intent.snap,window,cx) }
-                else {false}
+                } else if matches!(intent.operation, SurfaceOperation::MoveTempo | SurfaceOperation::CreateTempo) {
+                    begin_tempo(ed, &state, event.pointer, event.x, event.y, height, intent.snap, window, cx)
+                } else { false }
             }
             PointerPhase::Sample => {
-                if let Some(intent)=policy.motion(ed,event.x,event.y,event.modifiers,window,cx) {
-                    move_tempo(ed,&state,event.pointer,event.x,event.y,height,&intent,cx);
+                if let Some(intent) = policy.motion(ed, event.x, event.y, event.modifiers) {
+                    move_tempo(ed, &state, event.pointer, event.x, event.y, height, &intent, cx);
                 }
                 true
             }
-            PointerPhase::Finish => { end_tempo(ed,&state,event.pointer,window,cx); true }
+            PointerPhase::Finish => { end_tempo(ed, &state, event.pointer, window, cx); true }
             PointerPhase::Context => {
-                let hit=tempo_hit(ed,event.x,event.y,height,tempo_range(&ed.project().tempo_map));
-                if policy.intent(ed,"pointGesture",vec!["tempo".into(),hit.is_some().into(),true.into(),
-                    (event.clicks as u64).into(),event.modifiers.alt.into()],window,cx).is_some_and(|intent|intent.kind=="point-menu") {
-                    state.borrow_mut().take(); tempo_context(ed,event.x,event.y,height,window,cx);
+                let hit = tempo_hit(ed, event.x, event.y, height, tempo_range(&ed.project().tempo_map));
+                if policy.point_gesture(ed, "tempo", hit.is_some(), true, event.clicks, event.modifiers.alt)
+                    .is_some_and(|intent| intent.operation == SurfaceOperation::PointMenu)
+                {
+                    state.borrow_mut().take();
+                    tempo_context(ed, event.x, event.y, height, window, cx);
                 }
                 false
             }
@@ -691,12 +696,12 @@ fn paint_lane(editor:&Entity<Editor>,bounds:Bounds<Pixels>,param:Param,window: &
             }
             match param {
                 Param::Portamento => {
-                    let preview = ed.lane_stroke.as_ref().filter(|stroke| stroke.param == param && !stroke.roll)
+                    let preview = ed.interaction.lane_stroke().filter(|stroke| stroke.param == param && !stroke.roll)
                         .and_then(|stroke| crate::curve_span::note_value(&stroke.samples, note.start_tick, note.duration_tick,
                             param.default_value(), stroke.erase));
                     let value = preview.unwrap_or_else(|| verdant_backend::f0::portamento_position(note));
                     let authored = !note.curves.expression("POR").is_empty() || preview.is_some();
-                    let line_color = if preview.is_some() && ed.lane_stroke.as_ref().is_some_and(|stroke| stroke.erase) { th.error }
+                    let line_color = if preview.is_some() && ed.interaction.lane_stroke().is_some_and(|stroke| stroke.erase) { th.error }
                         else if authored { color } else { with_alpha(th.text_tertiary, 0.6) };
                     let y = y_of(param, value, height, range);
                     polyline(window, o, [Some((left, y)), Some((right, y))], if authored { 2.0 } else { 1.0 }, line_color);
@@ -714,13 +719,13 @@ fn paint_lane(editor:&Entity<Editor>,bounds:Bounds<Pixels>,param:Param,window: &
                     for (id,tick,value) in &points {
                         let x = vp.tick_to_x((note.start_tick + tick) as f64);
                         if (0.0..=w).contains(&x){let selected=!ed.point_selection.is_empty()&&ed.param==param&&ed.point_selection.contains(&(note.id.clone(),id.clone()));
-                            let shift=ed.lane_stroke.as_ref().filter(|s|s.param==param&&s.point.is_some()&&selected).and_then(|s|Some((s.samples.last()?.0-s.samples.first()?.0,s.samples.last()?.1-s.samples.first()?.1))).unwrap_or((0.,0.));
+                            let shift=ed.interaction.lane_stroke().filter(|s|s.param==param&&s.point.is_some()&&selected).and_then(|s|Some((s.samples.last()?.0-s.samples.first()?.0,s.samples.last()?.1-s.samples.first()?.1))).unwrap_or((0.,0.));
                             let x=vp.tick_to_x((note.start_tick+tick)as f64+shift.0);let y=y_of(param,*value+shift.1,height,range);if selected{window.paint_quad(fill(b(x-4.,y-4.,8.,8.,o),th.text));}window.paint_quad(fill(b(x-2.,y-2.,4.,4.,o),th.accent));
                         }
                     }
                 }
                 Param::Vibrato => {
-                    let preview = ed.lane_stroke.as_ref().filter(|stroke| stroke.param == param && !stroke.roll && stroke.tool != LaneTool::Select)
+                    let preview = ed.interaction.lane_stroke().filter(|stroke| stroke.param == param && !stroke.roll && stroke.tool != LaneTool::Select)
                         .and_then(|stroke| crate::curve_span::note_value(&stroke.samples, note.start_tick, note.duration_tick,
                             0., stroke.erase));
                     let value = preview.unwrap_or_else(|| note.vibrato.as_ref().map(|v| v.depth_cents).unwrap_or(0) as f64);
@@ -730,7 +735,7 @@ fn paint_lane(editor:&Entity<Editor>,bounds:Bounds<Pixels>,param:Param,window: &
                 _ => {},
             }
         }
-        if let Some(stroke) = ed.lane_stroke.as_ref().filter(|s| s.param == param && !s.roll && s.param != Param::Portamento) {
+        if let Some(stroke) = ed.interaction.lane_stroke().filter(|s| s.param == param && !s.roll && s.param != Param::Portamento) {
             if stroke.tool==LaneTool::Select&&stroke.point.is_none(){if let(Some(first),Some(last))=(stroke.samples.first(),stroke.samples.last()){
                 let(x0,x1)=(vp.tick_to_x(first.0),vp.tick_to_x(last.0));let(y0,y1)=(y_of(param,first.1,height,range),y_of(param,last.1,height,range));window.paint_quad(quad(b(x0.min(x1),y0.min(y1),(x1-x0).abs().max(1.),(y1-y0).abs().max(1.),o),px(0.),with_alpha(th.accent,0.1),px(1.),th.accent,BorderStyle::Dashed));
             }}else{
@@ -747,8 +752,8 @@ fn paint_lane(editor:&Entity<Editor>,bounds:Bounds<Pixels>,param:Param,window: &
     text.push((scale, gpui::point(o.x + px((w - scale_width).max(6.0) as f32), o.y + px(3.0)), 10.0, th.text_tertiary));
 }
 
-fn down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,param:Param,slot:usize,pointer: PointerId, x: f64, y: f64, height: f64, modifiers: gpui::Modifiers, window: &mut Window, cx: &mut Context<Editor>) -> bool {
-    if ed.lane_stroke.is_some(){return false;}
+fn down(input:&gesture_surface::Input,ed:&mut Editor,param:Param,slot:usize,pointer: PointerId, x: f64, y: f64, height: f64, modifiers: gpui::Modifiers, _window: &mut Window, cx: &mut Context<Editor>) -> bool {
+    if ed.interaction.lane_stroke().is_some(){return false;}
     if ed.param!=param{ed.point_selection.clear();}ed.param=param;ed.integrations.active_panel=slot;
     if !verdant_backend::params::support(ed.param, ed.route(), ed.scheduler.capabilities.as_ref()).is_effective() { return false; }
     let tick = ed.session.viewport.x_to_tick(x);
@@ -771,18 +776,23 @@ fn down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,param:Param,slo
         }
     }
     let selected=point.as_ref().is_some_and(|(note,point,_,_)|ed.point_selection.contains(&(note.clone(),point.clone())));
-    let tool=match ed.lane_tool {LaneTool::Pencil=>"pencil",LaneTool::Line=>"line",LaneTool::Smooth=>"smooth",LaneTool::Eraser=>"eraser",LaneTool::Select=>"select"};
-    let Some(intent)=input.intent(ed,"curveGesture",vec![tool.into(),(ed.tool==Tool::Eraser).into(),point.is_some().into(),selected.into(),points.into(),
-        (param==Param::Portamento).into(),modifiers.shift.into(),modifiers.alt.into()],window,cx) else{return false;};
-    let tool=match intent.kind.as_str(){"curve-point"|"curve-select"=>LaneTool::Select,"curve-line"=>LaneTool::Line,
-        "curve-smooth"=>LaneTool::Smooth,"curve-erase"=>LaneTool::Eraser,"curve-pencil"=>LaneTool::Pencil,_=>return false};
-    let erase=intent.kind=="curve-erase";
+    let Some(intent)=input.curve_gesture(ed,ed.lane_tool,ed.tool==Tool::Eraser,point.is_some(),selected,points,
+        param==Param::Portamento,modifiers.shift,modifiers.alt) else{return false;};
+    let tool=match intent.operation{
+        SurfaceOperation::CurvePoint | SurfaceOperation::CurveSelect => LaneTool::Select,
+        SurfaceOperation::CurveLine => LaneTool::Line,
+        SurfaceOperation::CurveSmooth => LaneTool::Smooth,
+        SurfaceOperation::CurveErase => LaneTool::Eraser,
+        SurfaceOperation::CurvePencil => LaneTool::Pencil,
+        _ => return false,
+    };
+    let erase=intent.operation==SurfaceOperation::CurveErase;
     let value = if erase && param == Param::Pit { 0. } else { value_at(ed.param, y, height, ed.pit_range_cents) };
-    let point=if intent.kind=="curve-point" {point}else{None};
+    let point=if intent.operation==SurfaceOperation::CurvePoint {point}else{None};
     let (note, point, tick, value) = match point {
         Some((note, point, tick, value)) => {
-            if intent.selection=="toggle" { if !ed.point_selection.insert((note.clone(),point.clone())){ed.point_selection.remove(&(note.clone(),point.clone()));} }
-            else if intent.selection=="replace"{ed.point_selection=[(note.clone(),point.clone())].into();}
+            if intent.selection==SelectionPolicy::Toggle { if !ed.point_selection.insert((note.clone(),point.clone())){ed.point_selection.remove(&(note.clone(),point.clone()));} }
+            else if intent.selection==SelectionPolicy::Replace {ed.point_selection=[(note.clone(),point.clone())].into();}
             ed.session.selection.insert(note.clone());(Some(note),Some(point),tick,value)
         },
         None => (None, None, if intent.snap { ed.session.snap.snap(tick) as f64 } else { tick }, value),
@@ -790,24 +800,24 @@ fn down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,param:Param,slo
     if !ed.begin_curve(ed.param, pointer, note, point, false, tick, value, (x, y), erase, tool) { return false; }
      cx.notify(); true
 }
-fn moved(ed:&mut Editor,param:Param,pointer: PointerId, x: f64, y: f64, height: f64, intent:&crate::proto_editor_surface::MotionIntent, cx: &mut Context<Editor>) {
-    if !ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer && !s.roll && s.param==param) { return; }
+fn moved(ed:&mut Editor,param:Param,pointer: PointerId, x: f64, y: f64, height: f64, intent:&MotionIntent, cx: &mut Context<Editor>) {
+    if !ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer && !s.roll && s.param==param) { return; }
     let tick = ed.session.viewport.x_to_tick(x);
     let value=value_at(param,y,height,ed.pit_range_cents);
     ed.curve_sample(pointer, tick, value, intent); cx.notify();
 }
-fn up(ed:&mut Editor,param:Param,pointer: PointerId, window: &mut Window, cx: &mut Context<Editor>) {
-    if !ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer && !s.roll && s.param==param) { return; }
+fn up(ed:&mut Editor,param:Param,pointer: PointerId, _window: &mut Window, cx: &mut Context<Editor>) {
+    if !ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer && !s.roll && s.param==param) { return; }
 
     {
-        let (from, to) = ed.lane_stroke.as_ref().unwrap().samples.iter()
+        let (from, to) = ed.interaction.lane_stroke().unwrap().samples.iter()
             .fold((f64::INFINITY, f64::NEG_INFINITY), |(from, to), sample| (from.min(sample.0), to.max(sample.0)));
         if !ed.region_lane_editable(param, from, to) {
-            ed.lane_stroke = None; ed.notice("绘制区域包含已旁路的曲线；先启用后再编辑"); cx.notify(); return;
+            ed.interaction.clear_lane_stroke(); ed.notice("绘制区域包含已旁路的曲线；先启用后再编辑"); cx.notify(); return;
         }
     }
-    if param == Param::Pit && ed.lane_stroke.as_ref().is_some_and(|s| s.point.is_none() && s.tool != LaneTool::Select) {
-        let Some(stroke) = ed.lane_stroke.take() else { return; };
+    if param == Param::Pit && ed.interaction.lane_stroke().is_some_and(|s| s.point.is_none() && s.tool != LaneTool::Select) {
+        let Some(stroke) = ed.interaction.take_lane_stroke() else { return; };
         if stroke.base == ed.revision() {
             if let Some(track) = ed.active_track() {
                 let line;
@@ -825,36 +835,36 @@ fn up(ed:&mut Editor,param:Param,pointer: PointerId, window: &mut Window, cx: &m
 }
 fn context(ed: &mut Editor, tick: i64, window: &mut Window, cx: &mut Context<Editor>) {
     use crate::menu::MenuItem;
-    let items = vec![MenuItem::action("自由绘制", MenuAction::SetLaneTool(LaneTool::Pencil)), MenuItem::action("直线", MenuAction::SetLaneTool(LaneTool::Line)),
-        MenuItem::action("擦除", MenuAction::SetLaneTool(LaneTool::Eraser)), MenuItem::separator(),
-        MenuItem::action("框选控制点",MenuAction::SetLaneTool(LaneTool::Select)),
-        MenuItem::action("选择所选音符的全部点",MenuAction::Workflow(crate::editor::WorkflowAction::SelectPoints)),
-        MenuItem::action("变换选中点…",MenuAction::Workflow(crate::editor::WorkflowAction::TransformPoints)),
-        MenuItem::action("线性插值",MenuAction::Workflow(crate::editor::WorkflowAction::Interpolation(verdant_domain::editing::Interpolation::Linear))),
-        MenuItem::action("阶梯插值",MenuAction::Workflow(crate::editor::WorkflowAction::Interpolation(verdant_domain::editing::Interpolation::Hold))),
-        MenuItem::action("余弦插值",MenuAction::Workflow(crate::editor::WorkflowAction::Interpolation(verdant_domain::editing::Interpolation::Cosine))),
-        MenuItem::action("单调曲线插值",MenuAction::Workflow(crate::editor::WorkflowAction::Interpolation(verdant_domain::editing::Interpolation::Cubic))),
-        MenuItem::action("复制选中音符的曲线", MenuAction::CopyCurve), MenuItem::action("在光标处粘贴曲线", MenuAction::PasteCurveAt(tick)).enabled(ed.curve_clipboard.is_some())];
+    let items = vec![MenuItem::action("自由绘制", AppCommand::SetLaneTool(LaneTool::Pencil)), MenuItem::action("直线", AppCommand::SetLaneTool(LaneTool::Line)),
+        MenuItem::action("擦除", AppCommand::SetLaneTool(LaneTool::Eraser)), MenuItem::separator(),
+        MenuItem::action("框选控制点", AppCommand::SetLaneTool(LaneTool::Select)),
+        MenuItem::action("选择所选音符的全部点", AppCommand::SelectPoints),
+        MenuItem::action("变换选中点…", AppCommand::TransformPoints),
+        MenuItem::action("线性插值", AppCommand::SetInterpolation(verdant_domain::editing::Interpolation::Linear)),
+        MenuItem::action("阶梯插值", AppCommand::SetInterpolation(verdant_domain::editing::Interpolation::Hold)),
+        MenuItem::action("余弦插值", AppCommand::SetInterpolation(verdant_domain::editing::Interpolation::Cosine)),
+        MenuItem::action("单调曲线插值", AppCommand::SetInterpolation(verdant_domain::editing::Interpolation::Cubic)),
+        MenuItem::action("复制选中音符的曲线", AppCommand::CopyCurve), MenuItem::action("在光标处粘贴曲线", AppCommand::PasteCurveAt(tick)).enabled(ed.curve_clipboard.is_some())];
     ed.show_menu(window.mouse_position(), items, window, cx);
 }
-fn cancel_lane_pointer(ed: &mut Editor, param: Param, slot: usize, pointer: PointerId, window: &mut Window, cx: &mut Context<Editor>) {
-    if ed.integrations.active_panel != slot || !ed.lane_stroke.as_ref()
+#[allow(dead_code)]
+fn cancel_lane_pointer(ed: &mut Editor, param: Param, slot: usize, pointer: PointerId, _window: &mut Window, cx: &mut Context<Editor>) {
+    if ed.integrations.active_panel != slot || !ed.interaction.lane_stroke()
         .is_some_and(|stroke| stroke.pointer == pointer && !stroke.roll && stroke.param == param) { return; }
-    ed.lane_stroke = None;
+    ed.interaction.clear_lane_stroke();
 
     cx.notify();
 }
 
 fn install_input(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,param:Param,slot:usize,
-    input:&crate::proto_editor_surface::Input,window:&mut Window,_:&mut App) {
+    input:&gesture_surface::Input,window:&mut Window,_:&mut App) {
     if hitbox.is_hovered(window) { window.set_cursor_style(CursorStyle::Crosshair,hitbox); }
     let e=editor.clone(); let height=f64::from(bounds.size.height);let policy=input.clone();
-    crate::proto_editor_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
-        use crate::proto_editor_surface::PointerPhase;
+    gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
         e.update(cx,|ed,cx| match event.phase {
             PointerPhase::Begin => down(&policy,ed,param,slot,event.pointer,event.x,event.y,height,event.modifiers,window,cx),
             PointerPhase::Sample => { if ed.integrations.active_panel==slot {
-                if let Some(intent)=policy.motion(ed,event.x,event.y,event.modifiers,window,cx) {moved(ed,param,event.pointer,event.x,event.y,height,&intent,cx);}
+                if let Some(intent)=policy.motion(ed,event.x,event.y,event.modifiers) {moved(ed,param,event.pointer,event.x,event.y,height,&intent,cx);}
             } true }
             PointerPhase::Finish => { if ed.integrations.active_panel==slot { up(ed,param,event.pointer,window,cx); } true }
             PointerPhase::Context => { ed.param=param; ed.integrations.active_panel=slot; context(ed,ed.session.viewport.x_to_tick(event.x) as i64,window,cx); true }
@@ -872,7 +882,7 @@ mod pointer_boundary_tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let (editor, tempo, preview) = (self.editor.clone(), self.tempo, self.preview.clone());
             let cancel_editor = editor.clone(); let cancel_preview = preview.clone();
-            let compiled = crate::proto_editor_surface::surface(editor.clone(), "lane-native-regression", "参数曲线", 0.0,
+            let compiled = gesture_surface::surface(editor.clone(), "lane-native-regression", "参数曲线", 0.0,
                 move |input| {
                     let editor = editor.clone(); let preview = preview.clone();
                     canvas(|bounds,window,_|window.insert_hitbox(bounds,HitboxBehavior::Normal),move |bounds,hitbox,window,cx| {
@@ -880,9 +890,9 @@ mod pointer_boundary_tests {
                         else { install_input(&editor,bounds,&hitbox,Param::Dyn,0,&input,window,cx); }
                     }).size_full().into_any_element()
                 },
-                move |_,window,cx| {
+                move |_, _window, cx| {
                     cancel_preview.borrow_mut().take();
-                    cancel_editor.update(cx,|ed,cx| { ed.lane_stroke=None;cx.notify(); });
+                    cancel_editor.update(cx, |ed, cx| { ed.interaction.clear_lane_stroke(); cx.notify(); });
                 });
             div().size_full().child(div().w(px(160.0)).h(px(80.0)).child(compiled))
                 .child(canvas(|_, _, _| {}, |_, _, window, _| {
@@ -915,7 +925,7 @@ mod pointer_boundary_tests {
     }
     fn owner(host: &Harness, cx: &App) -> Option<PointerId> {
         if host.tempo { host.preview.borrow().as_ref().map(|drag| drag.pointer) }
-        else { host.editor.read(cx).lane_stroke.as_ref().map(|stroke| stroke.pointer) }
+        else { host.editor.read(cx).interaction.lane_stroke().map(|stroke| stroke.pointer) }
     }
     fn down(host: &Harness, window: &mut Window, cx: &mut App) {
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {

@@ -324,6 +324,7 @@ impl crate::editor::Editor {
 
     /// Switch to the opposite of the currently displayed appearance, including
     /// when that appearance came from the OS or the CLI.
+    #[allow(dead_code)]
     pub fn toggle_appearance(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) {
         self.theme = Theme::toggle(window.appearance(), &mut self.appearance_override, &mut self.prefs);
         self.prefs_dirty = true;
@@ -333,6 +334,7 @@ impl crate::editor::Editor {
 
 /// Compact preference selector for an editor settings surface. Every choice
 /// uses the same live action; a CLI override is shown until the user chooses.
+#[allow(dead_code)]
 pub fn appearance_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<crate::editor::Editor>) -> impl gpui::IntoElement {
     use gpui::{div, prelude::*, px};
     let theme = editor.theme;
@@ -350,7 +352,7 @@ pub fn appearance_controls(editor: &crate::editor::Editor, cx: &mut gpui::Contex
             ("appearance-dark", "深色", AppearancePreference::Dark),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::proto_controls::action(id, format!("外观：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::controls::action(id, format!("外观：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[AppearancePreference::System,AppearancePreference::Light,AppearancePreference::Dark].get(index) {
                     entity.update(cx,|ed,cx|ed.set_appearance_preference(*preference,window,cx));
                 }})
@@ -376,7 +378,7 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
             ("pride-off", "关", PridePreference::Off),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::proto_controls::action(id, format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::controls::action(id, format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[PridePreference::Auto,PridePreference::On,PridePreference::Off].get(index) {
                     entity.update(cx,|ed,cx|ed.set_pride_preference(*preference,window,cx));
                 }})

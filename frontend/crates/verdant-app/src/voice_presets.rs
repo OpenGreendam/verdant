@@ -26,8 +26,8 @@ pub fn language_label(language: &str, support: &str) -> String {
 
 impl Editor {
     pub fn singer_menu_items(&self) -> Result<Vec<crate::menu::MenuItem>, String> {
+        use crate::commands::AppCommand;
         use crate::editor::integrations::IntegrationAction;
-        use crate::editor::{MenuAction, WorkflowAction};
         let caps = self.scheduler.capabilities.as_ref().ok_or("等待后端报告已安装歌手")?;
         let mut items = Vec::new();
         if let Some(catalog) = &caps.voices {
@@ -40,14 +40,14 @@ impl Editor {
                     .is_some_and(|(effective, _)| effective == reference);
                 let label = format!("{} · {reference} · {}", voice.display_name,
                     if declared.is_empty() { "语言未声明" } else { &declared });
-                let command = MenuAction::Workflow(WorkflowAction::Integration(IntegrationAction::ChooseSinger(reference.clone())));
+                let command = AppCommand::Integration(IntegrationAction::ChooseSinger(reference.clone()));
                 items.push(if voice.available { crate::menu::MenuItem::action(label, command).checked(selected) }
                     else { crate::menu::MenuItem::disabled(format!("{label} · 不可用")) });
             }
             if items.is_empty() { items.push(crate::menu::MenuItem::disabled("尚未安装本地歌手")); }
         } else { items.push(crate::menu::MenuItem::disabled("引擎仅配置了启动时的默认歌手")); }
         items.push(crate::menu::MenuItem::separator());
-        items.push(crate::menu::MenuItem::action("导入 verdant-voice 声库…", MenuAction::Workflow(WorkflowAction::Integration(IntegrationAction::InstallVoice))));
+        items.push(crate::menu::MenuItem::action("导入 verdant-voice 声库…", AppCommand::Integration(IntegrationAction::InstallVoice)));
         Ok(items)
     }
 
@@ -69,7 +69,7 @@ impl Editor {
         };
         controls = controls.child(
             crate::ui_controls::combo_row("track-singer-picker", Some("mic-vocal"), singer_name, "选择轨道歌手", th)
-                .authority(crate::proto_controls::editor_authority(self))
+                .authority(crate::ui::UiAuthority::for_editor(self))
                 .on_click(cx.listener(move |ed, _, window, cx| open_singers(ed, window, cx)))
                 .on_a11y_action(AccessibleAction::Click, crate::view::a11y_listener(cx, move |ed, _, window, cx| open_singers(ed, window, cx))),
         );
@@ -91,7 +91,7 @@ impl Editor {
         let open_lang_menu = move |ed: &mut Editor, anchor: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut Context<Editor>| {
             let mut items = vec![crate::menu::MenuItem::action(
                 "跟随读音器（默认）",
-                crate::editor::MenuAction::SetTrackLanguage { track: tid_click.clone(), language: None },
+                crate::commands::AppCommand::SetTrackLanguage { track: tid_click.clone(), language: None },
             ).checked(cur_click.is_none())];
             if !langs_click.is_empty() {
                 items.push(crate::menu::MenuItem::separator());
@@ -102,7 +102,7 @@ impl Editor {
                     items.push(
                         crate::menu::MenuItem::action(
                             lbl,
-                            crate::editor::MenuAction::SetTrackLanguage {
+                            crate::commands::AppCommand::SetTrackLanguage {
                                 track: tid_click.clone(),
                                 language: Some(code.clone()),
                             },
@@ -120,8 +120,8 @@ impl Editor {
         let open_lang_a11y = open_lang_menu.clone();
         controls = controls.child(
             crate::ui_controls::combo_row("track-language-picker", Some("globe"), lang_display, "选择演唱语言", th).border_t_1().border_color(th.shade)
-                .authority(crate::proto_controls::editor_authority(self))
-                .on_click(cx.listener(move |ed, ev: &crate::proto_controls::Activation, window, cx| open_lang_menu(ed, ev.position(), window, cx)))
+                .authority(crate::ui::UiAuthority::for_editor(self))
+                .on_click(cx.listener(move |ed, ev: &crate::ui::Activation, window, cx| open_lang_menu(ed, ev.position(), window, cx)))
                 .on_a11y_action(AccessibleAction::Click, crate::view::a11y_listener(cx, move |ed, _, window, cx| open_lang_a11y(ed, window.mouse_position(), window, cx))),
         );
         controls.when(segmented, |c| {

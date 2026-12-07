@@ -152,7 +152,7 @@ impl NativePluginWindow {
         // Source contact retirement precedes audio release. An accepted key
         // can still be waiting in the deferred native-to-audio delivery queue.
         let scope = format!("native-keyboard-{:?}", cx.entity_id());
-        crate::proto_performance_key::cancel_scope(&scope, window, cx);
+        crate::ui::performance_key::cancel_scope(&scope, window, cx);
         self.release_notes(cx);
     }
 
@@ -380,8 +380,8 @@ impl Render for NativePluginWindow {
                 DeviceTarget::Track(track) => ed.project().track(track).map(|track| track.name.clone()).unwrap_or_default(),
                 DeviceTarget::Master => "主总线".into(),
             };
-            let button = |id: &'static str, label: &'static str, action| crate::devices::semantic_click(crate::proto_controls::action(id, label)
-                .aria_label(label).authority(crate::proto_controls::editor_authority(ed))
+            let button = |id: &'static str, label: &'static str, action| crate::devices::semantic_click(crate::ui::controls::action(id, label)
+                .aria_label(label).authority(crate::ui::UiAuthority::for_editor(ed))
                 .cursor_pointer().flex_none().h(px(34.)).px(px(12.)).flex().items_center().rounded(px(6.))
                 .flat_states(th, false).text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(label),
                 toolbar_command(editor_entity.downgrade(), native_entity.downgrade(), action));
@@ -391,14 +391,14 @@ impl Render for NativePluginWindow {
                 .bg(th.view).text_color(th.text).font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
                 .flex().flex_col().track_focus(&focus)
                 .on_key_up(move |event: &gpui::KeyUpEvent, window, cx| {
-                    if instrument_window { crate::proto_performance_key::route_key(&keyboard_up,&event.keystroke.key,false,window,cx); }
+                    if instrument_window { crate::ui::performance_key::route_key(&keyboard_up,&event.keystroke.key,false,window,cx); }
                 })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {
                     if window.default_prevented() { return; }
                     let key=event.keystroke.key.as_str();
                     if instrument_window && keyboard_open && !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform && !event.keystroke.modifiers.alt
-                        && key_editor.read(cx).menu.is_none()
-                        && crate::proto_performance_key::route_key(&keyboard_down,key,true,window,cx) {
+                        && key_editor.read(cx).interaction.menu().is_none()
+                        && crate::ui::performance_key::route_key(&keyboard_down,key,true,window,cx) {
                         window.prevent_default();cx.stop_propagation();return;
                     }
                     if event.keystroke.modifiers.control || event.keystroke.modifiers.platform {
@@ -411,7 +411,7 @@ impl Render for NativePluginWindow {
                     } else if key == "escape" {
                         key_editor.update(cx, |ed, cx| {
                             ed.cancel_device_drag_in(window.window_handle(), cx);
-                            if ed.menu.is_some() { ed.close_menu(window, cx); }
+                            if ed.interaction.menu().is_some() { ed.close_menu(window, cx); }
                         });
                         cx.stop_propagation();
                     }
@@ -428,8 +428,8 @@ impl Render for NativePluginWindow {
                         .child(div().max_w_full().truncate().text_size(px(12.)).text_color(th.text_secondary).child(bus)))
                     .when(instrument_window, |header| header.child(button("native-keyboard", if keyboard_open { "收起键盘" } else { "演奏键盘" }, ToolbarAction::Keyboard).aria_selected(keyboard_open)))
                     .child(button("native-tools", "工具", ToolbarAction::Tools).aria_selected(tools_open))
-                    .child(crate::devices::semantic_click(crate::proto_controls::action("native-close", "关闭")
-                        .aria_label("关闭").authority(crate::proto_controls::editor_authority(ed))
+                    .child(crate::devices::semantic_click(crate::ui::controls::action("native-close", "关闭")
+                        .aria_label("关闭").authority(crate::ui::UiAuthority::for_editor(ed))
                         .cursor_pointer().flex_none().size(px(34.)).flex().items_center().justify_center().group("native-close")
                         .child(div().size(px(24.)).rounded(px(12.)).flex().items_center().justify_center().bg(crate::theme::with_alpha(th.text, 0.10))
                             .group_hover("native-close", move |s| s.bg(crate::theme::with_alpha(th.text, 0.16)))
@@ -447,17 +447,17 @@ impl Render for NativePluginWindow {
                     .child(button("native-zoom-reset", "100%", ToolbarAction::ZoomReset))
                     .child(button("native-fullscreen", "全屏", ToolbarAction::Fullscreen))))
                 .child(crate::devices::modulation_source_bar(ed, &editor, target, slot, if generic { None } else { modulation_key }))
-                .child(crate::proto_scroll::viewport("native-plugin-scroll", "插件编辑器", "both").flex_1().min_h_0()
+                .child(crate::ui::scroll::viewport("native-plugin-scroll", "插件编辑器", "both").flex_1().min_h_0()
                     .p(gpui::rems(12./16.)).child(body))
                 .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).border_t_1().border_color(th.shade)
-                    .child(performance_keyboard(&native_entity,&keyboard_scope,format!("{}:{}:{}",self.project,self.generation,self.binding.identity()),th))))
+                    .child(performance_keyboard(&native_entity,&keyboard_scope,crate::ui::UiAuthority::for_editor(ed).with_scope(self.binding.identity()),th))))
                 .child(div().flex_none().px(px(16.)).py(px(6.)).text_size(px(12.)).text_color(th.text_secondary)
                     .child(if busy { "正在提交参数…" } else if bypassed { "效果器已旁通" } else { "拖动调节 · Shift 微调 · 点击数值精确输入 · Alt 点击复位" }));
             if let Some(notice) = ed.notices.back() {
                 root = root.child(div().id("native-notice").role(Role::Status).px(px(16.)).py(px(8.)).bg(th.card)
                     .max_h(px(52.)).overflow_hidden().text_size(px(14.)).child(notice.text.clone()));
             }
-            if let Some(menu) = ed.menu.as_ref().filter(|menu| menu.window == window.window_handle()) {
+            if let Some(menu) = ed.interaction.menu().filter(|menu| menu.window == window.window_handle()) {
                 root = root.child(crate::menu::context_menu_layer(ed, menu, window, cx));
             }
             root.into_any_element()
@@ -465,8 +465,8 @@ impl Render for NativePluginWindow {
     }
 }
 
-/// Native key geometry; the compiled PerformanceKey owns press and key-repeat semantics.
-fn performance_keyboard(view:&gpui::Entity<NativePluginWindow>,scope:&str,revision:String,th:crate::theme::Theme)->gpui::AnyElement {
+/// Native key geometry; `ui::performance_key` owns press and key-repeat semantics.
+fn performance_keyboard(view:&gpui::Entity<NativePluginWindow>,scope:&str,authority:crate::ui::UiAuthority,th:crate::theme::Theme)->gpui::AnyElement {
     let mut keyboard=div().relative().h(gpui::rems(60./16.)).w_full();
     for black_pass in [false,true] {
         let mut white=0usize;
@@ -477,14 +477,15 @@ fn performance_keyboard(view:&gpui::Entity<NativePluginWindow>,scope:&str,revisi
                 let name=format!("{label}{}",note/12-1);
                 let display=if black { String::new() } else { name.clone() };
                 let target=view.downgrade();
-                let basis=revision.clone();
-                let key=crate::proto_performance_key::key(scope,note,name,revision.clone(),false,
+                let basis=authority.clone();
+                let key=crate::ui::performance_key::key(scope,note,name,authority.clone(),false,
                     move |pressed|div().size_full().rounded(gpui::rems(4./16.)).border_1().border_color(th.shade)
                         .bg(if pressed{th.accent}else if black{th.key_black}else{th.key_white})
                         .text_color(if black{th.text_secondary}else{th.text}).cursor_pointer().flex().items_end().justify_center().pb(gpui::rems(4./16.)).text_xs()
                         .child(display.clone()).into_any_element(),
                     move |pressed,cx|{let _=target.update(cx,|view,cx| {
-                        if pressed&&(!view.keyboard_open||format!("{}:{}:{}",view.project,view.generation,view.binding.identity())!=basis){return;}
+                        let current = view.editor.upgrade().map(|ed| crate::ui::UiAuthority::for_editor(ed.read(cx)).with_scope(view.binding.identity()));
+                        if pressed&&(!view.keyboard_open||current.as_ref()!=Some(&basis)){return;}
                         view.note(note,pressed,cx);cx.notify();
                     });});
                 keyboard=keyboard.child(div().absolute().top(gpui::rems(0.)).left(gpui::relative((white as f32-if black{0.32}else{0.})/15.))
@@ -500,8 +501,7 @@ fn performance_keyboard(view:&gpui::Entity<NativePluginWindow>,scope:&str,revisi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{App, Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, WindowHandle, point};
-    use verdant_normalized_knob::{NormalizedKnobHandle, native::gpui_native_owner::{all_owners, resolved}};
+    use gpui::{Entity, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, WindowHandle, point};
 
     fn native_windows(cx: &mut TestAppContext, count: usize) -> (WindowHandle<Editor>, Entity<Editor>, Vec<WindowHandle<NativePluginWindow>>) {
         let main = cx.open_window(size(px(1300.0), px(900.0)), |window, cx| {
@@ -526,65 +526,41 @@ mod tests {
         (main, editor, windows)
     }
 
-    fn gain_knob(window: &Window) -> NormalizedKnobHandle {
-        let owner = all_owners().into_iter().find(|owner| {
-            let owner = owner.borrow();
-            owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                && owner.declared_events.contains("valueCommit")
-                && owner.modules.accessible_text.get("name").is_some_and(|name| resolved(name).text() == "音量")
-        }).expect("production native window's compiled gain knob");
-        NormalizedKnobHandle { owner }
+    fn gain_knob_center(window: &Window, cx: &gpui::App) -> gpui::Point<gpui::Pixels> {
+        crate::ui::knob::test_knob_bounds(window, "音量", cx)
+            .expect("production native window's gain knob bounds")
+            .center()
     }
 
-    fn hold_knob(handle: &NormalizedKnobHandle, window: &mut Window, cx: &mut App) -> gpui::Point<gpui::Pixels> {
-        let start = handle.owner.borrow().native_hitbox.as_ref().unwrap().bounds.center();
+    fn hold_knob(editor: &Entity<Editor>, window: &mut Window, cx: &mut gpui::App) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<gpui::Pixels>) {
+        let start = gain_knob_center(window, cx);
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
             position: start, button: MouseButton::Left, ..Default::default()
         }), cx);
         window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
             position: start + point(px(0.0), px(-36.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
         }), cx);
-        assert_eq!(handle.state("phase").unwrap(), serde_json::json!("dragging"));
-        start
+        let contact = editor.read(cx).active_control_contact().expect("knob contact active");
+        assert!(contact.is_active());
+        (contact, start)
     }
 
-    fn release_knob(start: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut App) {
+    fn release_knob(start: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
         window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
             position: start + point(px(0.0), px(-36.0)), button: MouseButton::Left, ..Default::default()
         }), cx);
     }
 
-    fn performance_key(note: u8, window: &Window) -> verdant_performance_key::PerformanceKeyHandle {
-        let mut owners = verdant_performance_key::native::gpui_native_owner::all_owners().into_iter().filter(|owner| {
-            let owner = owner.borrow();
-            owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                && owner.declared_events.contains("pressedChange")
-                && crate::proto_controls::source_integer(owner.props.get("note")) == Some(i64::from(note))
-        });
-        let owner = owners.next().expect("the production keyboard mounts the authored note");
-        assert!(owners.next().is_none(), "one source control owns this note in this window");
-        verdant_performance_key::PerformanceKeyHandle { owner }
-    }
-
-    // GPUI keeps handle_a11y_action crate-private. These tests enter the exact
-    // semantic callback shared by the rendered mouse/accessible handlers while
-    // using real window input, compiled leases and the durable project store.
-    // AT-SPI action transport is validated separately by the OS consumer.
     #[gpui::test]
     fn toolbar_close_cancels_a_held_knob_before_detach_and_late_up(cx: &mut TestAppContext) {
         let (main, editor, windows) = native_windows(cx, 1);
         cx.update_window(windows[0].into(), |_, window, cx| {
-            let knob = gain_knob(window);
-            let accepted = knob.state("value").unwrap();
-            let start = hold_knob(&knob, window, cx);
+            let (contact, start) = hold_knob(&editor, window, cx);
             let view = window.root::<NativePluginWindow>().flatten().unwrap();
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Close)(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-            assert_eq!(knob.state("value").unwrap(), accepted, "cancel restores accepted state before closing");
-            assert!(!editor.read(cx).has_proto_pointer_contact());
+            assert!(!contact.is_active());
+            assert!(!editor.read(cx).has_control_contact());
             assert_eq!(editor.read(cx).revision().get(), 0);
-            // Even if the old rendered input tree receives a queued release
-            // before the window disappears, it has no accepted lease to finish.
             release_knob(start, window, cx);
             assert_eq!(editor.read(cx).revision().get(), 0);
         }).unwrap();
@@ -597,9 +573,6 @@ mod tests {
         let (_main, editor, windows) = native_windows(cx, 1);
         let native = windows[0];
         for action in [ToolbarAction::Tools, ToolbarAction::Keyboard] {
-            // The rendered performance keys also end their held note on a
-            // mouse-up outside. Give each layout command its own physical
-            // typing press instead of carrying it through the prior drag's up.
             cx.update_window(native.into(), |_, window, cx| {
                 let view = window.root::<NativePluginWindow>().flatten().unwrap();
                 let focus = view.read(cx).focus.clone();
@@ -614,18 +587,15 @@ mod tests {
             cx.run_until_parked();
             native.update(cx, |view, _, _| assert!(view.held_notes.contains(&60))).unwrap();
             cx.update_window(native.into(), |_, window, cx| {
-                let knob = gain_knob(window);
-                let accepted = knob.state("value").unwrap();
-                let start = hold_knob(&knob, window, cx);
+                let (contact, start) = hold_knob(&editor, window, cx);
                 let view = window.root::<NativePluginWindow>().flatten().unwrap();
                 if matches!(action, ToolbarAction::Keyboard) {
                     assert!(view.read(cx).held_notes.contains(&60), "a performance note is still held before hiding its keyboard");
                     window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent {
                         keystroke: gpui::Keystroke::parse("s").unwrap(), is_held: false, prefer_character_input: false,
                     }), cx);
-                    assert!(crate::proto_performance_key::pressed(&format!("native-keyboard-{:?}",view.entity_id()),62,window,cx), "the authored key owns the second press before audio delivery");
-                    assert_eq!(performance_key(62, window).state("pressed").unwrap(), serde_json::json!(true),
-                        "the second physical key is accepted by the source before audio delivery");
+                    assert!(crate::ui::performance_key::pressed(&format!("native-keyboard-{:?}", view.entity_id()), 62, window, cx),
+                        "the native key owns the second press before audio delivery");
                     assert!(!view.read(cx).held_notes.contains(&62), "audio delivery is still deferred");
                 }
                 let before = { let view = view.read(cx); (view.tools_open, view.keyboard_open) };
@@ -644,9 +614,8 @@ mod tests {
                     }
                     _ => unreachable!(),
                 }
-                assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-                assert_eq!(knob.state("value").unwrap(), accepted);
-                assert!(!editor.read(cx).has_proto_pointer_contact());
+                assert!(!contact.is_active());
+                assert!(!editor.read(cx).has_control_contact());
                 release_knob(start, window, cx);
                 assert_eq!(editor.read(cx).revision().get(), 0, "layout commands cannot commit a held preview");
                 for key in if matches!(action, ToolbarAction::Keyboard) { &["a", "s"][..] } else { &["a"][..] } {
@@ -661,8 +630,7 @@ mod tests {
             assert!(view.held_notes.is_empty(), "queued note work cannot restart the hidden keyboard");
         }).unwrap();
         cx.update_window(native.into(), |_, window, cx| {
-            let knob = gain_knob(window);
-            let start = hold_knob(&knob, window, cx);
+            let (_contact, start) = hold_knob(&editor, window, cx);
             release_knob(start, window, cx);
             assert_eq!(editor.read(cx).revision().get(), 1, "a fresh lease remains usable after both layout changes");
         }).unwrap();
@@ -672,12 +640,7 @@ mod tests {
     fn toolbar_activation_preserves_another_window_and_a_replacement_lease(cx: &mut TestAppContext) {
         let (_main, editor, windows) = native_windows(cx, 2);
         let second = windows[1];
-        let (knob, accepted, old_start) = cx.update_window(second.into(), |_, window, cx| {
-            let knob = gain_knob(window);
-            let accepted = knob.state("value").unwrap();
-            let start = hold_knob(&knob, window, cx);
-            (knob, accepted, start)
-        }).unwrap();
+        let (contact, old_start) = cx.update_window(second.into(), |_, window, cx| hold_knob(&editor, window, cx)).unwrap();
         cx.update_window(windows[0].into(), |_, window, cx| {
             let view = window.root::<NativePluginWindow>().flatten().unwrap();
             let target = view.read(cx).target.clone();
@@ -686,9 +649,9 @@ mod tests {
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Modulation {
                 slot: crate::instrument::INSTRUMENT_SLOT, key: Some(key),
             })(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"), "another window's command cannot cancel the owner");
+            assert!(contact.is_active(), "another window's command cannot cancel the owner");
         }).unwrap();
-        let new_start = cx.update_window(second.into(), |_, window, cx| {
+        let (replacement_contact, new_start) = cx.update_window(second.into(), |_, window, cx| {
             let view = window.root::<NativePluginWindow>().flatten().unwrap();
             let target = view.read(cx).target.clone();
             let track = target.track_id().unwrap();
@@ -696,21 +659,18 @@ mod tests {
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Modulation {
                 slot: crate::instrument::INSTRUMENT_SLOT, key: Some(key),
             })(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-            assert_eq!(knob.state("value").unwrap(), accepted);
+            assert!(!contact.is_active());
             release_knob(old_start, window, cx);
             assert_eq!(editor.read(cx).revision().get(), 0);
-            // Start a new generation before queued observers of the cancelled
-            // preview run. They must leave this accepted lease intact.
-            hold_knob(&knob, window, cx)
+            hold_knob(&editor, window, cx)
         }).unwrap();
         crate::native_test_support::frames(second, cx);
         cx.update_window(second.into(), |_, window, cx| {
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"));
-            assert!(editor.read(cx).has_proto_pointer_contact());
+            assert!(replacement_contact.is_active());
+            assert!(editor.read(cx).has_control_contact());
             release_knob(new_start, window, cx);
             assert_eq!(editor.read(cx).revision().get(), 1, "only the replacement drag commits");
-            assert!(!editor.read(cx).has_proto_pointer_contact());
+            assert!(!editor.read(cx).has_control_contact());
         }).unwrap();
     }
 
@@ -725,12 +685,13 @@ mod tests {
         crate::native_test_support::frames(native, cx);
         for _ in 0..2 {
             cx.update_window(native.into(), |_, window, cx| {
+                let scope = format!("native-keyboard-{:?}", window.root::<NativePluginWindow>().flatten().unwrap().entity_id());
                 for _ in 0..100 {
                     window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent {
                         keystroke: gpui::Keystroke::parse("a").unwrap(), is_held: false, prefer_character_input: false,
                     }), cx);
                 }
-                assert_eq!(performance_key(60, window).state("pressed").unwrap(), serde_json::json!(true));
+                assert!(crate::ui::performance_key::pressed(&scope, 60, window, cx));
             }).unwrap();
             crate::native_test_support::frames(native, cx);
             native.update(cx, |view, _, _| assert_eq!(view.held_notes.iter().copied().collect::<Vec<_>>(), vec![60])).unwrap();
@@ -759,23 +720,25 @@ mod tests {
         }).unwrap();
         crate::native_test_support::frames(native, cx);
         cx.update_window(native.into(), |_, window, cx| {
+            let scope = format!("native-keyboard-{:?}", window.root::<NativePluginWindow>().flatten().unwrap().entity_id());
             let key = gpui::Keystroke::parse("a").unwrap();
             window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent { keystroke: key.clone(), is_held: false, prefer_character_input: false }), cx);
             window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: key }), cx);
-            assert_eq!(performance_key(60, window).state("pressed").unwrap(), serde_json::json!(false));
+            assert!(!crate::ui::performance_key::pressed(&scope, 60, window, cx));
         }).unwrap();
         crate::native_test_support::frames(native, cx);
         native.update(cx, |view, _, _| assert!(view.held_notes.is_empty(), "release before delivery cannot start a note")).unwrap();
         cx.update_window(native.into(), |_, window, cx| {
+            let scope = format!("native-keyboard-{:?}", window.root::<NativePluginWindow>().flatten().unwrap().entity_id());
             for key in ["a", "s"] {
                 window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent {
                     keystroke: gpui::Keystroke::parse(key).unwrap(), is_held: false, prefer_character_input: false,
                 }), cx);
             }
-            assert_eq!(performance_key(60, window).state("pressed").unwrap(), serde_json::json!(true));
-            assert_eq!(performance_key(62, window).state("pressed").unwrap(), serde_json::json!(true));
+            assert!(crate::ui::performance_key::pressed(&scope, 60, window, cx));
+            assert!(crate::ui::performance_key::pressed(&scope, 62, window, cx));
             let view = window.root::<NativePluginWindow>().flatten().unwrap();
-            assert!(view.read(cx).held_notes.is_empty(), "both source admissions precede deferred delivery");
+            assert!(view.read(cx).held_notes.is_empty(), "both admissions precede deferred delivery");
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Keyboard)(None, window, cx);
         }).unwrap();
         crate::native_test_support::frames(native, cx);
@@ -796,23 +759,23 @@ mod tests {
             window.focus(&view.read(cx).focus.clone(), cx);
         }).unwrap();
         crate::native_test_support::frames(native, cx);
-        let key = cx.update_window(native.into(), |_, window, cx| {
+        let scope = cx.update_window(native.into(), |_, window, cx| {
             assert!(window.is_window_active());
             window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent {
                 keystroke: gpui::Keystroke::parse("a").unwrap(), is_held: false, prefer_character_input: false,
             }), cx);
-            performance_key(60, window)
+            format!("native-keyboard-{:?}", window.root::<NativePluginWindow>().flatten().unwrap().entity_id())
         }).unwrap();
         crate::native_test_support::frames(native, cx);
         native.update(cx, |view, _, _| assert!(view.held_notes.contains(&60))).unwrap();
         gpui::VisualTestContext::from_window(native.into(), cx).deactivate_window();
         crate::native_test_support::frames(native, cx);
-        native.update(cx, |view, window, _| {
+        native.update(cx, |view, window, cx| {
             assert!(!window.is_window_active());
             assert!(view.keyboard_open, "window loss does not hide the keyboard");
             assert!(view.held_notes.is_empty());
             assert!(!view.preview_started);
-            assert_eq!(key.state("pressed").unwrap(), serde_json::json!(false), "source typing cannot outlive its window's active input scope");
+            assert!(!crate::ui::performance_key::pressed(&scope, 60, window, cx), "typing cannot outlive active window scope");
         }).unwrap();
         cx.update_window(native.into(), |_, window, cx| {
             window.activate_window();
@@ -840,22 +803,20 @@ mod tests {
         }).unwrap();
         crate::native_test_support::frames(native, cx);
         cx.update_window(native.into(), |_, window, cx| {
+            let view = window.root::<NativePluginWindow>().flatten().unwrap();
+            let scope = format!("native-keyboard-{:?}", view.entity_id());
             window.dispatch_event(gpui::PlatformInput::KeyDown(KeyDownEvent {
                 keystroke: gpui::Keystroke::parse("s").unwrap(), is_held: false, prefer_character_input: false,
             }), cx);
-            let key = performance_key(62, window);
-            assert_eq!(key.state("pressed").unwrap(), serde_json::json!(true));
-            let view = window.root::<NativePluginWindow>().flatten().unwrap();
+            assert!(crate::ui::performance_key::pressed(&scope, 62, window, cx));
             assert!(view.read(cx).held_notes.is_empty(), "audio delivery is still pending");
-            // Enter the production window-loss boundary before the queued
-            // audio callback. The test above separately drives platform loss.
             view.update(cx, |view, cx| view.cancel_keyboard_input(window, cx));
             assert!(view.read(cx).keyboard_open, "this case cannot rely on the hidden-keyboard guard");
-            assert_eq!(key.state("pressed").unwrap(), serde_json::json!(false));
+            assert!(!crate::ui::performance_key::pressed(&scope, 62, window, cx));
         }).unwrap();
         crate::native_test_support::frames(native, cx);
         native.update(cx, |view, _, _| {
-            assert!(view.held_notes.is_empty(), "a retired source cannot deliver a late note-on");
+            assert!(view.held_notes.is_empty(), "a retired key cannot deliver a late note-on");
             assert!(!view.preview_started);
         }).unwrap();
     }

@@ -1,5 +1,4 @@
 use super::*;
-use crate::editor::WorkflowAction;
 use verdant_domain::{Note, Project};
 
 fn score() -> Project {
@@ -57,10 +56,10 @@ fn file_menu_routes_all_formats_through_real_score_codecs() {
             assert_eq!(report["format"], serde_json::to_value(format).unwrap());
         }
     }
-    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(MenuAction::Workflow(WorkflowAction::New))))));
+    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(AppCommand::NewProject)))));
     assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::File(FileAction::Open)))));
-    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(MenuAction::Save)))));
-    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(MenuAction::SaveAs)))));
+    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(AppCommand::Save)))));
+    assert!(items.iter().any(|i| matches!(&i.command, Some(MenuCommand::Editor(AppCommand::SaveAs)))));
 }
 
 #[test]

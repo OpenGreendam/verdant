@@ -19,17 +19,25 @@
 use std::{collections::HashMap, ops::Range, sync::Arc};
 
 use gpui::{
-    App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity, Hitbox, HitboxBehavior, LongPressEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, PinchEvent, Pixels, ScrollDelta, ScrollEvent, TouchDragEvent, TouchPhase, Window, canvas, fill,
+    App, BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity, Hitbox, HitboxBehavior, LongPressEvent,
+    PinchEvent, Pixels, ScrollEvent, TouchPhase, Window, canvas, fill,
     prelude::*, px, quad,
 };
+#[cfg(test)]
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TouchDragEvent};
 use verdant_backend::f0::{automatic_transition, base_cents, note_cents_in_span};
 use verdant_backend::{CacheEntry, F0Kind, F0Track, RenderScheduler};
 use verdant_domain::timing::note_name;
 use verdant_domain::{Command, CommandBatch, Note, NoteId, Project, TempoMap, Track, TrackId};
 use verdant_session::{CancelReason, Effect, Hit, InputEvent, Modifiers, PointerId, Preview, Rect, Viewport, hit_test_touch};
 
-use crate::editor::{Editor, Tool};
+use crate::commands::AppCommand;
+use crate::editor::{ActiveInteraction, Editor, Tool};
+use crate::ui::UiAuthority;
+use crate::ui::gesture_surface::{
+    self, MotionIntent, PointerPhase, SelectionPolicy, SurfaceCommand, SurfaceOperation,
+};
+use crate::ui::performance_key;
 use crate::paint::{Texts, b, flush_texts, is_black_key, polyline};
 use crate::theme::{mix, with_alpha};
 
@@ -82,11 +90,12 @@ impl Editor {
         self.roll_surface = None;
         let project = self.store().snapshot();
         let effects = self.session.handle_pointer(&project, self.revision(), PointerId::Mouse, InputEvent::Cancel(CancelReason::FocusLost));
-        self.note_creation = None;
-        if self.lane_stroke.as_ref().is_some_and(|stroke| stroke.roll) { self.lane_stroke = None; }
+        self.interaction.clear_note_creation();
+        if self.interaction.lane_stroke().is_some_and(|stroke| stroke.roll) {
+            self.interaction.clear_lane_stroke();
+        }
         if has_note_mod_drag(cx.entity_id(), cx) { cx.global_mut::<RollExtraDragState>().mod_drag = None; }
         self.release_roll_capture_deferred(cx);
-        self.compiled_pitch_move.cancel_deferred(cx);
         for effect in effects {
             match effect {
                 Effect::ReleasePointer => {},
@@ -280,18 +289,20 @@ fn mods(m: &gpui::Modifiers) -> Modifiers {
 }
 
 pub fn piano_roll(editor: Entity<Editor>) -> impl IntoElement {
-    let draw=editor.clone();let cancel_editor=editor.clone();
-    crate::proto_editor_surface::surface(editor,"piano-roll","钢琴卷帘：音符、音高与表情编辑",0.0,
-        move |input|native_piano_roll(draw.clone(),input).into_any_element(),
-        move |_,window,cx|cancel_editor.update(cx,|ed,cx| {
-            cancel(ed,PointerId::Mouse,CancelReason::PointerCancel,window,cx);
-            cancel(ed,PointerId::Touch(0),CancelReason::PointerCancel,window,cx);
-            if has_note_mod_drag(cx.entity_id(),cx) { cx.global_mut::<RollExtraDragState>().mod_drag=None; }
-            ed.release_roll_capture(window,cx);cx.notify();
+    let draw = editor.clone();
+    let cancel_editor = editor.clone();
+    gesture_surface::surface(editor, "piano-roll", "钢琴卷帘：音符、音高与表情编辑", 0.0,
+        move |input| native_piano_roll(draw.clone(), input).into_any_element(),
+        move |_, window, cx| cancel_editor.update(cx, |ed, cx| {
+            cancel(ed, PointerId::Mouse, CancelReason::PointerCancel, window, cx);
+            cancel(ed, PointerId::Touch(0), CancelReason::PointerCancel, window, cx);
+            if has_note_mod_drag(cx.entity_id(), cx) { cx.global_mut::<RollExtraDragState>().mod_drag = None; }
+            ed.release_roll_capture(window, cx);
+            cx.notify();
         }))
 }
 
-fn native_piano_roll(editor: Entity<Editor>, input: crate::proto_editor_surface::Input) -> impl IntoElement {
+fn native_piano_roll(editor: Entity<Editor>, input: gesture_surface::Input) -> impl IntoElement {
     let ed_prepaint = editor.clone();
     canvas(
         move |bounds, window, cx| {
@@ -488,7 +499,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             } else {
                 mix(color, crate::theme::black(), 0.35)
             };
-            let editing = ed.lyric.as_ref().is_some_and(|l| l.note_id == n.id);
+            let editing = ed.interaction.lyric().is_some_and(|l| l.note_id == n.id);
             window.paint_quad(quad(
                 b(r.x, r.y + 1.0, r.w.max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
                 px(3.0),
@@ -524,7 +535,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             paint_notes(window);
         }
 
-        if let Some(creation)=&ed.note_creation {
+        if let Some(creation) = ed.interaction.note_creation() {
             let r=vp.note_rect(&creation.note);
             let width = if creation.note.duration_tick == 0 { ed.session.snap.grid_ticks.max(1) as f64 * vp.px_per_tick } else { r.w };
             window.paint_quad(quad(b(r.x,r.y+1.,width.max(2.),r.h-2.,o),px(3.),with_alpha(color,0.65),px(1.5),th.accent,BorderStyle::Solid));
@@ -608,7 +619,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             window.paint_quad(quad(b(x0, y0, x1 - x0, y1 - y0, o), px(0.0), th.selection, px(1.0), th.accent, BorderStyle::Solid));
         }
 
-        if let Some(stroke) = ed.lane_stroke.as_ref().filter(|s| s.roll) {
+        if let Some(stroke) = ed.interaction.lane_stroke().filter(|s| s.roll) {
             polyline(window, o, stroke.samples.iter().map(|(tick, pitch)| Some((vp.tick_to_x(*tick), vp.pitch_to_y(*pitch)))), 2.0, th.accent);
             if let Some((tick, pitch)) = stroke.samples.last() {
                 window.paint_quad(fill(b(vp.tick_to_x(*tick)-2.0, vp.pitch_to_y(*pitch)-2.0, 4.0, 4.0, o), th.accent));
@@ -790,16 +801,8 @@ fn hit_mod_handle(ed: &Editor, x: f64, y: f64) -> Option<NoteModDrag> {
     None
 }
 
-fn cancel_roll_mouse(ed: &mut Editor, window: &mut Window, cx: &mut gpui::Context<Editor>) {
-    let owns_mouse = ed.session.pointer_owner() == Some(PointerId::Mouse)
-        || ed.note_creation.as_ref().is_some_and(|creation| creation.pointer == PointerId::Mouse)
-        || ed.lane_stroke.as_ref().is_some_and(|stroke| stroke.roll && stroke.pointer == PointerId::Mouse)
-        || has_note_mod_drag(cx.entity_id(), cx);
-    if owns_mouse { ed.cancel_edits(CancelReason::PointerCancel, window, cx); }
-}
-
 fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &Hitbox,
-    surface: &crate::host_pointer::SurfaceToken, input: &crate::proto_editor_surface::Input, window: &mut Window, cx: &mut App) {
+    surface: &crate::host_pointer::SurfaceToken, input: &gesture_surface::Input, window: &mut Window, cx: &mut App) {
     if cx.try_global::<RollExtraDragState>().is_none() {
         cx.set_global(RollExtraDragState::default());
     }
@@ -824,8 +827,7 @@ fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &
     }
 
     let (e,h,live,policy)=(editor.clone(),hitbox.clone(),surface.clone(),input.clone());
-    crate::proto_editor_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
-        use crate::proto_editor_surface::PointerPhase;
+    gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
         if !live.is_live() { return false; }
         match event.phase {
             PointerPhase::Begin => {
@@ -841,7 +843,7 @@ fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &
                     }
                     e.update(cx,|_,cx|cx.notify());
                 } else { e.update(cx,|ed,cx| {
-                    if let Some(intent)=policy.motion(ed,event.x,event.y,event.modifiers,window,cx) {
+                    if let Some(intent)=policy.motion(ed,event.x,event.y,event.modifiers) {
                         pointer_move(ed,event.pointer,event.x,event.y,mods(&event.modifiers),&intent,&policy,window,cx);
                     }
                 }); }
@@ -877,20 +879,19 @@ fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &
                     return;
                 }
                 let ed = e.read(cx);
-                if ed.has_proto_pointer_contact() || ed.device_drag.is_some() || ed.note_creation.is_some()
-                    || ed.mixer_drag.is_some() || has_note_mod_drag(e.entity_id(), cx) { return; }
+                if ed.has_proto_pointer_contact() || ed.interaction.device_drag().is_some() || ed.interaction.note_creation().is_some()
+                    || ed.interaction.mixer_drag().is_some() || has_note_mod_drag(e.entity_id(), cx) { return; }
                 if !gate.begin(PointerId::Touch(0),x,y,window,cx) { return; }
                 window.prevent_default();
                 e.update(cx, |ed, cx| {
-                    if ed.session.pointer_owner().is_some_and(|p| p != PointerId::Touch(0)) || ed.lane_stroke.is_some() { return; }
+                    if ed.session.pointer_owner().is_some_and(|p| p != PointerId::Touch(0)) || ed.interaction.lane_stroke().is_some() { return; }
                     let p = ed.store().snapshot();
                     let Some(t) = p.track(&ed.session.track) else { return };
                     let hit=hit_test_touch(t, &ed.session.viewport, &ed.session.selection, x, y);
-                    let Some(intent)=gate.intent(ed,"noteGesture",vec![note_tool(ed.tool).into(),
-                        (!matches!(hit,Hit::Background)).into(),true.into(),true.into(),false.into(),false.into()],window,cx) else { return; };
-                    match intent.kind.as_str() {
-                        "note-lyric" => if let Hit::Body(id) | Hit::Handle(id, _) = hit { ed.begin_lyric(id, window, cx); },
-                        "note-marquee" => {
+                    let Some(intent)=gate.note_gesture(ed,ed.tool,!matches!(hit,Hit::Background),true,true,false,false) else { return; };
+                    match intent.operation {
+                        SurfaceOperation::NoteLyric => if let Hit::Body(id) | Hit::Handle(id, _) = hit { ed.begin_lyric(id, window, cx); },
+                        SurfaceOperation::NoteMarquee => {
                             let music = ed.session.viewport.to_music(x, y);
                             let fx = ed.session.handle_pointer(
                                 &p,
@@ -913,14 +914,14 @@ fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &
             }
             TouchPhase::Moved => { if !gate.sample(PointerId::Touch(0),x,y,window,cx) { return; } e.update(cx, |ed, cx| {
                 if matches!(ed.session.pointer_owner(), Some(PointerId::Touch(_))) {
-                    if let Some(intent)=gate.motion(ed,x,y,gpui::Modifiers::default(),window,cx) {
+                    if let Some(intent)=gate.motion(ed,x,y,gpui::Modifiers::default()) {
                         pointer_move(ed, PointerId::Touch(0), x, y, Modifiers::default(),&intent,&gate,window,cx);
                     }
                 }
             }); },
             TouchPhase::Ended => {
                 if gate.sample(PointerId::Touch(0),x,y,window,cx) { e.update(cx,|ed,cx| {
-                    if let Some(intent)=gate.motion(ed,x,y,gpui::Modifiers::default(),window,cx) {
+                    if let Some(intent)=gate.motion(ed,x,y,gpui::Modifiers::default()) {
                         pointer_move(ed,PointerId::Touch(0),x,y,Modifiers::default(),&intent,&gate,window,cx);
                     }
                 }); }
@@ -939,7 +940,7 @@ fn install_roll_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: &
         if phase != DispatchPhase::Bubble || !h.is_hovered(window) {
             return;
         }
-        let Some(intent) = gate.pinch(1.0+f64::from(ev.delta),window,cx) else {return;};
+        let Some(intent) = gate.pinch(1.0+f64::from(ev.delta),cx) else {return;};
         let l = ev.position - bounds.origin;
         e.update(cx, |ed, cx| {
             if intent.apply(&mut ed.session.viewport, (f64::from(l.x), f64::from(l.y))) { ed.notify_viewport(crate::clock::Space::Editor, cx); }
@@ -972,22 +973,19 @@ fn finish_note_modulation(editor:&Entity<Editor>,window:&mut Window,cx:&mut App)
     });
 }
 
-fn note_tool(tool:Tool)->&'static str {
-    match tool { Tool::Pointer=>"pointer",Tool::Pencil=>"pencil",Tool::Eraser=>"eraser",Tool::Pitch=>"pitch" }
-}
-
 fn begin_pitch_stroke(
     ed: &mut Editor, pointer: PointerId, x: f64, y: f64, window: &mut Window,
     cx: &mut gpui::Context<Editor>,
 ) -> bool {
-    if ed.note_creation.is_some() || ed.session.pointer_owner().is_some()
-        || ed.lane_stroke.is_some() || ed.mixer_drag.is_some() || ed.device_drag.is_some() || ed.has_proto_pointer_contact()
+    if ed.interaction.note_creation().is_some() || ed.session.pointer_owner().is_some()
+        || ed.interaction.lane_stroke().is_some() || ed.interaction.mixer_drag().is_some()
+        || ed.interaction.device_drag().is_some() || ed.has_proto_pointer_contact()
     {
         return false;
     }
-    if ed.lyric.is_some() {
+    if ed.interaction.lyric().is_some() {
         ed.end_lyric(true, None, window, cx);
-        if ed.lyric.is_some() { return false; }
+        if ed.interaction.lyric().is_some() { return false; }
     }
     if ed.active_track().is_none() { return false; }
     let music = ed.session.viewport.to_music(x, y);
@@ -1006,16 +1004,17 @@ fn pointer_down(
     m: Modifiers,
     clicks: u32,
     h: &Hitbox,
-    input:&crate::proto_editor_surface::Input,
+    input:&gesture_surface::Input,
     window: &mut Window,
     cx: &mut gpui::Context<Editor>,
 ) -> bool {
-    if ed.note_creation.is_some() || ed.session.pointer_owner().is_some() || ed.lane_stroke.is_some()
-        || ed.mixer_drag.is_some() || ed.device_drag.is_some() || ed.has_proto_pointer_contact()
+    if ed.interaction.note_creation().is_some() || ed.session.pointer_owner().is_some()
+        || ed.interaction.lane_stroke().is_some() || ed.interaction.mixer_drag().is_some()
+        || ed.interaction.device_drag().is_some() || ed.has_proto_pointer_contact()
         || has_note_mod_drag(cx.entity_id(),cx) { return false; }
-    if ed.lyric.is_some() {
+    if ed.interaction.lyric().is_some() {
         ed.end_lyric(true, None, window, cx);
-        if ed.lyric.is_some() { return false; }
+        if ed.interaction.lyric().is_some() { return false; }
     }
     let p = ed.store().snapshot();
     let Some(track) = p.track(&ed.session.track) else { return false; };
@@ -1029,40 +1028,40 @@ fn pointer_down(
         .index
         .hit_test(track, &ed.session.viewport, &ed.session.selection, x, y, handle_px, outside_px);
     let mod_handle=hit_mod_handle(ed,x,y);
-    let Some(intent)=input.intent(ed,"noteGesture",vec![note_tool(ed.tool).into(),
-        (!matches!(hit,Hit::Background)).into(),matches!(pointer,PointerId::Touch(_)).into(),false.into(),
-        mod_handle.is_some().into(),m.alt.into()],window,cx) else { return false; };
+    let Some(intent)=input.note_gesture(ed,ed.tool,
+        !matches!(hit,Hit::Background),matches!(pointer,PointerId::Touch(_)),false,
+        mod_handle.is_some(),m.alt) else { return false; };
     let music = ed.session.viewport.to_music(x, y);
-    match intent.kind.as_str() {
-        "pitch-draw" => {
-            if intent.selection=="replace" && let Hit::Body(id) | Hit::Handle(id,_) = &hit { ed.session.selection=[id.clone()].into(); }
+    match intent.operation {
+        SurfaceOperation::PitchDraw => {
+            if intent.selection==SelectionPolicy::Replace && let Hit::Body(id) | Hit::Handle(id,_) = &hit { ed.session.selection=[id.clone()].into(); }
             let started=begin_pitch_stroke(ed,pointer,x,y,window,cx);
             if started && pointer==PointerId::Mouse { ed.capture_roll_pointer(h.id,window,cx); }
             return started;
         }
-        "note-modulation" => {
+        SurfaceOperation::NoteModulation => {
             let Some(mut drag)=mod_handle else { return false; };
             drag.editor=cx.entity_id();cx.global_mut::<RollExtraDragState>().mod_drag=Some(drag);
             ed.capture_roll_pointer(h.id,window,cx);cx.notify();return true;
         }
-        "erase-note" => {
+        SurfaceOperation::EraseNote => {
             let (Hit::Body(id) | Hit::Handle(id,_))=&hit else { return false; };
             let cmd = Command::DeleteNotes { track: ed.session.track.clone(), note_ids: vec![id.clone()] };
             ed.session.selection.remove(id);
             ed.commit(ed.revision(), CommandBatch::single("擦除音符", cmd), cx);
             return false;
         }
-        "draw-note" => {
+        SurfaceOperation::DrawNote => {
             let meter = ed.meter();
             let origin = meter.signature_at(music.tick.max(0.) as i64).tick;
             let start = if intent.snap { origin + ed.session.snap.snap(music.tick-origin as f64) } else { music.tick.round() as i64 }.max(0);
             // Zero is an armed preview only; finish_note_draw refuses it.
             let note = Note::new(start, 0, (music.pitch.floor() as i32).clamp(0,127));
-            ed.note_creation = Some(crate::editor::workflow::NoteCreation { pointer, base: ed.revision(), origin_tick: start, note });
+            ed.interaction.set(ActiveInteraction::NoteCreation(crate::editor::workflow::NoteCreation { pointer, base: ed.revision(), origin_tick: start, note }));
             if pointer == PointerId::Mouse { ed.capture_roll_pointer(h.id, window, cx); }
             cx.notify(); return true;
         }
-        "note-edit" => {},
+        SurfaceOperation::NoteEdit => {},
         _ => return false,
     }
     let fx =
@@ -1072,28 +1071,28 @@ fn pointer_down(
 }
 
 fn pointer_move(ed: &mut Editor, pointer: PointerId, mut x: f64, y: f64, m: Modifiers,
-    intent:&crate::proto_editor_surface::MotionIntent,input:&crate::proto_editor_surface::Input,
+    intent:&MotionIntent,input:&gesture_surface::Input,
     window: &mut Window, cx: &mut gpui::Context<Editor>) {
-    if ed.note_creation.as_ref().is_some_and(|c|c.pointer==pointer) {
+    if ed.interaction.note_creation().is_some_and(|c|c.pointer==pointer) {
         let tick = ed.session.viewport.x_to_tick(x);
         let origin = ed.meter().signature_at(tick.max(0.) as i64).tick;
         let snapped = if intent.snap { origin + ed.session.snap.snap(tick - origin as f64) } else { tick.round() as i64 };
         let minimum = if intent.snap { ed.session.snap.grid_ticks.max(1) } else { 1 };
-        if let Some(creation) = &mut ed.note_creation {
+        if let Some(creation) = ed.interaction.note_creation_mut() {
             verdant_domain::editing::preview_note_draw(&mut creation.note, creation.origin_tick, snapped, minimum);
         }
         cx.notify();return;
     }
-    if ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer && s.roll) {
+    if ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer && s.roll) {
         let tick = ed.session.viewport.x_to_tick(x);
         let pitch = ed.session.viewport.y_to_pitch(y);
-        ed.roll_pitch_sample(pointer, tick, pitch, &intent.axis); cx.notify();
+        ed.roll_pitch_sample(pointer, tick, pitch, intent.axis); cx.notify();
         return;
     }
     if ed.session.gesture.is_none() {
         return;
     }
-    if let Some(pan)=input.edge_pan(ed,x,ed.session.viewport.width,window,cx) {
+    if let Some(pan)=input.edge_pan(ed,x,ed.session.viewport.width) {
         ed.session.viewport.pan_px(pan.delta,0.0);
         ed.session.autoscroll_active=pan.active;
         x=pan.position;
@@ -1114,8 +1113,8 @@ fn pointer_up(ed: &mut Editor, pointer: PointerId, x: f64, y: f64, mods: Modifie
     }
     // The physical adapter supplies the last sample before source finish.
     // A completed source lease must never be sampled again by its host.
-    if ed.note_creation.as_ref().is_some_and(|c|c.pointer==pointer){
-        let creation = ed.note_creation.take().expect("owned creation");
+    if ed.interaction.note_creation().is_some_and(|c|c.pointer==pointer){
+        let creation = ed.interaction.take_note_creation().expect("owned creation");
         ed.release_roll_capture(window, cx);
         let id = creation.note.id.clone();
         if let Some(batch) = verdant_domain::editing::finish_note_draw(ed.session.track.clone(), Some(creation.note)) {
@@ -1124,7 +1123,7 @@ fn pointer_up(ed: &mut Editor, pointer: PointerId, x: f64, y: f64, mods: Modifie
         cx.notify();
         return;
     }
-    if ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer && s.roll) {
+    if ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer && s.roll) {
         ed.release_roll_capture(window, cx); ed.commit_roll_pitch(cx); return;
     }
     let p = ed.store().snapshot();
@@ -1135,10 +1134,12 @@ fn pointer_up(ed: &mut Editor, pointer: PointerId, x: f64, y: f64, mods: Modifie
 
 fn cancel(ed: &mut Editor, pointer: PointerId, reason: CancelReason, window: &mut Window, cx: &mut gpui::Context<Editor>) {
     let p = ed.store().snapshot();
-    let owns = ed.note_creation.as_ref().is_some_and(|c|c.pointer==pointer) || ed.session.pointer_owner() == Some(pointer) || ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer);
-    if ed.note_creation.as_ref().is_some_and(|c|c.pointer==pointer){ed.note_creation=None;}
+    let owns = ed.interaction.note_creation().is_some_and(|c|c.pointer==pointer)
+        || ed.session.pointer_owner() == Some(pointer)
+        || ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer);
+    if ed.interaction.note_creation().is_some_and(|c|c.pointer==pointer){ed.interaction.clear_note_creation();}
     if !owns { return; }
-    if ed.lane_stroke.as_ref().is_some_and(|s| s.pointer == pointer) { ed.lane_stroke = None; }
+    if ed.interaction.lane_stroke().is_some_and(|s| s.pointer == pointer) { ed.interaction.clear_lane_stroke(); }
     let fx = ed.session.handle_pointer(&p, ed.revision(), pointer, InputEvent::Cancel(reason));
     ed.release_roll_capture(window, cx);
     ed.apply_effects(fx, window, cx);
@@ -1151,7 +1152,6 @@ fn cancel(ed: &mut Editor, pointer: PointerId, reason: CancelReason, window: &mu
 /// selection first, as in every desktop editor). On empty space: actions at
 /// that time and pitch, then tools.
 fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: f64, window: &mut Window, cx: &mut gpui::Context<Editor>) {
-    use crate::editor::{MenuAction as A, WorkflowAction as W};
     use crate::menu::MenuItem;
     let project = ed.store().snapshot();
     let Some(track) = project.track(&ed.session.track) else { return };
@@ -1168,45 +1168,45 @@ fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: 
         Hit::Body(id) | Hit::Handle(id, _) => {
             let id = id.clone();
             vec![
-                MenuItem::action("编辑歌词", A::EditLyric(id)).with_hint("Enter"),
-                MenuItem::action("属性", A::ShowProperties).with_hint("I"),
+                MenuItem::action("编辑歌词", AppCommand::EditLyric(id)).with_hint("Enter"),
+                MenuItem::action("属性", AppCommand::ShowProperties).with_hint("I"),
                 MenuItem::separator(),
-                MenuItem::action("剪切", A::Cut).with_hint("Ctrl+X"),
-                MenuItem::action("复制", A::Copy).with_hint("Ctrl+C"),
-                MenuItem::action("粘贴", A::PasteAtTick(snapped)).with_hint("Ctrl+V").enabled(has_notes),
-                MenuItem::action("重复", A::Duplicate).with_hint("Ctrl+D"),
-                MenuItem::action("删除", A::DeleteSelection).with_hint("Del"),
+                MenuItem::action("剪切", AppCommand::Cut).with_hint("Ctrl+X"),
+                MenuItem::action("复制", AppCommand::Copy).with_hint("Ctrl+C"),
+                MenuItem::action("粘贴", AppCommand::PasteAtTick(snapped)).with_hint("Ctrl+V").enabled(has_notes),
+                MenuItem::action("重复", AppCommand::Duplicate).with_hint("Ctrl+D"),
+                MenuItem::action("删除", AppCommand::DeleteSelection).with_hint("Del"),
                 MenuItem::separator(),
-                MenuItem::action("在此分割", A::Workflow(W::Split(snapped))),
-                MenuItem::action("连接相邻音符", A::Workflow(W::Join)).with_hint("Ctrl+J").enabled(count >= 2),
-                MenuItem::action("量化到网格", A::Workflow(W::Quantize)).with_hint("Q"),
-                MenuItem::action("静音 / 取消静音", A::Workflow(W::MuteNotes)),
+                MenuItem::action("在此分割", AppCommand::SplitAt(snapped)),
+                MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_hint("Ctrl+J").enabled(count >= 2),
+                MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_hint("Q"),
+                MenuItem::action("静音 / 取消静音", AppCommand::MuteNotes),
                 MenuItem::separator(),
                 MenuItem::submenu("歌词", vec![
-                    MenuItem::action("批量填写歌词…", A::Workflow(W::BatchLyrics(false))).with_hint("Ctrl+L"),
-                    MenuItem::action("逐字填写歌词…", A::Workflow(W::BatchLyrics(true))),
-                    MenuItem::action("设为同音节延音 (+)", A::Workflow(W::ContinueSyllable)).enabled(count >= 2),
+                    MenuItem::action("批量填写歌词…", AppCommand::BatchLyrics(false)).with_hint("Ctrl+L"),
+                    MenuItem::action("逐字填写歌词…", AppCommand::BatchLyrics(true)),
+                    MenuItem::action("设为同音节延音 (+)", AppCommand::ContinueSyllable).enabled(count >= 2),
                 ]),
-                MenuItem::action("颤音包络与滑音曲率…", A::Workflow(W::VibratoShape)),
-                MenuItem::action("从选中音符创建音符组", A::Workflow(W::CreatePart)).with_hint("Ctrl+G"),
+                MenuItem::action("颤音包络与滑音曲率…", AppCommand::VibratoShape),
+                MenuItem::action("从选中音符创建音符组", AppCommand::CreatePart).with_hint("Ctrl+G"),
             ]
         }
         Hit::Background => {
             let midi = music.pitch.round() as i32;
             vec![
-                MenuItem::action("在此添加音符", A::AddNoteAt(snapped, midi)),
-                MenuItem::action("在此粘贴", A::PasteAtTick(snapped)).with_hint("Ctrl+V").enabled(has_notes),
-                MenuItem::action("全选", A::SelectAll).with_hint("Ctrl+A"),
+                MenuItem::action("在此添加音符", AppCommand::AddNoteAt(snapped, midi)),
+                MenuItem::action("在此粘贴", AppCommand::PasteAtTick(snapped)).with_hint("Ctrl+V").enabled(has_notes),
+                MenuItem::action("全选", AppCommand::SelectAll).with_hint("Ctrl+A"),
                 MenuItem::separator(),
-                MenuItem::action("播放头移到此处", A::SeekTick(tick)),
-                MenuItem::action("循环起点设在此处", A::Workflow(W::LoopStart(snapped))),
-                MenuItem::action("循环终点设在此处", A::Workflow(W::LoopEnd(snapped))),
+                MenuItem::action("播放头移到此处", AppCommand::SeekTick(tick)),
+                MenuItem::action("循环起点设在此处", AppCommand::LoopStart(Some(snapped))),
+                MenuItem::action("循环终点设在此处", AppCommand::LoopEnd(Some(snapped))),
                 MenuItem::separator(),
                 MenuItem::header("工具"),
-                MenuItem::action("指针", A::SetTool(Tool::Pointer)).checked(tool == Tool::Pointer),
-                MenuItem::action("铅笔", A::SetTool(Tool::Pencil)).checked(tool == Tool::Pencil),
-                MenuItem::action("橡皮", A::SetTool(Tool::Eraser)).checked(tool == Tool::Eraser),
-                MenuItem::action("音高笔", A::SetTool(Tool::Pitch)).checked(tool == Tool::Pitch),
+                MenuItem::action("指针", AppCommand::SetTool(Tool::Pointer)).checked(tool == Tool::Pointer),
+                MenuItem::action("铅笔", AppCommand::SetTool(Tool::Pencil)).checked(tool == Tool::Pencil),
+                MenuItem::action("橡皮", AppCommand::SetTool(Tool::Eraser)).checked(tool == Tool::Eraser),
+                MenuItem::action("音高笔", AppCommand::SetTool(Tool::Pitch)).checked(tool == Tool::Pitch),
             ]
         }
     };
@@ -1223,7 +1223,7 @@ fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: 
 #[derive(Clone, Copy)]
 pub(crate) enum ScrollSurface { Roll, Timeline, Keyboard }
 
-pub(crate) fn install_roll_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,surface:ScrollSurface,input:&crate::proto_editor_surface::Input,window:&mut Window) {
+pub(crate) fn install_roll_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,surface:ScrollSurface,input:&gesture_surface::Input,window:&mut Window) {
     let (e, h) = (editor.clone(), hitbox.clone());let input=input.clone();
     window.on_mouse_event(move |ev: &ScrollEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble {return;}
@@ -1233,7 +1233,7 @@ pub(crate) fn install_roll_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,h
         let under_keyboard=matches!(surface,ScrollSurface::Keyboard)&&bounds.contains(&ev.position)&&h.content_mask.bounds.contains(&ev.position);
         if !under_keyboard&&!h.should_handle_scroll(window){return;}
         let local = ev.position - bounds.origin;
-        let Some(intent)=input.wheel(ev.delta,ev.modifiers,false,window,cx) else {return;};
+        let Some(intent)=input.wheel(ev.delta,ev.modifiers,false,cx) else {return;};
         e.update(cx, |ed, cx| {
             let vp = &mut ed.session.viewport;
             let anchor = match surface {
@@ -1250,7 +1250,7 @@ pub(crate) fn install_roll_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,h
 /// Bar ruler for a horizontal view. `arrange` selects which viewport.
 pub fn ruler(editor: Entity<Editor>, arrange: bool) -> impl IntoElement {
     let draw=editor.clone();let cancel=editor.clone();let commands=editor.clone();
-    let surface = crate::proto_editor_surface::surface(editor,format!("ruler-{arrange}"),"时间标尺与循环范围",0.0,
+    let surface = gesture_surface::surface(editor,format!("ruler-{arrange}"),"时间标尺与循环范围",0.0,
         move |input|native_ruler(draw.clone(),arrange,input).into_any_element(),
         move |_,window,cx| {
             crate::ruler_navigation::cancel(cancel.entity_id(),window,cx);
@@ -1259,12 +1259,22 @@ pub fn ruler(editor: Entity<Editor>, arrange: bool) -> impl IntoElement {
         });
     if arrange {
         surface.commands("audio", move |command, window, cx| commands.update(cx, |ed, cx| {
-            crate::editor::integrations::audio_edit_ui::source_command(ed, command, window, cx);
+            let name = match command {
+                SurfaceCommand::Delete => "delete",
+                SurfaceCommand::RippleDelete => "ripple-delete",
+                SurfaceCommand::Split => "split",
+                SurfaceCommand::SelectAll => "select-all",
+                SurfaceCommand::Join => "join",
+                SurfaceCommand::RangeTool => "range-tool",
+                SurfaceCommand::SelectTool => "select-tool",
+                SurfaceCommand::ClearRange => "clear-range",
+            };
+            crate::editor::integrations::audio_edit_ui::source_command(ed, name, window, cx);
         }))
     } else { surface }
 }
 
-fn native_ruler(editor:Entity<Editor>,arrange:bool,input:crate::proto_editor_surface::Input)->impl IntoElement {
+fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)->impl IntoElement {
     canvas(
         move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
@@ -1356,8 +1366,7 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:crate::proto_editor_sur
             }
             crate::ruler_navigation::install(&editor, arrange, bounds, &hitbox, window, cx);
             let (e,h_down,policy)=(editor.clone(),hitbox.clone(),input.clone());
-            crate::proto_editor_surface::install_pointer_input(&input,bounds,&hitbox,window,move |event,window,cx| {
-                use crate::proto_editor_surface::PointerPhase;
+            gesture_surface::install_pointer_input(&input,bounds,&hitbox,window,move |event,window,cx| {
                 let (x,y)=(event.x,event.y);
                 match event.phase {
                     PointerPhase::Begin|PointerPhase::Context => {
@@ -1371,38 +1380,38 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:crate::proto_editor_sur
                     let loop_band=le>ls&&y<=12.;
                     let start_hit=loop_band&&(x-vp.tick_to_x(ls as f64)).abs()<=6.5;
                     let end_hit=loop_band&&(x-vp.tick_to_x(le as f64)).abs()<=6.5;
-                    let Some(intent)=policy.intent(ed,"rulerGesture",vec![(event.phase==PointerPhase::Context).into(),
-                        (event.clicks as u64).into(),arrange.into(),segment.is_some().into(),start_hit.into(),end_hit.into(),
-                        event.modifiers.shift.into(),event.modifiers.alt.into()],window,cx) else{return;};
+                    let Some(intent)=policy.ruler_gesture(ed,event.phase==PointerPhase::Context,
+                        event.clicks,arrange,segment.is_some(),start_hit,end_hit,
+                        event.modifiers.shift,event.modifiers.alt) else{return;};
                     let tick=if intent.snap {ed.session.snap.snap(raw_tick)} else {raw_tick.round() as i64}.max(0);
-                    if intent.kind=="ruler-menu" {
-                        use crate::menu::MenuItem as I;use crate::editor::{MenuAction as M,WorkflowAction as A};
+                    if intent.operation==SurfaceOperation::RulerMenu {
+                        use crate::menu::MenuItem as I;
                         let tempo=ed.project().tempo_map.iter().rev().find(|p|p.tick<=tick).map(|p|p.tick).unwrap_or(0);
                         let meter=ed.project().time_signatures.iter().rev().find(|p|p.tick<=tick).map(|p|p.tick).unwrap_or(0);
                         let looping=ed.playback_settings().looping;
                         let mut items=vec![
-                            I::action("播放头移到此处",M::SeekTick(tick)),I::action("跳转到小节…",M::Workflow(A::GoToBar)),I::separator(),
-                            I::action("循环起点设在此处",M::Workflow(A::LoopStart(tick))),I::action("循环终点设在此处",M::Workflow(A::LoopEnd(tick))),I::boolean_command("循环播放",crate::generated::controls::CommandId::ToggleLoop,crate::generated::controls::CommandArg::None,looping),I::separator(),
-                            I::header("速度与拍号"),I::action("在此处编辑 / 新增速度…",M::Workflow(A::EditTempo(tick))),I::action("删除前一速度事件",M::Workflow(A::DeleteTempo(tempo))).enabled(tempo>0),
-                            I::action("在此处编辑 / 新增拍号…",M::Workflow(A::EditMeter(tick))),I::action("删除前一拍号事件",M::Workflow(A::DeleteMeter(meter))).enabled(meter>0)];
+                            I::action("播放头移到此处",AppCommand::SeekTick(tick)),I::action("跳转到小节…",AppCommand::GoToBar),I::separator(),
+                            I::action("循环起点设在此处",AppCommand::LoopStart(Some(tick))),I::action("循环终点设在此处",AppCommand::LoopEnd(Some(tick))),I::boolean_command("循环播放",AppCommand::ToggleLoop,looping),I::separator(),
+                            I::header("速度与拍号"),I::action("在此处编辑 / 新增速度…",AppCommand::EditTempo(Some(tick))),I::action("删除前一速度事件",AppCommand::DeleteTempo(Some(tempo))).enabled(tempo>0),
+                            I::action("在此处编辑 / 新增拍号…",AppCommand::EditMeter(Some(tick))),I::action("删除前一拍号事件",AppCommand::DeleteMeter(Some(meter))).enabled(meter>0)];
                         if !arrange {
                             items.push(I::separator());
-                            items.push(I::action("添加多语言读音器分段…", M::Workflow(A::Integration(crate::editor::integrations::IntegrationAction::AddSegment))));
+                            items.push(I::action("添加多语言读音器分段…", AppCommand::Integration(crate::editor::integrations::IntegrationAction::AddSegment)));
                         }
                         ed.show_menu(event.position,items,window,cx);
                         return;
                     }
-                    if intent.kind=="edit-segment" {
+                    if intent.operation==SurfaceOperation::EditSegment {
                         if let Some(key)=segment { let _=ed.open_segment_dialog(Some(key),window,cx); }
                         return;
                     }
-                    if matches!(intent.kind.as_str(),"drag-loop-start"|"drag-loop-end") {
-                        started_loop_drag=Some((intent.kind=="drag-loop-start",ls,le,intent.snap));return;
+                    if matches!(intent.operation,SurfaceOperation::DragLoopStart|SurfaceOperation::DragLoopEnd) {
+                        started_loop_drag=Some((intent.operation==SurfaceOperation::DragLoopStart,ls,le,intent.snap));return;
                     }
                     let min_loop_len = ed.project().ppq.max(1);
-                    if intent.kind=="set-loop-start"{ed.edit_playback("循环起点",cx,|s|{s.loop_start=tick;if s.loop_end<=tick{s.loop_end=tick+min_loop_len;}s.looping=true;});}
-                    else if intent.kind=="set-loop-end"{ed.edit_playback("循环终点",cx,|s|{s.loop_end=tick.max(s.loop_start+1);s.looping=true;});}
-                    else if intent.kind=="scrub" { scrub = true; }
+                    if intent.operation==SurfaceOperation::SetLoopStart{ed.edit_playback("循环起点",cx,|s|{s.loop_start=tick;if s.loop_end<=tick{s.loop_end=tick+min_loop_len;}s.looping=true;});}
+                    else if intent.operation==SurfaceOperation::SetLoopEnd{ed.edit_playback("循环终点",cx,|s|{s.loop_end=tick.max(s.loop_start+1);s.looping=true;});}
+                    else if intent.operation==SurfaceOperation::Scrub { scrub = true; }
                 });
                 if let Some((drag_start, ls, le,snap)) = started_loop_drag {
                     cx.global_mut::<RollExtraDragState>().loop_drag = Some(LoopPreview{editor:e.entity_id(),arrange,dragging_start:drag_start,start:ls,end:le,snap});
@@ -1438,7 +1447,7 @@ fn sample_loop_range(editor:&Entity<Editor>,arrange:bool,x:f64,cx:&mut App) {
     if let Some(drag)=cx.global_mut::<RollExtraDragState>().loop_drag.as_mut() { drag.start=ls;drag.end=le; }
     editor.update(cx,|_,cx|cx.notify());
 }
-fn finish_loop_range(editor:&Entity<Editor>,arrange:bool,window:&mut Window,cx:&mut App) {
+fn finish_loop_range(editor:&Entity<Editor>,arrange:bool,_window:&mut Window,cx:&mut App) {
     let matched=cx.try_global::<RollExtraDragState>().and_then(|s|s.loop_drag).is_some_and(|drag|drag.editor==editor.entity_id()&&drag.arrange==arrange);
     if !matched { return; }
     if let Some(LoopPreview{start,end,..})=cx.global_mut::<RollExtraDragState>().loop_drag.take() {
@@ -1467,6 +1476,7 @@ fn keyboard_key_rect(vp: Viewport, midi: i32, width: f64) -> (f64, f64, f64) {
     }
 }
 
+#[cfg(test)]
 fn keyboard_pitch_at(vp: Viewport, x: f64, y: f64, width: f64, height: f64) -> Option<i32> {
     if !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
         return None;
@@ -1487,36 +1497,44 @@ fn keyboard_pitch_at(vp: Viewport, x: f64, y: f64, width: f64, height: f64) -> O
 /// Clicking plays the existing short reference sine through the audio engine;
 /// it does not render the selected singer or alter notes in the project.
 #[derive(gpui::IntoElement)]
-struct PianoKeyboard { editor:Entity<Editor>,input:crate::proto_editor_surface::Input }
-pub fn keyboard(editor:Entity<Editor>)->impl IntoElement {
-    let draw=editor.clone();
-    crate::proto_editor_surface::surface(editor,"reference-keyboard","参考钢琴键盘",0.0,
-        move |input|PianoKeyboard{editor:draw.clone(),input}.into_any_element(),|_,_,_|{})
+struct PianoKeyboard { editor: Entity<Editor>, input: gesture_surface::Input }
+pub fn keyboard(editor: Entity<Editor>) -> impl IntoElement {
+    let draw = editor.clone();
+    gesture_surface::surface(editor, "reference-keyboard", "参考钢琴键盘", 0.0,
+        move |input| PianoKeyboard { editor: draw.clone(), input }.into_any_element(), |_, _, _| {})
 }
 impl gpui::RenderOnce for PianoKeyboard {
-    fn render(self,_:&mut Window,cx:&mut App)->impl IntoElement {
-        let ed=self.editor.read(cx);let vp=ed.session.viewport;let th=ed.theme;
-        let revision=format!("{}:{}",ed.project().project_id,ed.document_generation);
-        let scope=format!("reference-keyboard-{:?}",self.editor.entity_id());
-        let drawing=self.editor.clone();
-        let mut root=gpui::div().relative().size_full().overflow_hidden()
-            .child(native_keyboard_paint(drawing,self.input));
-        let (lo,hi)=vp.visible_rows();
-        for black in [false,true] {
-            for midi in (lo-1).max(0)..=(hi+1).min(127) {
-                if is_black_key(midi)!=black { continue; }
-                let (y,width,height)=keyboard_key_rect(vp,midi,1.0);
-                let editor=self.editor.downgrade();
-                let key=crate::proto_performance_key::key(scope.clone(),midi as u8,note_name(midi),revision.clone(),false,
-                    move |pressed|gpui::div().size_full().bg(if pressed{with_alpha(th.accent,0.6)}else{gpui::transparent_black().into()}).into_any_element(),
-                    move |pressed,cx|{if pressed{let _=editor.update(cx,|ed,cx|{ed.audition_pitch(midi);cx.notify();});}}).momentary();
-                root=root.child(gpui::div().absolute().left(px(0.)).top(px(y as f32)).w(gpui::relative(width as f32)).h(px(height as f32)).child(key));
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let ed = self.editor.read(cx);
+        let vp = ed.session.viewport;
+        let th = ed.theme;
+        let authority = UiAuthority::for_editor(ed);
+        let scope = format!("reference-keyboard-{:?}", self.editor.entity_id());
+        let drawing = self.editor.clone();
+        let mut root = gpui::div().relative().size_full().overflow_hidden()
+            .child(native_keyboard_paint(drawing, self.input));
+        let (lo, hi) = vp.visible_rows();
+        for black in [false, true] {
+            for midi in (lo - 1).max(0)..=(hi + 1).min(127) {
+                if is_black_key(midi) != black { continue; }
+                let (y, width, height) = keyboard_key_rect(vp, midi, 1.0);
+                let editor = self.editor.downgrade();
+                let key = performance_key::key(
+                    scope.clone(),
+                    midi as u8,
+                    note_name(midi),
+                    authority.clone(),
+                    false,
+                    move |pressed| gpui::div().size_full().bg(if pressed { with_alpha(th.accent, 0.6) } else { gpui::transparent_black().into() }).into_any_element(),
+                    move |pressed, cx| { if pressed { let _ = editor.update(cx, |ed, cx| { ed.audition_pitch(midi); cx.notify(); }); } },
+                ).momentary();
+                root = root.child(gpui::div().absolute().left(px(0.)).top(px(y as f32)).w(gpui::relative(width as f32)).h(px(height as f32)).child(key));
             }
         }
         root
     }
 }
-fn native_keyboard_paint(editor:Entity<Editor>,input:crate::proto_editor_surface::Input)->impl IntoElement {
+fn native_keyboard_paint(editor: Entity<Editor>, input: gesture_surface::Input) -> impl IntoElement {
     canvas(|bounds,window,_|window.insert_hitbox(bounds,HitboxBehavior::Normal),move |bounds,hitbox,window,cx| {
             let mut texts = Texts::new();
             {

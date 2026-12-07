@@ -11,7 +11,6 @@
 
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
-mod actions;
 mod alert;
 mod arrange;
 mod auditions;
@@ -29,9 +28,6 @@ mod desktop_engine;
 mod editor;
 mod export;
 mod files;
-mod generated {
-    pub mod controls;
-}
 mod host_pointer;
 mod index;
 mod instrument;
@@ -45,23 +41,12 @@ mod mixer;
 mod native_test_support;
 mod paint;
 mod phoneme_lane;
-mod proto_roll;
-mod proto_knob;
-mod proto_parent;
-mod proto_scroll;
-mod proto_text;
-mod proto_overlay;
-mod proto_drag;
-mod proto_performance_key;
-mod proto_editor_surface;
-mod proto_scalar;
-mod proto_collection;
-mod proto_controls;
 mod roll;
 mod ruler_navigation;
 mod shortcuts;
 mod table;
 mod theme;
+mod ui;
 mod ui_controls;
 mod view;
 mod window_chrome;
@@ -289,8 +274,8 @@ fn main() {
         // macOS and Windows keep their native alerts.
         #[cfg(not(any(target_os = "macos", windows)))]
         alert::install(cx);
-        actions::bind(cx);
-        cx.set_menus(actions::menus());
+        commands::bind(cx);
+        cx.set_menus(commands::menus());
         crate::disclosures::i18n::initialize(&startup.prefs, cx);
         let bounds = files::remembered_bounds(&startup.prefs, cx);
         let mut options = WindowOptions { window_bounds: Some(bounds), app_id: Some("verdant".into()), ..Default::default() };

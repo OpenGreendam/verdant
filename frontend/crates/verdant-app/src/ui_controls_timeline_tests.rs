@@ -1,10 +1,6 @@
-//! Native regressions for both production timeline scrollbars. Pointer input
-//! crosses the generated gesture adapter; no test calls the source exposes.
+//! Native regressions for both production timeline scrollbars.
 use super::*;
 use gpui::{AppContext, Bounds, Point, Render, Subscription, TestAppContext, WindowHandle, point, size};
-use verdant_continuous_control::{ContinuousControlHandle, native::gpui_native_owner::{
-    all_owners, drive_owners, replace_props, resolved,
-}};
 
 const INITIAL: f64 = 960.0;
 const OTHER: f64 = 240.0;
@@ -53,20 +49,13 @@ fn open(arrange: bool, cx: &mut TestAppContext) -> WindowHandle<Harness> {
     window
 }
 
-fn source(window: &Window, arrange: bool) -> ContinuousControlHandle {
-    let label = if arrange { "编曲区水平滚动" } else { "钢琴卷帘水平滚动" };
-    let owners = all_owners().into_iter().filter(|owner| {
-        let owner = owner.borrow();
-        owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-            && owner.props.get("role").and_then(serde_json::Value::as_str) == Some("scrollbar")
-            && owner.props.get("label").and_then(serde_json::Value::as_str) == Some(label)
-    }).collect::<Vec<_>>();
-    assert_eq!(owners.len(), 1, "one production scrollbar: {label}");
-    ContinuousControlHandle { owner: owners[0].clone() }
+fn key_for(arrange: bool) -> &'static str {
+    if arrange { "arrange-timeline-scroll" } else { "roll-timeline-scroll" }
 }
 
-fn number(source: &ContinuousControlHandle, name: &str) -> f64 {
-    source.state(name).unwrap().as_f64().unwrap()
+fn snap(window: &Window, arrange: bool, cx: &App) -> crate::ui::scalar::TestScalarSnapshot {
+    crate::ui::scalar::test_scalar_snapshot(window, key_for(arrange), cx)
+        .unwrap_or_else(|| panic!("one production scrollbar: {}", key_for(arrange)))
 }
 
 fn near(actual: f64, expected: f64) {
@@ -82,8 +71,6 @@ fn set_viewport(editor: &mut Editor, arrange: bool, value: f64) {
     else { editor.session.viewport.start_tick = value; }
 }
 
-// Geometry facts used to choose real screen positions and predict their tick
-// coordinates. The tests specify the jump/drag policy separately below.
 struct Geometry {
     bounds: Bounds<Pixels>,
     maximum: f64,
@@ -93,11 +80,10 @@ struct Geometry {
 }
 
 impl Geometry {
-    fn new(source: &ContinuousControlHandle, visible: f64) -> Self {
-        let accepted = number(source, "value");
-        let owner = source.owner.borrow();
-        let bounds = owner.native_hitbox.as_ref().expect("painted scrollbar").bounds;
-        let maximum = owner.props["max"].as_f64().unwrap();
+    fn new(snap: crate::ui::scalar::TestScalarSnapshot, visible: f64) -> Self {
+        let accepted = snap.value;
+        let bounds = snap.bounds;
+        let maximum = snap.max;
         let width = f64::from(bounds.size.width);
         assert!(width > 48.0 && bounds.size.height > px(0.0));
         let thumb = (width * (visible / (maximum + visible)).clamp(0.04, 1.0)).max(24.0).min(width);
@@ -144,18 +130,16 @@ fn up(position: Point<Pixels>, fine: bool, window: &mut Window, cx: &mut App) {
     }), cx);
 }
 
-fn settled(host: &Harness, source: &ContinuousControlHandle, expected: f64, revision: u64,
-    window: &Window, cx: &App) {
+fn settled(host: &Harness, expected: f64, revision: u64, window: &Window, cx: &App) {
     let editor = host.editor.read(cx);
+    let s = snap(window, host.arrange, cx);
     near(viewport(editor, host.arrange), expected);
     near(viewport(editor, !host.arrange), OTHER);
-    near(number(source, "value"), expected);
-    near(resolved(&source.owner.borrow().accessible_states["valueNow"]).num(), expected);
-    assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+    near(s.value, expected);
+    assert_eq!(s.phase, "idle");
     assert_eq!(editor.revision().get(), revision, "scrolling does not write the project");
     assert!(!editor.has_proto_pointer_contact());
     assert!(window.captured_hitbox().is_none());
-    assert!(source.take_failures().is_empty());
 }
 
 #[gpui::test]
@@ -163,33 +147,27 @@ fn timeline_scrollbars_native_press_policy_selects_the_drag_origin(cx: &mut Test
     for arrange in [true, false] {
         for policy in ["jump", "drag"] {
             let window = open(arrange, cx);
-            let (source, expected) = window.update(cx, |host, window, cx| {
-                let source = source(window, arrange);
-                // Change only authored policy. The production host receives
-                // exactly the same slot geometry and native pointer positions.
-                let mut props = source.owner.borrow().props.clone();
-                props["trackPress"] = serde_json::json!(policy);
-                replace_props(&source.owner, props);
-                drive_owners(window, cx);
-                let geometry = Geometry::new(&source, VISIBLE);
+            let expected = window.update(cx, |host, window, cx| {
+                crate::ui::scalar::test_scalar_set_track_press(window, key_for(arrange), policy, cx);
+                let geometry = Geometry::new(snap(window, arrange, cx), VISIBLE);
                 let start = geometry.slot_point();
                 let end = start + point(px(19.0), px(0.0));
                 let origin = if policy == "jump" { geometry.centered(start) } else { INITIAL };
                 down(start, window, cx);
-                assert_eq!(source.state("phase").unwrap(),
-                    serde_json::json!(if policy == "jump" { "dragging" } else { "armed" }));
-                near(number(&source, "dragOrigin"), origin);
-                near(number(&source, "initialValue"), INITIAL);
-                near(number(&source, "value"), origin);
+                let s = snap(window, arrange, cx);
+                assert_eq!(s.phase, if policy == "jump" { "dragging" } else { "armed" });
+                near(s.drag_origin, origin);
+                near(s.initial_value, INITIAL);
+                near(s.value, origin);
                 near(viewport(host.editor.read(cx), arrange), origin);
                 assert!(window.captured_hitbox().is_some());
                 let expected = origin + geometry.delta(start, end);
                 up(end, false, window, cx);
                 near(viewport(host.editor.read(cx), arrange), expected);
-                (source, expected)
+                expected
             }).unwrap();
             crate::native_test_support::frames(window, cx);
-            window.update(cx, |host, window, cx| settled(host, &source, expected, 0, window, cx)).unwrap();
+            window.update(cx, |host, window, cx| settled(host, expected, 0, window, cx)).unwrap();
         }
     }
 }
@@ -199,42 +177,38 @@ fn timeline_scrollbars_sample_terminal_shift_after_preview_repaint(cx: &mut Test
     for arrange in [true, false] {
         for slot in [false, true] {
             let window = open(arrange, cx);
-            let (source, geometry, start, origin) = window.update(cx, |host, window, cx| {
-                let source = source(window, arrange);
-                let geometry = Geometry::new(&source, VISIBLE);
+            let (geometry, start, origin) = window.update(cx, |host, window, cx| {
+                let geometry = Geometry::new(snap(window, arrange, cx), VISIBLE);
                 let start = if slot { geometry.slot_point() } else { geometry.thumb_point() };
                 let origin = if slot { geometry.centered(start) } else { INITIAL };
                 down(start, window, cx);
                 if slot {
                     motion(start + point(px(11.0), px(0.0)), window, cx);
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"));
+                    assert_eq!(snap(window, arrange, cx).phase, "dragging");
                 } else {
                     motion(start + point(px(2.0), px(2.0)), window, cx);
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("armed"),
+                    assert_eq!(snap(window, arrange, cx).phase, "armed",
                         "diagonal movement below three pixels remains armed");
                     near(viewport(host.editor.read(cx), arrange), INITIAL);
                 }
-                (source, geometry, start, origin)
+                (geometry, start, origin)
             }).unwrap();
-            // Render the Editor's echoed preview into the real scrollbar
-            // again, including its candidate geometry and authority props.
             crate::native_test_support::frames(window, cx);
             let end = start + point(px(29.0), px(0.0));
             let expected = origin + geometry.delta(start, end) * 0.1;
             window.update(cx, |host, window, cx| {
-                near(number(&source, "dragOrigin"), origin);
-                near(number(&source, "initialValue"), INITIAL);
+                let s = snap(window, arrange, cx);
+                near(s.drag_origin, origin);
+                near(s.initial_value, INITIAL);
                 assert!(window.captured_hitbox().is_some());
-                // Shift appears only on MouseUp, whose bubble is stopped by
-                // the Harness. This is also the thumb's first threshold pass.
                 up(end, true, window, cx);
                 near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                settled(host, &source, expected, 0, window, cx);
+                settled(host, expected, 0, window, cx);
                 up(start + point(px(43.0), px(0.0)), false, window, cx);
-                settled(host, &source, expected, 0, window, cx);
+                settled(host, expected, 0, window, cx);
             }).unwrap();
         }
     }
@@ -245,13 +219,12 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
     for arrange in [true, false] {
         for retirement in ["disabled", "revision", "generation"] {
             let window = open(arrange, cx);
-            let (source, start) = window.update(cx, |_, window, cx| {
-                let source = source(window, arrange);
-                let start = Geometry::new(&source, VISIBLE).slot_point();
+            let start = window.update(cx, |_, window, cx| {
+                let start = Geometry::new(snap(window, arrange, cx), VISIBLE).slot_point();
                 down(start, window, cx);
                 motion(start + point(px(13.0), px(0.0)), window, cx);
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"));
-                (source, start)
+                assert_eq!(snap(window, arrange, cx).phase, "dragging");
+                start
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             let expected = if retirement == "disabled" { INITIAL } else { 1700.0 };
@@ -259,16 +232,14 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
             window.update(cx, |host, window, cx| {
                 assert!(host.editor.read(cx).has_proto_pointer_contact());
                 if retirement == "disabled" {
-                    let mut props = source.owner.borrow().props.clone();
-                    props["disabled"] = serde_json::json!(true);
-                    replace_props(&source.owner, props);
-                    drive_owners(window, cx);
-                    assert_eq!(source.state("disabled").unwrap(), serde_json::json!(true));
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+                    crate::ui::scalar::test_scalar_set_disabled(window, key_for(arrange), true, cx);
+                    let s = snap(window, arrange, cx);
+                    assert!(s.disabled);
+                    assert_eq!(s.phase, "idle");
                 } else {
                     host.editor.update(cx, |editor, cx| {
                         if retirement == "revision" {
-                            editor.accept_source_command_selection(Cmd::ToggleMasterMute, &Arg::None, true, cx);
+                            editor.accept_source_command_selection(&AppCommand::ToggleMasterMute, true, cx);
                         } else {
                             editor.document_generation += 1;
                         }
@@ -276,17 +247,14 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
                         cx.notify();
                     });
                 }
-                // This event reaches the still-mounted old target before a
-                // repaint. Neither its commit nor rollback may overwrite a
-                // new document authority's externally supplied viewport.
                 up(start + point(px(31.0), px(0.0)), false, window, cx);
                 near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                settled(host, &source, expected, revision, window, cx);
+                settled(host, expected, revision, window, cx);
                 up(start + point(px(47.0), px(0.0)), false, window, cx);
-                settled(host, &source, expected, revision, window, cx);
+                settled(host, expected, revision, window, cx);
             }).unwrap();
         }
     }
@@ -319,20 +287,18 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
             let vp = if arrange { editor.arrange } else { editor.session.viewport };
             (vp.width / vp.px_per_tick, viewport(editor, !arrange), editor.revision().get())
         }).unwrap();
-        // Use the real Editor keymap and both actual view.rs entry points.
-        // Dispatch outside an Editor entity update so its callback can borrow
-        // that entity through the production scalar target.
-        let (source, accepted, start) = cx.update_window(window.into(), |_, window, cx| {
-            let source = source(window, arrange);
-            let geometry = Geometry::new(&source, visible);
+        let (accepted, start) = cx.update_window(window.into(), |_, window, cx| {
+            let s = snap(window, arrange, cx);
+            let geometry = Geometry::new(s, visible);
             let accepted = geometry.accepted;
             let start = geometry.slot_point();
             down(start, window, cx);
             motion(start + point(px(22.0), px(0.0)), window, cx);
-            assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"));
-            assert_ne!(number(&source, "dragOrigin"), accepted);
-            near(number(&source, "initialValue"), accepted);
-            (source, accepted, start)
+            let s = snap(window, arrange, cx);
+            assert_eq!(s.phase, "dragging");
+            assert_ne!(s.drag_origin, accepted);
+            near(s.initial_value, accepted);
+            (accepted, start)
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         let contact = window.update(cx, |editor, _, _| {
@@ -347,10 +313,10 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
         cx.simulate_keystrokes(window.into(), "escape");
         crate::native_test_support::frames(window, cx);
         cx.update_window(window.into(), |_, window, cx| {
-            assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"),
+            let s = snap(window, arrange, cx);
+            assert_eq!(s.phase, "idle",
                 "production Editor Escape cancels the scrollbar; contexts={:?}", window.context_stack());
-            near(number(&source, "value"), accepted);
-            near(resolved(&source.owner.borrow().accessible_states["valueNow"]).num(), accepted);
+            near(s.value, accepted);
             assert!(!contact.cancel_in_window(window, cx), "an idle contact cannot claim another Escape");
             if let Some(replacement) = replacement {
                 assert!(replacement.is_current(window, cx), "old cancellation preserves a newer capture generation");
@@ -359,7 +325,6 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
                 assert!(window.captured_hitbox().is_none());
             }
             up(start + point(px(39.0), px(0.0)), false, window, cx);
-            assert!(source.take_failures().is_empty());
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |editor, _, _| {
@@ -369,26 +334,22 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
             assert!(!editor.has_proto_pointer_contact());
             assert!(editor.session.selection.contains(&selected), "the first Escape only cancels the active contact");
         }).unwrap();
-        // A narrow Escape context must not turn the scrollbar into a note
-        // navigation surface: ArrowRight still belongs to authored scalar.
         let key_expected = {
-            let owner = source.owner.borrow();
-            (accepted + owner.props["step"].as_f64().unwrap()).clamp(
-                owner.props["min"].as_f64().unwrap(), owner.props["max"].as_f64().unwrap())
+            let s = window.update(cx, |_, window, cx| snap(window, arrange, cx)).unwrap();
+            (accepted + s.step).clamp(s.min, s.max)
         };
         cx.simulate_keystrokes(window.into(), "right");
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |editor, window, _| {
+        window.update(cx, |editor, window, cx| {
+            let s = snap(window, arrange, cx);
             near(viewport(editor, arrange), key_expected);
-            near(number(&source, "value"), key_expected);
-            near(resolved(&source.owner.borrow().accessible_states["valueNow"]).num(), key_expected);
+            near(s.value, key_expected);
             near(viewport(editor, !arrange), untouched);
             assert!(editor.session.selection.contains(&selected), "scalar arrow preserves note selection");
             assert_eq!(editor.revision().get(), revision);
             assert!(!editor.has_proto_pointer_contact());
-            assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+            assert_eq!(s.phase, "idle");
             assert!(window.captured_hitbox().is_none());
-            assert!(source.take_failures().is_empty());
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "escape");
         window.update(cx, |editor, window, _| {

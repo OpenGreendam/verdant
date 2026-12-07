@@ -73,9 +73,11 @@ pub fn set_locale(prefs: &mut Prefs, locale: Locale, cx: &mut App) -> Result<(),
 
 macro_rules! catalogue {
     ($( $key:ident => ($zh:literal, $en:literal), )+) => {
+        #[allow(dead_code)]
         #[derive(Clone, Copy, Debug, Eq, PartialEq)]
         pub enum Key { $( $key, )+ }
         impl Key {
+            #[allow(dead_code)]
             pub const ALL: &'static [Self] = &[$( Self::$key, )+];
             pub const fn text(self, locale: Locale) -> &'static str {
                 match (self, locale) {
@@ -253,6 +255,7 @@ catalogue! {
         "A. E. Rosenberg: Effect of Glottal Pulse Shape on the Quality of Natural Vowels, The Journal of the Acoustical Society of America 49(2), 1971, pp.583–590, DOI 10.1121/1.1912389, https://pubmed.ncbi.nlm.nih.gov/5541751/. Current glottal-flow derivative excitation is an approximate reconstruction; open/closed phase parameters were chosen by this project. The original pulse table remains unrecovered; exact reproduction of the paper or original commercial engine is not claimed."),
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Surface { Roll, Lanes, Mixer, Dialog, Arrangement, NoteTable, Disclosures }
 
@@ -263,6 +266,7 @@ pub struct SurfaceSemantics {
 }
 
 impl Surface {
+    #[allow(dead_code)]
     pub const ALL: [Self; 7] = [Self::Roll, Self::Lanes, Self::Mixer, Self::Dialog, Self::Arrangement, Self::NoteTable, Self::Disclosures];
 
     pub fn semantics(self, locale: Locale) -> SurfaceSemantics {

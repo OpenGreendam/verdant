@@ -161,7 +161,7 @@ impl Render for Sketch {
         let th = self.th; let points = self.points; let fitted = self.fitted.clone(); let entity = cx.entity();
         let drawing=self.editor.upgrade().map(|editor|{
             let draw=entity.clone();let cancel=entity.downgrade();
-            crate::proto_editor_surface::surface(editor,format!("eq-sketch-{:?}",entity.entity_id()),"绘制 EQ 目标频响",0.,
+            crate::ui::gesture_surface::surface(editor,format!("eq-sketch-{:?}",entity.entity_id()),"绘制 EQ 目标频响",0.,
                 move|input|sketch_canvas(draw.clone(),points,fitted.clone(),th,input).into_any_element(),move|_,_,cx|{
                     let _=cancel.update(cx,|view,cx|{if let Some((before,fitted))=view.stroke.take(){view.points=before;view.fitted=fitted;view.last=None;cx.notify();}});
                 }).into_any_element()
@@ -179,7 +179,7 @@ impl Render for Sketch {
 }
 
 
-fn sketch_canvas(entity:Entity<Sketch>,points:[Option<f64>;128],fitted:Option<(EqParams,f64)>,th:Theme,input:crate::proto_editor_surface::Input)->impl IntoElement{
+fn sketch_canvas(entity:Entity<Sketch>,points:[Option<f64>;128],fitted:Option<(EqParams,f64)>,th:Theme,input:crate::ui::gesture_surface::Input)->impl IntoElement{
     canvas(|bounds,window,_|window.insert_hitbox(bounds,HitboxBehavior::Normal),move|bounds,hitbox,window,cx|{
                 let plot = Plot { o: bounds.origin, w: f64::from(bounds.size.width), h: f64::from(bounds.size.height) };
                 let axis = Axis::lin(-24.,24.); let mut texts = Texts::new();
@@ -195,8 +195,8 @@ fn sketch_canvas(entity:Entity<Sketch>,points:[Option<f64>;128],fitted:Option<(E
                 };
 
         let entity=entity.clone();
-        crate::proto_editor_surface::install_pointer_input(&input,bounds,&hitbox,window,move|event,_window,cx|{
-            use crate::proto_editor_surface::PointerPhase;
+        crate::ui::gesture_surface::install_pointer_input(&input,bounds,&hitbox,window,move|event,_window,cx|{
+            use crate::ui::gesture_surface::PointerPhase;
             let (index,value)=sample(event.position);
             entity.update(cx,|view,cx|match event.phase{
                 PointerPhase::Begin=>{view.stroke=Some((view.points,view.fitted.clone()));view.last=Some((index,value));view.points[index]=Some(value);view.fitted=None;cx.notify();true},
@@ -257,7 +257,7 @@ impl Render for ReferenceWindow {
  fn render(&mut self,window:&mut Window,cx:&mut Context<Self>)->impl IntoElement{
   let Some(editor)=self.editor.upgrade()else{window.remove_window();return div().into_any_element()};
   let ed=editor.read(cx);if ed.document_generation!=self.generation{window.remove_window();return div().into_any_element()}
-  let th=self.th;let mut rows=crate::proto_scroll::viewport("references", "参考音源频谱", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.));
+  let th=self.th;let mut rows=crate::ui::scroll::viewport("references", "参考音源频谱", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0().flex().flex_col().gap(px(8.));
   let mut owners:Vec<_>=ed.project().tracks.iter().map(|t|(DeviceTarget::Track(t.id.clone()),t.name.clone())).collect();owners.push((DeviceTarget::Master,"主总线".into()));
   for(owner,bus)in owners{
    for(slot,spec)in ed.device_insert_specs(&owner).iter().enumerate(){

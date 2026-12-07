@@ -74,63 +74,80 @@ fn shortcut_table_is_conflict_free_dispatchable_and_exactly_rendered() {
     assert_eq!(display_keys("secondary-shift-z", true), "⌘+Shift+z");
     assert_eq!(display_keys("secondary-k p n", false), "Ctrl+k → p → n");
 
-    // Every unit action must have a listener, not just a declaration that
-    // KeyBinding would happily accept. The custom enum has one typed listener
-    // and an exhaustive resolver to existing editor intents.
     let view = compact(include_str!("view.rs"));
-    let lyric = compact(include_str!("lyric_view.rs"));
-    let commands = compact(include_str!("commands.rs"));
-    assert!(view.contains("cx.listener(crate::shortcuts::dispatch)") || view.contains("crate::shortcuts::dispatch(ed,"),
-        "Editor root must install the WorkflowShortcut dispatcher");
-    let track = verdant_domain::TrackId::generate();
+    assert!(
+        view.contains("on_action(cx.listener(Editor::on_app_command))"),
+        "Editor root must install the unified AppCommand dispatcher"
+    );
     for shortcut in SHORTCUTS {
-        let action = match shortcut.target {
-            ShortcutTarget::Application(action) => action(),
-            ShortcutTarget::CompiledText(command) => {
-                // This is a source/native intrinsic, so installing an orphan
-                // GPUI action would intercept the actual TextControl route.
-                // proto_text's native registry test exercises every variant
-                // below with the application's real bindings installed.
+        match shortcut.target {
+            ShortcutTarget::Application(command) => {
+                let _ = command();
+            }
+            ShortcutTarget::NativeText(command) => {
                 assert!(matches!(shortcut.scope, Scope::Text | Scope::Lyric));
                 let expected: &[&str] = match command {
-                    TextCommand::Submit => &["enter"], TextCommand::Advance => &["tab"], TextCommand::Retreat => &["shift-tab"],
-                    TextCommand::Cancel => &["escape"], TextCommand::Undo => &["secondary-z"], TextCommand::Redo => &["secondary-shift-z", "secondary-y"], TextCommand::Space => &["space"],
-                    TextCommand::Backspace => &["backspace"], TextCommand::Delete => &["delete"], TextCommand::Left => &["left"],
-                    TextCommand::Right => &["right"], TextCommand::SelectLeft => &["shift-left"], TextCommand::SelectRight => &["shift-right"],
-                    TextCommand::Home => &["home"], TextCommand::End => &["end"], TextCommand::SelectAll => &["secondary-a"], TextCommand::Paste => &["secondary-v"],
+                    TextCommand::Submit => &["enter"],
+                    TextCommand::Advance => &["tab"],
+                    TextCommand::Retreat => &["shift-tab"],
+                    TextCommand::Cancel => &["escape"],
+                    TextCommand::Undo => &["secondary-z"],
+                    TextCommand::Redo => &["secondary-shift-z", "secondary-y"],
+                    TextCommand::Space => &["space"],
+                    TextCommand::Backspace => &["backspace"],
+                    TextCommand::Delete => &["delete"],
+                    TextCommand::Left => &["left"],
+                    TextCommand::Right => &["right"],
+                    TextCommand::SelectLeft => &["shift-left"],
+                    TextCommand::SelectRight => &["shift-right"],
+                    TextCommand::Home => &["home"],
+                    TextCommand::End => &["end"],
+                    TextCommand::SelectAll => &["secondary-a"],
+                    TextCommand::Paste => &["secondary-v"],
                 };
-                assert!(expected.contains(&shortcut.keys), "compiled input command must describe its actual key: {:?} {}", command, shortcut.keys);
-                continue;
+                assert!(
+                    expected.contains(&shortcut.keys),
+                    "native text command must describe its actual key: {:?} {}",
+                    command,
+                    shortcut.keys
+                );
             }
-        };
-        if let Some(workflow) = action.as_any().downcast_ref::<WorkflowShortcut>() {
-            // Calling the exhaustive resolver also covers every bound enum
-            // value, including all concrete score formats and part operations.
-            let _ = workflow.resolve(&track, || 960);
-        } else {
-            let name = action.name().rsplit("::").next().expect("action name");
-            let listener_type = format!(":&{name},");
-            let qualified = format!(":&crate::actions::{name},");
-            let history = format!(":&crate::commands::{name},");
-            assert!(view.contains(&listener_type) || view.contains(&qualified)
-                || view.contains(&history)
-                || lyric.contains(&listener_type) || lyric.contains(&qualified)
-                || commands.contains(&listener_type), "binding {} has no dispatcher for {name}", shortcut.keys);
         }
     }
 }
 
 #[test]
-fn workflow_shortcuts_preserve_part_linking_playhead_and_exchange_format() {
+fn unified_app_command_shortcuts_preserve_part_linking_playhead_and_exchange_format() {
     use crate::editor::integrations::IntegrationAction;
     use verdant_domain::editing::Interpolation;
-    let track = verdant_domain::TrackId::generate();
-    assert!(matches!(WorkflowShortcut::LinkedPart.resolve(&track, || 1440), WorkflowAction::DuplicatePart(true)));
-    assert!(matches!(WorkflowShortcut::DuplicatePart.resolve(&track, || 1440), WorkflowAction::DuplicatePart(false)));
-    assert!(matches!(WorkflowShortcut::SplitPart.resolve(&track, || 1440), WorkflowAction::SplitPart(1440)));
-    assert!(matches!(WorkflowShortcut::LoopEnd.resolve(&track, || 1440), WorkflowAction::LoopEnd(1440)));
-    assert!(matches!(WorkflowShortcut::MoveTrackUp.resolve(&track, || 1440), WorkflowAction::MoveTrack(id, -1) if id == track));
-    assert!(matches!(WorkflowShortcut::ExportSvp.resolve(&track, || 1440),
-        WorkflowAction::Integration(IntegrationAction::ScoreExport(verdant_exchange::Format::Svp))));
-    assert!(matches!(WorkflowShortcut::HoldPoints.resolve(&track, || 1440), WorkflowAction::Interpolation(Interpolation::Hold)));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::DuplicatePart(true),
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::DuplicatePart(false),
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::SplitPart(None),
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::LoopEnd(None),
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::MoveTrack(None, -1),
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => {
+            cmd() == AppCommand::Integration(IntegrationAction::ScoreExport(verdant_exchange::Format::Svp))
+        }
+        ShortcutTarget::NativeText(_) => false,
+    }));
+    assert!(SHORTCUTS.iter().any(|s| match s.target {
+        ShortcutTarget::Application(cmd) => cmd() == AppCommand::SetInterpolation(Interpolation::Hold),
+        ShortcutTarget::NativeText(_) => false,
+    }));
 }

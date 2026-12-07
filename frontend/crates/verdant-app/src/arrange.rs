@@ -7,14 +7,25 @@
 //! trim. Preview-only drags commit once on release, including cross-track moves.
 //! Horizontal scrolling and editor navigation use the session viewport bounds.
 use std::collections::{HashMap, HashSet};
-use gpui::{App, BorderStyle, Bounds, Context, DispatchPhase, Entity, FontWeight, Hitbox, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TouchDragEvent, TouchPhase, PinchEvent, Pixels, ScrollDelta, ScrollEvent, SharedString, Window, canvas, div, fill, prelude::*, px, quad};
+use gpui::{App, BorderStyle, Bounds, Context, DispatchPhase, Entity, FontWeight, Hitbox, HitboxBehavior, IntoElement, MouseButton, PinchEvent, Pixels, ScrollEvent, SharedString, Window, canvas, div, fill, prelude::*, px, quad};
+#[cfg(test)]
+use gpui::{MouseDownEvent, MouseUpEvent};
 use verdant_backend::{PhrasePlan, SlotStatus};
-use verdant_domain::{Project,Revision,TrackId,Command,CommandBatch};
+use verdant_domain::{Project,Revision,TrackId,CommandBatch};
 use verdant_session::PointerId;
-use crate::editor::{Bottom, Editor};
-use crate::generated::controls::{CommandArg, CommandId};
+use crate::commands::AppCommand;
+use crate::editor::{ActiveInteraction, Bottom, Editor};
 use crate::paint::{Texts, b, flush_texts};
 use crate::theme::{mix, with_alpha};
+use crate::ui::UiAuthority;
+use crate::ui::collection::{
+    CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps,
+};
+use crate::ui::controls::{Activation, action};
+use crate::ui::gesture_surface::{
+    self, PointerPhase, SelectionPolicy, SurfaceCommand, SurfaceOperation,
+};
+use crate::ui::scroll::EngineBinding;
 
 pub const HEADER_W: f32 = 228.0;
 
@@ -25,6 +36,7 @@ struct Region { start: i64, end: i64, kind: RegionKind }
 enum AuthoredTarget{Part(String),Audio(String)}
 #[derive(Clone)]
 struct AuthoredRegion{start:i64,end:i64,target:AuthoredTarget,label:String,muted:bool,fades:Option<AudioFades>,clip:Option<std::sync::Arc<verdant_media::AudioClip>>}
+#[allow(dead_code)]
 #[derive(Clone,Copy)]
 struct AudioFades{duration:u64,fade_in:u64,fade_out:u64,rate:f64}
 struct TrackPaintIndex {
@@ -117,61 +129,118 @@ impl ArrangeCache {
     }
 }
 
-fn track_collection_revision(ed: &Editor) -> String {
-    format!("{}:{}:tracks", ed.document_generation, ed.revision().get())
+fn track_collection_authority(ed: &Editor) -> UiAuthority {
+    UiAuthority::new(
+        ed.project().project_id.clone(),
+        ed.document_generation,
+        ed.revision().get().to_string(),
+    )
+    .with_scope("arrange-tracks")
 }
 
 pub fn track_headers(ed: &Editor, cx: &mut Context<Editor>) -> impl IntoElement {
-    let revision = track_collection_revision(ed);
+    let authority = track_collection_authority(ed);
     let count = ed.project().tracks.len();
     let cursor = ed.track_index(&ed.session.track).unwrap_or(0);
-    let props = serde_json::json!({"mode":"tracklist", "label":"编曲轨道", "cursor":cursor,
-        "revision":revision, "disabled":ed.session.gesture.is_some()});
-    let owner = std::rc::Rc::new(std::cell::RefCell::new(None::<verdant_collection_control::CollectionControlHandle>));
-    let source_owner = owner.clone(); let entity = cx.entity(); let basis = revision.clone();
-    let draw = std::rc::Rc::new(move |handle:&verdant_collection_control::CollectionControlHandle, _focus:&gpui::FocusHandle, _engine: Option<crate::proto_scroll::EngineBinding>, _window:&mut Window, cx:&mut App| {
-        *source_owner.borrow_mut() = Some(handle.clone());
-        entity.update(cx, |ed,cx| native_track_headers(ed, handle, &basis, cx).into_any_element())
-    });
+    let props = CollectionProps {
+        mode: CollectionMode::TrackList,
+        orientation: CollectionOrientation::Vertical,
+        label: "编曲轨道".into(),
+        cursor,
+        count,
+        disabled: ed.session.gesture.is_some(),
+        authority: authority.clone(),
+        ..Default::default()
+    };
+    let owner = std::rc::Rc::new(std::cell::RefCell::new(None::<CollectionHandle>));
+    let source_owner = owner.clone();
+    let entity = cx.entity();
+    let basis = authority.clone();
+    let draw = std::rc::Rc::new(
+        move |handle: &CollectionHandle,
+              _focus: &gpui::FocusHandle,
+              _engine: Option<EngineBinding>,
+              _window: &mut Window,
+              cx: &mut App| {
+            *source_owner.borrow_mut() = Some(handle.clone());
+            entity.update(cx, |ed, cx| native_track_headers(ed, handle, &basis, cx).into_any_element())
+        },
+    );
     let entity = cx.entity().downgrade();
-    let sink = std::rc::Rc::new(move |name:&str, payload:&serde_json::Value, window:&mut Window, cx:&mut App| {
-        if !matches!(name, "select" | "activate" | "context") { return; }
+    let sink = std::rc::Rc::new(move |event: CollectionEvent, window: &mut Window, cx: &mut App| {
         let source = owner.borrow().clone();
-        let _ = entity.update(cx, |ed,cx| {
-            if payload.get("revision").and_then(serde_json::Value::as_str) != Some(track_collection_revision(ed).as_str()) { return; }
-            let Some(index) = crate::proto_controls::source_index(payload.get("index")) else { return; };
-            let Some(track) = ed.project().tracks.get(index).map(|track|track.id.clone()) else { return; };
-            if !ed.select_track(track.clone(), cx) {
-                if let Some(source) = &source { crate::proto_collection::call(source, "reconcile", vec![], window, cx); }
+        let _ = entity.update(cx, |ed, cx| {
+            if track_collection_authority(ed) != authority {
                 return;
             }
-            if name == "context" {
-                let pointer = payload.get("keyboard").and_then(serde_json::Value::as_bool) != Some(true);
-                let anchor = if pointer {
-                    gpui::point(px(payload.get("x").and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32),
-                        px(payload.get("y").and_then(serde_json::Value::as_f64).unwrap_or(0.) as f32))
+            let (index, context_anchor) = match event {
+                CollectionEvent::Select { index, .. } | CollectionEvent::Activate { index, .. } => {
+                    (index, None)
+                }
+                CollectionEvent::Context { index, position, keyboard } => {
+                    (index, Some((position, keyboard)))
+                }
+                _ => return,
+            };
+            let Some(track) = ed.project().tracks.get(index).map(|track| track.id.clone()) else {
+                return;
+            };
+            if !ed.select_track(track.clone(), cx) {
+                if let Some(source) = &source {
+                    source.reconcile(cx);
+                }
+                return;
+            }
+            if let Some((position, keyboard)) = context_anchor {
+                let anchor = if !keyboard {
+                    position.unwrap_or_else(|| window.mouse_position())
                 } else {
-                    source.as_ref().and_then(|source| source.owner.borrow().bounds).map(|bounds| bounds.origin + gpui::point(px(HEADER_W / 2.), px((index as f64 * ed.arrange_track_height + ed.arrange_track_height / 2.) as f32))).unwrap_or_else(||window.mouse_position())
+                    source
+                        .as_ref()
+                        .and_then(|source| source.bounds(cx))
+                        .map(|bounds| {
+                            bounds.origin
+                                + gpui::point(
+                                    px(HEADER_W / 2.),
+                                    px((index as f64 * ed.arrange_track_height
+                                        + ed.arrange_track_height / 2.)
+                                        as f32),
+                                )
+                        })
+                        .unwrap_or_else(|| window.mouse_position())
                 };
                 ed.track_menu(track, anchor, window, cx);
             }
         });
     });
-    div().w(px(HEADER_W)).h(px(count as f32 * ed.arrange_track_height as f32)).flex_none()
-        .child(crate::proto_collection::collection("arrange-track-list", props, vec![1;count], draw, sink))
+    div()
+        .w(px(HEADER_W))
+        .h(px(count as f32 * ed.arrange_track_height as f32))
+        .flex_none()
+        .child(crate::ui::collection::collection("arrange-track-list", props, draw, sink))
 }
 
-fn native_track_headers(ed: &Editor, handle: &verdant_collection_control::CollectionControlHandle, revision: &str, cx: &mut Context<Editor>) -> impl IntoElement {
+fn native_track_headers(
+    ed: &Editor,
+    handle: &CollectionHandle,
+    authority: &UiAuthority,
+    cx: &mut Context<Editor>,
+) -> impl IntoElement {
     let th = ed.theme;
     let keyboard = handle.clone();
     div().w_full().flex_none().flex().flex_col()
-        .on_key_down(move |event, window, cx| crate::proto_collection::key(&keyboard, event, window, cx)).children(ed.project().tracks.iter().enumerate().map(|(i, track)| {
+        .on_key_down(move |event, window, cx| {
+            keyboard.handle_key(None, event, window, cx);
+        }).children(ed.project().tracks.iter().enumerate().map(|(i, track)| {
         let selected = track.id == ed.session.track;
         let auto_expanded = ed.automation_ui.expanded_tracks.contains(&track.id);
         let color = track.id.clone();
-        let select = handle.clone(); let select_revision = revision.to_string();
-        let menu = handle.clone(); let menu_revision = revision.to_string();
-        let assistive = handle.clone(); let assistive_revision = revision.to_string();
+        let select = handle.clone();
+        let select_auth = authority.clone();
+        let menu = handle.clone();
+        let menu_auth = authority.clone();
+        let assistive = handle.clone();
+        let assistive_auth = authority.clone();
         let route_label = crate::ui_controls::route_short_name(verdant_backend::adapter::desktop_route(ed.project(), track, ed.scheduler.capabilities.as_ref()));
         let hdr_h = px(crate::ui_controls::HDR_BTN_H);
         div().id(SharedString::from(format!("track-{}", track.id))).role(gpui::Role::ListBoxOption).aria_label(track.name.clone()).aria_selected(selected)
@@ -181,27 +250,26 @@ fn native_track_headers(ed: &Editor, handle: &verdant_collection_control::Collec
             // owner. Nested Action roots claim their own activation first.
             .on_click(move |_, window, cx| {
                 if window.default_prevented() { return; }
-                crate::proto_collection::call(&select, "selectAndFocus", vec![i.into(), false.into(), select_revision.clone().into()], window, cx);
+                select.select_and_focus(i, false, &select_auth, window, cx);
                 window.prevent_default(); cx.stop_propagation();
             })
             .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                crate::proto_collection::call(&assistive, "selectAndFocus", vec![i.into(), false.into(), assistive_revision.clone().into()], window, cx);
+                assistive.select_and_focus(i, false, &assistive_auth, window, cx);
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                crate::proto_collection::call(&menu, "contextAt", vec![i.into(), menu_revision.clone().into(),
-                    (event.position.x.as_f32() as f64).into(), (event.position.y.as_f32() as f64).into(), false.into()], window, cx);
+                menu.context_at(i, Some(event.position), false, &menu_auth, window, cx);
                 window.prevent_default(); cx.stop_propagation();
             })
             .child(div().flex().items_center().gap(px(5.0))
                 .child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1)))
-                .child(crate::proto_controls::action("color", "切换轨道颜色").size(px(11.0)).rounded(px(3.0)).bg(th.track(track.color.as_deref()))
-                    .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
+                .child(action(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").size(px(11.0)).rounded(px(3.0)).bg(th.track(track.color.as_deref()))
+                    .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(track.name.clone()))
-                .child(crate::ui_controls::selectable_command_button(ed, CommandId::ToggleTrackAutomation, CommandArg::Track(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), auto_expanded, cx)
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), auto_expanded, cx)
                     .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)).aria_label("展开/收起自动化曲线"))
-                .child(crate::ui_controls::selectable_command_button(ed, CommandId::ToggleMute, CommandArg::Track(track.id.clone()), "M", SharedString::from(format!("hdr-mute-{}", track.id)), track.muted, cx)
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), track.muted, cx)
                     .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)))
-                .child(crate::view::command_button(ed, CommandId::ToggleSolo, CommandArg::Track(track.id.clone()), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx)
+                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx)
                     .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0))
                     .aria_selected(track.solo)
                     .border_1().border_color(if track.solo { th.warning } else { th.control })
@@ -223,8 +291,8 @@ fn native_track_headers(ed: &Editor, handle: &verdant_collection_control::Collec
                     ("复制", "复制音频片段到播放头", AudioRegionEdit::Duplicate),
                     ("静音", "切换音频片段静音", AudioRegionEdit::Mute),
                 ].into_iter().map(|(label,description,edit)| {
-                    crate::proto_controls::action(SharedString::from(format!("audio-region-{label}")), description).px(px(4.0)).rounded(px(2.0)).bg(th.control).cursor_pointer()
-                        .child(label).on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, window, cx| {
+                    action(SharedString::from(format!("audio-region-{label}")), description).px(px(4.0)).rounded(px(2.0)).bg(th.control).cursor_pointer()
+                        .child(label).on_click(cx.listener(move |ed, _: &Activation, _window, cx| {
                              edit_audio_region(ed,edit,cx);cx.stop_propagation();
                         }))
                 })))
@@ -238,17 +306,30 @@ mod controls_tests;
 
 pub fn region_lanes(editor: Entity<Editor>) -> impl IntoElement {
     let draw = editor.clone(); let cancel = editor.clone(); let commands = editor.clone();
-    crate::proto_editor_surface::surface(editor, "arrangement", "编曲区：选择、移动、裁剪与淡入淡出", DRAG_THRESHOLD,
+    gesture_surface::surface(editor, "arrangement", "编曲区：选择、移动、裁剪与淡入淡出", DRAG_THRESHOLD,
         move |input| native_region_lanes(draw.clone(), input).into_any_element(),
-        move |_, window, cx| cancel.update(cx, |ed, cx| {
-            ed.arrange_drag = None; ed.integrations.audio_edit.range_drag = None;
-             cx.notify();
+        move |_, _window, cx| cancel.update(cx, |ed, cx| {
+            if matches!(ed.interaction, ActiveInteraction::ArrangeDrag(_)) {
+                ed.interaction = ActiveInteraction::None;
+            }
+            ed.integrations.audio_edit.range_drag = None;
+            cx.notify();
         })).commands("audio", move |command, window, cx| commands.update(cx, |ed, cx| {
-            crate::editor::integrations::audio_edit_ui::source_command(ed, command, window, cx);
+            let name = match command {
+                SurfaceCommand::Delete => "delete",
+                SurfaceCommand::RippleDelete => "ripple-delete",
+                SurfaceCommand::Split => "split",
+                SurfaceCommand::SelectAll => "select-all",
+                SurfaceCommand::Join => "join",
+                SurfaceCommand::RangeTool => "range-tool",
+                SurfaceCommand::SelectTool => "select-tool",
+                SurfaceCommand::ClearRange => "clear-range",
+            };
+            crate::editor::integrations::audio_edit_ui::source_command(ed, name, window, cx);
         }))
 }
 
-fn native_region_lanes(editor: Entity<Editor>, input: crate::proto_editor_surface::Input) -> impl IntoElement {
+fn native_region_lanes(editor: Entity<Editor>, input: gesture_surface::Input) -> impl IntoElement {
     let pre = editor.clone();
     canvas(move |bounds, window, cx| {
         pre.update(cx, |ed, _| {
@@ -262,14 +343,13 @@ fn native_region_lanes(editor: Entity<Editor>, input: crate::proto_editor_surfac
         paint_regions(&editor, bounds, window, cx, &mut texts, &mut labels); flush_texts(window, cx, bounds, texts);
         for (clip_bounds, label) in labels { flush_texts(window, cx, clip_bounds, label); }
         let e = editor.clone(); let policy = input.clone();
-        crate::proto_editor_surface::install_pointer_input(&input, bounds, &hitbox, window, move |event, window, cx| {
-            use crate::proto_editor_surface::PointerPhase;
+        gesture_surface::install_pointer_input(&input, bounds, &hitbox, window, move |event, window, cx| {
             e.update(cx, |ed, cx| match event.phase {
                 PointerPhase::Begin | PointerPhase::Context => region_down(&policy,ed,event.x,event.y,
                     if event.phase == PointerPhase::Context { MouseButton::Right } else { MouseButton::Left },
                     event.clicks,event.modifiers.control,event.modifiers.shift,event.modifiers.alt,event.pointer,event.position,window,cx),
                 PointerPhase::Sample => {
-                    if let Some(intent) = policy.motion(ed,event.x,event.y,event.modifiers,window,cx) {
+                    if let Some(intent) = policy.motion(ed,event.x,event.y,event.modifiers) {
                         region_moved(ed,event.pointer,event.x,event.y,!intent.snap,cx);
                     }
                     true
@@ -281,19 +361,19 @@ fn native_region_lanes(editor: Entity<Editor>, input: crate::proto_editor_surfac
         let e = editor.clone();let gate=input.clone();
         window.on_mouse_event(move |ev: &PinchEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) { return; }
-            let Some(intent) = gate.pinch(1.0+f64::from(ev.delta),window,cx) else {return;};
+            let Some(intent) = gate.pinch(1.0+f64::from(ev.delta),cx) else {return;};
             e.update(cx, |ed, cx| { if intent.apply(&mut ed.arrange, (f64::from(ev.position.x - bounds.origin.x), 0.)) { ed.notify_viewport(crate::clock::Space::Arrange, cx); } });
             cx.stop_propagation();
         });
     }).size_full()
 }
 
-pub(crate) fn install_timeline_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,input:&crate::proto_editor_surface::Input,window:&mut Window) {
+pub(crate) fn install_timeline_scroll(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,input:&gesture_surface::Input,window:&mut Window) {
     let editor = editor.clone();
     let hitbox = hitbox.clone();let input=input.clone();
     window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
         if phase != DispatchPhase::Bubble || !hitbox.is_hovered(window) { return; }
-        let Some(intent)=input.wheel(event.delta,event.modifiers,true,window,cx) else { return };
+        let Some(intent)=input.wheel(event.delta,event.modifiers,true,cx) else { return };
         editor.update(cx,|ed,cx| {
             if intent.apply(&mut ed.arrange, (f64::from(event.position.x-bounds.origin.x), 0.)) { ed.notify_viewport(crate::clock::Space::Arrange,cx); }
         });
@@ -307,7 +387,7 @@ enum AudioRegionEdit { SplitPlayhead, Split(i64), Join, Duplicate, Mute }
 fn edit_audio_region(ed:&mut Editor,edit:AudioRegionEdit,cx:&mut Context<Editor>){
     use verdant_service::audio_edit::{AudioEdit,AudioClipRef,AudioClipProperties};
     let result=(||->Result<(),String>{
-        if ed.arrange_drag.is_some(){return Err("先完成当前拖动".into());}
+        if ed.interaction.arrange_drag().is_some(){return Err("先完成当前拖动".into());}
         let clip=ed.selected_audio_clip()?;let clips=ed.audio_selection();let tick=ed.tempo().tick_at(ed.playhead_seconds());
         let operation=match edit{
             AudioRegionEdit::SplitPlayhead=>if let Some(range)=ed.integrations.audio_edit.range.clone(){AudioEdit::SplitRange{tracks:range.tracks,start_tick:range.start_tick,end_tick:range.end_tick}}else{AudioEdit::Split{clips,tick}},
@@ -414,7 +494,7 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                     AuthoredTarget::Audio(id)=>(false,ed.integrations.audio_edit.selected.iter().any(|reference|reference.track==track.id&&reference.id.to_string()==*id)
                         ||ed.integrations.selected_clip.as_ref().is_some_and(|(t,c)|t==&track.id&&c==id))
                 };
-                if let Some(drag)=&ed.arrange_drag{
+                if let Some(drag)=ed.interaction.arrange_drag(){
                     let primary=drag.target.same(&region.target)&&drag.source_track==track.id;
                     let grouped=!part&&selected&&drag.mode==RegionDragMode::Move&&matches!(drag.target,AuthoredTarget::Audio(_));
                     if primary||grouped{
@@ -432,7 +512,7 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                 window.paint_quad(quad(b(left,top,(right-left).max(2.),body,o),px(4.),background,px(if selected{2.}else{1.}),if selected{th.text}else{color},BorderStyle::Solid));
                 if let (AuthoredTarget::Audio(id),Some(clip))=(&region.target,&region.clip){
                     if let Some(preview)=ed.integrations.media_previews.get(id){
-                        let trimming=ed.arrange_drag.as_ref().is_some_and(|drag|drag.target.same(&region.target)&&matches!(drag.mode,RegionDragMode::Left|RegionDragMode::Right));
+                        let trimming=ed.interaction.arrange_drag().is_some_and(|drag|drag.target.same(&region.target)&&matches!(drag.mode,RegionDragMode::Left|RegionDragMode::Right));
                         if !trimming&&preview.frame_count>0&&preview.bins>0&&body>21.{
                             let seconds=tempo.seconds_at(start);let channels=preview.channels as usize;
                             let lane_height=(body-17.)/channels as f64;
@@ -453,7 +533,7 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                         }
                     }
                     let mut envelope=clip.as_ref().clone();
-                    if let Some(drag)=ed.arrange_drag.as_ref().filter(|drag|drag.target.same(&region.target)){
+                    if let Some(drag)=ed.interaction.arrange_drag().filter(|drag|drag.target.same(&region.target)){
                         if drag.mode==RegionDragMode::FadeIn{envelope.fade_window=None;envelope.fade_in_frames=drag.fade_frames;}
                         if drag.mode==RegionDragMode::FadeOut{envelope.fade_window=None;envelope.fade_out_frames=drag.fade_frames;}
                     }
@@ -489,12 +569,12 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
 
 /// Right-click on empty lane space: what can be made here, then the track.
 fn lane_menu(ed:&mut Editor,track:TrackId,tick:f64,position:gpui::Point<Pixels>,window:&mut Window,cx:&mut Context<Editor>){
-    use crate::editor::{MenuAction as M,WorkflowAction as A};use crate::menu::MenuItem as I;
+    use crate::menu::MenuItem as I;
     let free=verdant_domain::parts::Parts::load(ed.project()).ok().and_then(|parts|new_part_span(&ed.meter(),&parts,&track,tick)).is_some();
     let mut items=vec![
-        I::action("在此新建音符组",M::Workflow(A::CreatePartAt(track.clone(),tick.max(0.).floor()as i64))).with_hint("双击").enabled(free),
-        I::action("播放头移到此处",M::SeekTick(tick.max(0.).floor()as i64)),
-        I::action("导入音频到此轨…",M::Workflow(A::Integration(crate::editor::integrations::IntegrationAction::ImportAudio))),
+        I::action("在此新建音符组",AppCommand::CreatePartAt(track.clone(),tick.max(0.).floor()as i64)).with_hint("双击").enabled(free),
+        I::action("播放头移到此处",AppCommand::SeekTick(tick.max(0.).floor()as i64)),
+        I::action("导入音频到此轨…",AppCommand::Integration(crate::editor::integrations::IntegrationAction::ImportAudio)),
         I::separator(),I::header("轨道"),
     ];
     items.extend(crate::menu::track_menu_items(ed.project(),&track));
@@ -531,7 +611,7 @@ pub(crate) fn new_part_span(meter:&verdant_domain::MeterMap,parts:&verdant_domai
 
 /// Double-click on an empty lane: an empty one-bar part named "音符组 N",
 /// selected and opened in the piano roll so notes can be drawn into it.
-pub(crate) fn create_part_at(ed:&mut Editor,track:&TrackId,tick:f64,window:&mut Window,cx:&mut Context<Editor>){
+pub(crate) fn create_part_at(ed:&mut Editor,track:&TrackId,tick:f64,_window:&mut Window,cx:&mut Context<Editor>){
     let result=(||->Result<String,String>{
         let mut parts=verdant_domain::parts::Parts::load(ed.project())?;
         let(start,end)=new_part_span(&ed.meter(),&parts,track,tick).ok_or("此处已有音符组")?;
@@ -559,12 +639,13 @@ struct AudioDragGeometry{
     seconds:f64,rate:f64,before:u64,after:u64,duration:u64,group_min_start:f64,
     destination_rows:(usize,usize),
 }
+#[allow(dead_code)]
 pub struct RegionDrag{origin_raw:f64,audio:Option<AudioDragGeometry>,pointer:PointerId,press:(f64,f64),armed:bool,base:Revision,target:AuthoredTarget,source_track:TrackId,destination_track:TrackId,mode:RegionDragMode,origin_tick:i64,original_start:i64,original_end:i64,start:i64,end:i64,min_left:i64,max_right:i64,audio_seconds:Option<f64>,fade_frames:u64,original_fade_frames:u64}
 fn authored_hit(ed:&Editor,track:&TrackId,tick:f64,row_y:f64)->Option<AuthoredTarget>{
     let index=ed.arrange_cache.tracks.get(track)?;let has_parts=index.authored.iter().any(|r|matches!(r.target,AuthoredTarget::Part(_)));
     index.authored.iter().rev().find(|region|tick>=region.start as f64&&tick<region.end as f64&&match region.target{AuthoredTarget::Part(_)=>row_y<27.,AuthoredTarget::Audio(_)=>!has_parts||row_y>=27.}).map(|region|region.target.clone())
 }
-fn region_down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,x:f64,y:f64,button:MouseButton,clicks:usize,split_at_click:bool,extend_selection:bool,unsnapped:bool,pointer:PointerId,position:gpui::Point<Pixels>,window:&mut Window,cx:&mut Context<Editor>)->bool{
+fn region_down(input:&gesture_surface::Input,ed:&mut Editor,x:f64,y:f64,button:MouseButton,clicks:usize,split_at_click:bool,extend_selection:bool,unsnapped:bool,pointer:PointerId,position:gpui::Point<Pixels>,window:&mut Window,cx:&mut Context<Editor>)->bool{
     let row=(y/ed.arrange_track_height).floor()as usize;let Some(track)=ed.project().tracks.get(row).map(|t|t.id.clone())else{return false;};
     let tick=ed.arrange.x_to_tick(x);let hit=authored_hit(ed,&track,tick,y-row as f64*ed.arrange_track_height);
     let hit_kind=match hit.as_ref(){Some(AuthoredTarget::Part(_))=>"part",Some(AuthoredTarget::Audio(_))=>"audio",None=>"empty"};
@@ -582,45 +663,45 @@ fn region_down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,x:f64,y:
             }
         }
     }
-    let Some(intent)=input.intent(ed,"regionGesture",vec![hit_kind.into(),ed.integrations.audio_edit.range_tool.into(),
-        (button==MouseButton::Right).into(),extend_selection.into(),split_at_click.into(),(clicks as u64).into(),
-        left.into(),right.into(),fade_in.into(),fade_out.into(),fade_band.into(),unsnapped.into()],window,cx) else{return false;};
+    let Some(intent)=input.region_gesture(ed,hit_kind,ed.integrations.audio_edit.range_tool,
+        button==MouseButton::Right,extend_selection,split_at_click,clicks,
+        left,right,fade_in,fade_out,fade_band,unsnapped) else{return false;};
     if !ed.select_track(track.clone(),cx){return false;}
-    if intent.kind=="range"{
+    if intent.operation==SurfaceOperation::Range{
         let tick=if intent.snap{arrange_snap(ed,tick).max(0)as f64}else{tick.max(0.)};
         ed.integrations.audio_edit.range_drag=Some(crate::editor::integrations::audio_edit_ui::RangeDrag{pointer,anchor_tick:tick,anchor_track:row});
         ed.select_audio_range(crate::editor::integrations::audio_edit_ui::AudioRange{tracks:vec![track],start_tick:tick,end_tick:tick});
         cx.notify();return true;
     }
-    let Some(target)=hit else{match intent.kind.as_str(){"lane-menu"=>lane_menu(ed,track,tick,position,window,cx),"create-part"=>create_part_at(ed,&track,tick,window,cx),"seek"=>{ed.integrations.selected_clip=None;ed.integrations.audio_edit.selected.clear();ed.integrations.audio_edit.range=None;ed.run_menu_action(crate::editor::MenuAction::SeekTick(tick.max(0.).round()as i64),window,cx);},_=>{}}cx.notify();return false;};
-    use crate::editor::WorkflowAction as A;use crate::editor::MenuAction as M;use crate::menu::MenuItem as I;
+    let Some(target)=hit else{match intent.operation{SurfaceOperation::LaneMenu=>lane_menu(ed,track,tick,position,window,cx),SurfaceOperation::CreatePart=>create_part_at(ed,&track,tick,window,cx),SurfaceOperation::Seek=>{ed.integrations.selected_clip=None;ed.integrations.audio_edit.selected.clear();ed.integrations.audio_edit.range=None;ed.run_command(AppCommand::SeekTick(tick.max(0.).round()as i64),window,cx);},_=>{}}cx.notify();return false;};
+    use crate::menu::MenuItem as I;
     let(start,end,min_left,max_right,audio_seconds)=match &target{
         AuthoredTarget::Part(id)=>{
             ed.integrations.selected_clip=None;ed.integrations.audio_edit.selected.clear();ed.integrations.audio_edit.range=None;
-            ed.run_workflow(A::SelectPart(id.clone()),window,cx);let Ok(parts)=verdant_domain::parts::Parts::load(ed.project())else{return false;};let Some(part)=parts.instance(id)else{return false;};
+            ed.run_command(AppCommand::SelectPart(id.clone()),window,cx);let Ok(parts)=verdant_domain::parts::Parts::load(ed.project())else{return false;};let Some(part)=parts.instance(id)else{return false;};
             (part.start_tick,part.start_tick+part.duration_tick,(part.start_tick-part.source_offset_tick).max(0),i64::MAX,None)
         }
         AuthoredTarget::Audio(id)=>{
             ed.integrations.selected_clip=Some((track.clone(),id.clone()));let Ok(clip)=ed.selected_audio_clip()else{return false;};
-            ed.select_audio_clip(&clip,intent.selection=="extend",true);
-            if intent.kind=="select"{cx.notify();return false;}
+            ed.select_audio_clip(&clip,intent.selection==SelectionPolicy::Extend,true);
+            if intent.operation==SurfaceOperation::Select{cx.notify();return false;}
             let tempo=ed.tempo();let start_seconds=clip.start_seconds(&tempo);let duration=clip.duration_seconds();let rate=clip.source.sample_rate as f64*clip.playback_rate;
             let before=if clip.reversed{clip.source.frames-clip.source_offset_frames-clip.duration_frames}else{clip.source_offset_frames};
             let after=if clip.reversed{clip.source_offset_frames}else{clip.source.frames-clip.source_offset_frames-clip.duration_frames};
             (clip.start_tick,clip.end_tick(&tempo).ceil()as i64,tempo.tick_at((start_seconds-before as f64/rate).max(0.)).ceil()as i64,tempo.tick_at(start_seconds+duration+after as f64/rate).floor()as i64,Some(duration))
         }
     };
-    if intent.kind=="region-menu"{
+    if intent.operation==SurfaceOperation::RegionMenu{
         let items=match &target{AuthoredTarget::Part(id)=>{let muted=verdant_domain::parts::Parts::load(ed.project()).ok().and_then(|p|p.instance(id).map(|p|p.muted)).unwrap_or(false);vec![
-            I::action("音符组名称…",M::Workflow(A::RenamePart)),I::action("精确位置…",M::Workflow(A::MovePart)),I::action("精确裁剪…",M::Workflow(A::TrimPart)),I::separator(),
-            I::action("在此分割",M::Workflow(A::SplitPart(arrange_snap(ed,tick)))),I::action("连接右侧音符组",M::Workflow(A::JoinPart)),I::action("链接复制音符组",M::Workflow(A::DuplicatePart(true))),I::action("独立复制音符组",M::Workflow(A::DuplicatePart(false))),I::action("取消音符组链接",M::Workflow(A::UnlinkPart)),I::action("解散音符组（保留音符）",M::Workflow(A::DissolvePart)),I::separator(),
-            I::boolean("静音",crate::menu::MenuBoolean::PartMuted(id.clone()),muted),I::action("删除音符组",M::Workflow(A::DeletePart))]},AuthoredTarget::Audio(_)=>ed.audio_menu_items()};ed.show_menu(position,items,window,cx);return false;
+            I::action("音符组名称…",AppCommand::RenamePart),I::action("精确位置…",AppCommand::MovePart),I::action("精确裁剪…",AppCommand::TrimPart),I::separator(),
+            I::action("在此分割",AppCommand::SplitPart(Some(arrange_snap(ed,tick)))),I::action("连接右侧音符组",AppCommand::JoinPart),I::action("链接复制音符组",AppCommand::DuplicatePart(true)),I::action("独立复制音符组",AppCommand::DuplicatePart(false)),I::action("取消音符组链接",AppCommand::UnlinkPart),I::action("解散音符组（保留音符）",AppCommand::DissolvePart),I::separator(),
+            I::boolean("静音",crate::menu::MenuBoolean::PartMuted(id.clone()),muted),I::action("删除音符组",AppCommand::DeletePart)]},AuthoredTarget::Audio(_)=>ed.audio_menu_items()};ed.show_menu(position,items,window,cx);return false;
     }
-    if intent.kind=="split" {
+    if intent.operation==SurfaceOperation::Split {
         edit_audio_region(ed,AudioRegionEdit::Split(arrange_snap(ed,tick)),cx);return false;
     }
-    if intent.kind=="open-part"{ed.bottom=Bottom::Editor;let target=(start as f64-ed.session.viewport.width*0.1/ed.session.viewport.px_per_tick).max(0.);let dx=(target-ed.session.viewport.start_tick)*ed.session.viewport.px_per_tick;ed.session.viewport.pan_px(dx,0.);window.focus(&ed.focus_roll,cx);cx.notify();return false;}
-    let mode=match intent.kind.as_str(){"move-region"=>RegionDragMode::Move,"resize-left"=>RegionDragMode::Left,"resize-right"=>RegionDragMode::Right,"fade-in"=>RegionDragMode::FadeIn,"fade-out"=>RegionDragMode::FadeOut,_=>return false};
+    if intent.operation==SurfaceOperation::OpenPart{ed.bottom=Bottom::Editor;let target=(start as f64-ed.session.viewport.width*0.1/ed.session.viewport.px_per_tick).max(0.);let dx=(target-ed.session.viewport.start_tick)*ed.session.viewport.px_per_tick;ed.session.viewport.pan_px(dx,0.);window.focus(&ed.focus_roll,cx);cx.notify();return false;}
+    let mode=match intent.operation{SurfaceOperation::MoveRegion=>RegionDragMode::Move,SurfaceOperation::ResizeLeft=>RegionDragMode::Left,SurfaceOperation::ResizeRight=>RegionDragMode::Right,SurfaceOperation::FadeIn=>RegionDragMode::FadeIn,SurfaceOperation::FadeOut=>RegionDragMode::FadeOut,_=>return false};
     let fade_frames=ed.selected_audio_clip().ok().map_or(0,|clip|match mode{RegionDragMode::FadeIn=>clip.fade_in_frames,RegionDragMode::FadeOut=>clip.fade_out_frames,_=>0});
     let audio=if matches!(target,AuthoredTarget::Audio(_)){
         ed.selected_audio_clip().ok().map(|clip|{
@@ -641,7 +722,7 @@ fn region_down(input:&crate::proto_editor_surface::Input,ed:&mut Editor,x:f64,y:
                 destination_rows:(row-min_row,row+ed.project().tracks.len()-1-max_row)}
         })
     }else{None};
-    ed.arrange_drag=Some(RegionDrag{origin_raw:tick,audio,pointer,press:(x,y),armed:false,base:ed.revision(),target,source_track:track.clone(),destination_track:track,mode,origin_tick:arrange_snap(ed,tick),original_start:start,original_end:end,start,end,min_left,max_right,audio_seconds,fade_frames,original_fade_frames:fade_frames});cx.notify();true
+    ed.interaction.set(ActiveInteraction::ArrangeDrag(RegionDrag{origin_raw:tick,audio,pointer,press:(x,y),armed:false,base:ed.revision(),target,source_track:track.clone(),destination_track:track,mode,origin_tick:arrange_snap(ed,tick),original_start:start,original_end:end,start,end,min_left,max_right,audio_seconds,fade_frames,original_fade_frames:fade_frames}));cx.notify();true
 }
 fn region_moved(ed:&mut Editor,pointer:PointerId,x:f64,y:f64,unsnapped:bool,cx:&mut Context<Editor>){
     if let Some(drag)=ed.integrations.audio_edit.range_drag.clone().filter(|drag|drag.pointer==pointer){
@@ -653,18 +734,18 @@ fn region_moved(ed:&mut Editor,pointer:PointerId,x:f64,y:f64,unsnapped:bool,cx:&
     }
 
     // A press only becomes a drag after DRAG_THRESHOLD px, so a click selects.
-    let Some(drag)=ed.arrange_drag.as_mut().filter(|drag|drag.pointer==pointer)else{return;};
+    let Some(drag)=ed.interaction.arrange_drag_mut().filter(|drag|drag.pointer==pointer)else{return;};
     // The compiled surface admits movement after its authored threshold.
     drag.armed = true;
     let tick=ed.arrange.x_to_tick(x);let at=if unsnapped{tick.round()as i64}else{arrange_snap(ed,tick)};let tempo=ed.tempo();
     let mut destination_row=(y.max(0.)/ed.arrange_track_height).floor()as usize;
-    if let Some(audio)=ed.arrange_drag.as_ref().and_then(|drag|drag.audio.as_ref()){
+    if let Some(audio)=ed.interaction.arrange_drag().and_then(|drag|drag.audio.as_ref()){
         destination_row=destination_row.clamp(audio.destination_rows.0,audio.destination_rows.1);
     }
     let destination=ed.project().tracks.get(destination_row).map(|t|t.id.clone());
-    let fades=ed.arrange_drag.as_ref().and_then(|drag|ed.arrange_cache.tracks.get(&drag.source_track)
+    let fades=ed.interaction.arrange_drag().and_then(|drag|ed.arrange_cache.tracks.get(&drag.source_track)
         .and_then(|index|index.authored.iter().find(|region|region.target.same(&drag.target))).and_then(|region|region.fades));
-    let Some(drag)=ed.arrange_drag.as_mut().filter(|drag|drag.pointer==pointer)else{return;};let delta=at.saturating_sub(drag.origin_tick);
+    let Some(drag)=ed.interaction.arrange_drag_mut().filter(|drag|drag.pointer==pointer)else{return;};let delta=at.saturating_sub(drag.origin_tick);
     if let Some(audio)=&mut drag.audio{
         let delta=if unsnapped{tick-drag.origin_raw}else{delta as f64};
         match drag.mode{
@@ -703,12 +784,12 @@ fn region_moved(ed:&mut Editor,pointer:PointerId,x:f64,y:f64,unsnapped:bool,cx:&
         }},
     }cx.notify();
 }
-fn region_up(ed:&mut Editor,pointer:PointerId,window:&mut Window,cx:&mut Context<Editor>){
+fn region_up(ed:&mut Editor,pointer:PointerId,_window:&mut Window,cx:&mut Context<Editor>){
     if ed.integrations.audio_edit.range_drag.as_ref().is_some_and(|drag|drag.pointer==pointer){
         ed.integrations.audio_edit.range_drag=None;cx.notify();return;
     }
 
-    if !ed.arrange_drag.as_ref().is_some_and(|drag|drag.pointer==pointer){return;}let drag=ed.arrange_drag.take().unwrap();
+    if !ed.interaction.arrange_drag().is_some_and(|drag|drag.pointer==pointer){return;}let drag=ed.interaction.take_arrange_drag().unwrap();
     if !drag.armed {
         if matches!(drag.target,AuthoredTarget::Audio(_)) {
             if let Ok(clip)=ed.selected_audio_clip(){ed.select_audio_clip(&clip,false,false);}
@@ -862,22 +943,22 @@ mod source_keyboard_tests {
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |_, window, cx| {
-            let owner = verdant_editor_surface::native::gpui_native_owner::all_owners().into_iter().find(|owner| {
-                let source = owner.borrow();
-                source.mounted && source.window_id == Some(window.window_handle().window_id())
-                    && source.exposes.contains_key("pointer")
-            }).expect("mounted production arrangement editing source");
-            let source = verdant_editor_surface::EditorSurfaceHandle { owner };
+        window.update(cx, |host, window, cx| {
+            let input = gesture_surface::test_surface_input(host.editor.entity_id(), "arrangement", cx)
+                .expect("mounted production arrangement editing source");
+            let pointer = PointerId::Touch(99);
             // Use the production region_lanes threshold and source transitions.
             // The host test transports coordinates; it contains no threshold decision.
             for (x, y, accepted) in [(12.0, 11.0, false), (13.0, 10.0, true), (10.0, 6.5, true)] {
-                assert_eq!(source.call("begin", vec!["threshold-test".into(), 10.0.into(), 10.0.into()], window, cx).unwrap(), serde_json::json!(true));
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("pressed"));
-                assert_eq!(source.call("sample", vec!["threshold-test".into(), x.into(), y.into()], window, cx).unwrap(), serde_json::json!(accepted));
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!(if accepted { "dragging" } else { "pressed" }));
-                assert_eq!(source.call("cancel", vec![], window, cx).unwrap(), serde_json::json!(true));
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+                assert!(input.begin(pointer, 10.0, 10.0, window, cx));
+                assert_eq!(gesture_surface::surface_phase(host.editor.entity_id(), "arrangement", cx), Some(gesture_surface::ContactPhase::Pressed));
+                assert_eq!(input.sample(pointer, x, y, window, cx), accepted);
+                assert_eq!(
+                    gesture_surface::surface_phase(host.editor.entity_id(), "arrangement", cx),
+                    Some(if accepted { gesture_surface::ContactPhase::Dragging } else { gesture_surface::ContactPhase::Pressed })
+                );
+                input.cancel(window, cx);
+                assert_eq!(gesture_surface::surface_phase(host.editor.entity_id(), "arrangement", cx), Some(gesture_surface::ContactPhase::Idle));
             }
         }).unwrap();
     }
@@ -894,7 +975,7 @@ mod source_keyboard_tests {
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |_, window, cx| assert!(crate::proto_editor_surface::focus_commands("audio", window, cx))).unwrap();
+        window.update(cx, |_, window, cx| assert!(gesture_surface::focus_commands("audio", window, cx))).unwrap();
         cx.simulate_keystrokes(window.into(), "r");
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
@@ -903,7 +984,7 @@ mod source_keyboard_tests {
                 position:gpui::point(px(50.0),px(20.0)),button:MouseButton::Left,..Default::default()
             }), cx);
             assert!(host.editor.read(cx).integrations.audio_edit.range_drag.is_some());
-            assert!(crate::proto_editor_surface::has_contact(host.editor.entity_id(), cx));
+            assert!(gesture_surface::has_contact(host.editor.entity_id(), cx));
             assert!(window.captured_hitbox().is_some());
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "escape");
@@ -914,7 +995,7 @@ mod source_keyboard_tests {
             assert!(ed.integrations.audio_edit.range.is_none());
             assert!(ed.integrations.audio_edit.range_drag.is_none());
             assert_eq!(ed.revision().get(), 0);
-            assert!(!crate::proto_editor_surface::has_contact(host.editor.entity_id(), cx));
+            assert!(!gesture_surface::has_contact(host.editor.entity_id(), cx));
             assert!(window.captured_hitbox().is_none());
         }).unwrap();
     }

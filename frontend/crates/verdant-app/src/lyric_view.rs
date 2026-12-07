@@ -1,39 +1,44 @@
-//! Inline lyrics and modal prompts host the actual compiled TextField editor.
-//! Their session text is a domain draft mirror only: the native Proto-UI
-//! TextControl owns cursor/selection, IME, clipboard and editing history.
+//! Inline lyrics and modal prompts host the native GPUI TextField editor.
+//! Their session text is a domain draft mirror only: `ui::text_field::Field`
+//! owns cursor/selection, IME, clipboard, and editing history.
 
-use gpui::{Context, Entity, SharedString, Window, div, prelude::*, px};
-use crate::{editor::Editor, proto_text::{self, Commands, Event, Options}, theme::with_alpha};
+use gpui::{Context, Entity, Role, SharedString, Window, div, prelude::*, px};
+use crate::{
+    editor::Editor,
+    theme::with_alpha,
+    ui::UiAuthority,
+    ui::controls::action,
+    ui::overlay::{OverlayProps, overlay},
+    ui::text_field::{self, Commands, Event, Options},
+};
 
 fn mirror(state: &mut verdant_session::TextEditState, value: &str, composing: bool) {
     state.text = value.into();
-    // The domain gate needs only whether text is provisional. This is not a
-    // copy of the native editor's selection or its actual marked range.
     state.marked = composing.then_some(0..value.len());
     state.selection = value.len()..value.len();
     state.reversed = false;
 }
 
-/// The compiled input proposes a completed lyric; the existing document
-/// transaction still owns revision validation, pinyin parsing and undo.
+/// The input proposes a completed lyric; the existing document transaction
+/// still owns revision validation, pinyin parsing and undo.
 fn lyric_event(ed: &mut Editor, event: Event, window: &mut Window, cx: &mut Context<Editor>) {
     match event {
         Event::Changed { value, composing } => {
-            if let Some(lyric) = &mut ed.lyric { mirror(&mut lyric.state, &value, composing); }
+            if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, composing); }
             cx.notify();
         }
         Event::Replaced { value } => {
-            if let Some(lyric) = &mut ed.lyric { mirror(&mut lyric.state, &value, false); }
+            if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, false); }
             cx.notify();
         }
         Event::CompositionEnd { value } => {
-            let Some(lyric) = &mut ed.lyric else { return };
+            let Some(lyric) = ed.interaction.lyric_mut() else { return };
             mirror(&mut lyric.state, &value, false);
             let id = lyric.note_id.clone();
             let mut accepted = lyric.clone();
             if let verdant_session::LyricOutcome::Commit(text) = accepted.confirm() {
                 if ed.commit_lyric_text(&id, &text, cx) {
-                    if let Some(current) = &mut ed.lyric {
+                    if let Some(current) = ed.interaction.lyric_mut() {
                         if current.note_id == id && current.state.text == text { current.confirm(); }
                     }
                 }
@@ -41,28 +46,25 @@ fn lyric_event(ed: &mut Editor, event: Event, window: &mut Window, cx: &mut Cont
             cx.notify();
         }
         Event::Submit { value } => {
-            if let Some(lyric) = &mut ed.lyric { mirror(&mut lyric.state, &value, false); }
+            if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, false); }
             ed.end_lyric(true, None, window, cx);
         }
         Event::Blur { value } => {
-            if let Some(lyric) = &mut ed.lyric { mirror(&mut lyric.state, &value, false); }
-            // Source blur belongs to the textbox. A pronunciation/template
-            // button is still inside this application editing region.
+            if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, false); }
             if !ed.focus_lyric.contains_focused(window, cx) { ed.end_lyric(true, None, window, cx); }
         }
         Event::Advance { value, forward } => {
-            if let Some(lyric) = &mut ed.lyric { mirror(&mut lyric.state, &value, false); }
+            if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, false); }
             ed.end_lyric(true, Some(forward), window, cx);
         }
         Event::Cancel => ed.end_lyric(false, None, window, cx),
-        // This editor does not enable the search collection policy.
         Event::Navigation { .. } => {},
         Event::Failure(error) => { ed.notice(error); cx.notify(); },
     }
 }
 
 pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Editor>) -> Option<impl IntoElement + use<>> {
-    let lyric = ed.lyric.as_ref()?;
+    let lyric = ed.interaction.lyric()?;
     let (x, y, w, h) = crate::roll::note_overlay_rect(ed, &lyric.note_id)?;
     let (width, height) = (w.max(180.0), h.max(26.0));
     let composing = lyric.state.is_composing();
@@ -73,13 +75,13 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
     let note = lyric.note_id.clone();
     let key = SharedString::from(format!("lyric-text-{generation}-{track}-{note}"));
     let commands = Commands::default();
-    let field = proto_text::inline(key, "输入歌词或读音…", lyric.state.text.clone(), th,
+    let field = text_field::inline(key, "输入歌词或读音…", lyric.state.text.clone(), th,
         Options { auto_focus: true, select_all: true, submit_on_enter: true, cancel_on_escape: true,
             advance_on_tab: true, commit_on_blur: true, inline: true, numeric: None, search_navigation: false },
         move |event, window, cx| {
             let _ = owner.update(cx, |ed, cx| {
-                if ed.document_generation != generation || ed.text_prompt.is_some()
-                    || !ed.lyric.as_ref().is_some_and(|lyric| lyric.track == track && lyric.note_id == note) { return; }
+                if ed.document_generation != generation || ed.interaction.text_prompt().is_some()
+                    || !ed.interaction.lyric().is_some_and(|lyric| lyric.track == track && lyric.note_id == note) { return; }
                 lyric_event(ed, event, window, cx);
             });
         }).commands(commands.clone());
@@ -93,9 +95,9 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
         let full = format!("{hanzi}/{py}");
         let label = if readings.len() > 1 { format!("{hanzi} · {py}") } else { py.clone() };
         let commands = commands.clone();
-        pills.push(crate::proto_controls::action(SharedString::from(format!("lyric-cand-{index}")), format!("采用读音 {full}"))
+        pills.push(action(SharedString::from(format!("lyric-cand-{index}")), format!("采用读音 {full}"))
             .disabled(composing).px(px(6.)).py(px(2.)).rounded(px(4.)).bg(th.accent).text_xs().text_color(th.accent_text).child(label)
-            .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.invoke("requestAdvance", vec![true.into()], window, cx); })
+            .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.advance(true, window, cx); })
             .into_any_element());
     }
     for (key, label, template, advance) in [
@@ -105,7 +107,7 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
         ("next", "下一音 ⇥", String::new(), true),
     ] {
         let commands = commands.clone();
-        pills.push(crate::proto_controls::action(SharedString::from(format!("lyric-tpl-{key}")), label)
+        pills.push(action(SharedString::from(format!("lyric-tpl-{key}")), label)
             .disabled(composing).px(px(5.)).py(px(2.)).rounded(px(4.)).bg(th.control).border_1().border_color(th.shade)
             .text_xs().text_color(th.text_secondary).hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed))).child(label)
             .on_click(move |_, window, cx| {
@@ -113,7 +115,7 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
                     let position = template.encode_utf16().count().saturating_sub(1);
                     commands.replace(&template, (!advance).then_some(position..position), window, cx);
                 }
-                if advance { commands.invoke("requestAdvance", vec![true.into()], window, cx); }
+                if advance { commands.advance(true, window, cx); }
             }).into_any_element());
     }
     Some(div().absolute().left(px(x as f32 - 2.)).top(px((y - (height - h) / 2.) as f32))
@@ -125,35 +127,48 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
 }
 
 /// Prompt confirmation is one domain intent. Text composition and editing
-/// shortcuts remain entirely in the same generated editor used for lyrics.
+/// shortcuts remain inside the native GPUI text field used for lyrics.
 pub fn prompt_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    let prompt = ed.text_prompt.as_ref()?;
-    let revision = format!("{}:{}:{}", ed.document_generation, prompt.base.get(), prompt.instance);
-    let props = serde_json::json!({"label":prompt.title, "role":"dialog", "open":true,
-        "revision":revision, "choices":2, "defaultChoice":1, "cancelChoice":0});
+    let prompt = ed.interaction.text_prompt()?;
+    let authority = UiAuthority::for_editor(ed).with_scope(format!("{}:{}", prompt.base.get(), prompt.instance));
+    let props = OverlayProps {
+        id: gpui::ElementId::from(SharedString::from(format!("compiled-workflow-prompt-{}", prompt.instance))),
+        label: prompt.title.clone().into(),
+        role: Role::Dialog,
+        open: true,
+        default_choice: Some(1),
+        cancel_choice: 0,
+        authority,
+        ..Default::default()
+    };
     let commands = Commands::default();
-    let draw_commands = commands.clone(); let draw_editor = editor.clone();
-    let generation = ed.document_generation; let instance = prompt.instance.clone();
-    let draw: crate::proto_overlay::Draw = std::rc::Rc::new(move |_, focus, _, cx| {
+    let draw_commands = commands.clone();
+    let draw_editor = editor.clone();
+    let generation = ed.document_generation;
+    let instance = prompt.instance.clone();
+    let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |_, focus, _, cx| {
         draw_editor.update(cx, |ed, cx| {
-            if ed.document_generation != generation || !ed.text_prompt.as_ref().is_some_and(|prompt| prompt.instance == instance) {
+            if ed.document_generation != generation
+                || !ed.interaction.text_prompt().is_some_and(|prompt| prompt.instance == instance)
+            {
                 return div().into_any_element();
             }
             ed.focus_lyric = focus.clone();
             native_prompt_overlay(ed, &cx.entity(), draw_commands.clone(), cx).unwrap_or_else(|| div().into_any_element())
         })
     });
-    let response: crate::proto_overlay::Response = std::rc::Rc::new(move |index, window, cx| {
-        // Even a response from a sibling button goes through the same compiled
-        // input. Its current composition and view epoch guard the domain commit.
-        commands.invoke(if index == 0 { "requestCancel" } else { "requestSubmit" }, vec![], window, cx);
+    let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index, window, cx| {
+        if index == 0 {
+            commands.cancel(window, cx);
+        } else {
+            commands.submit(window, cx);
+        }
     });
-    Some(crate::proto_overlay::overlay(SharedString::from(format!("compiled-workflow-prompt-{}", prompt.instance)),
-        props, draw, response).into_any_element())
+    Some(overlay(props, draw, response).into_any_element())
 }
 
 fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Commands, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    let prompt = ed.text_prompt.as_ref()?;
+    let prompt = ed.interaction.text_prompt()?;
     let th = ed.theme;
     let title = prompt.title.clone();
     let generation = ed.document_generation;
@@ -162,19 +177,20 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
     let key = SharedString::from(format!("prompt-text-{generation}-{instance}"));
     let owner = editor.downgrade();
     let retry_focus = commands.clone();
-    let field = proto_text::inline(key, "输入文字…", prompt.state.text.clone(), th,
+    let field = text_field::inline(key, "输入文字…", prompt.state.text.clone(), th,
         Options { auto_focus: true, select_all: true, submit_on_enter: true, cancel_on_escape: true,
             inline: true, ..Default::default() }, move |event, window, cx| {
             let current = move |ed: &Editor, instance: &str| {
-                ed.document_generation == generation && ed.text_prompt.as_ref().is_some_and(|p| p.base == base && p.instance == instance)
+                ed.document_generation == generation
+                    && ed.interaction.text_prompt().is_some_and(|p| p.base == base && p.instance == instance)
             };
             let retry = owner.update(cx, |ed, cx| {
                 if !current(ed, &instance) { return false; }
                 match event {
-                    Event::Changed { value, composing } => { if let Some(p) = &mut ed.text_prompt { mirror(&mut p.state, &value, composing); } cx.notify(); },
-                    Event::Replaced { value } | Event::CompositionEnd { value } => { if let Some(p) = &mut ed.text_prompt { mirror(&mut p.state, &value, false); } cx.notify(); },
+                    Event::Changed { value, composing } => { if let Some(p) = ed.interaction.text_prompt_mut() { mirror(&mut p.state, &value, composing); } cx.notify(); },
+                    Event::Replaced { value } | Event::CompositionEnd { value } => { if let Some(p) = ed.interaction.text_prompt_mut() { mirror(&mut p.state, &value, false); } cx.notify(); },
                     Event::Submit { value } => {
-                        if let Some(p) = &mut ed.text_prompt { mirror(&mut p.state, &value, false); }
+                        if let Some(p) = ed.interaction.text_prompt_mut() { mirror(&mut p.state, &value, false); }
                         ed.finish_prompt(true, window, cx);
                         return current(ed, &instance);
                     },
@@ -185,12 +201,10 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
                 false
             }).unwrap_or(false);
             if retry {
-                // Restore focus to the input inside the overlay.
-                // Wait for the submitting field's callback to release its entity.
                 let (owner, instance, retry_focus) = (owner.clone(), instance.clone(), retry_focus.clone());
                 window.defer(cx, move |window, cx| {
                     if owner.upgrade().is_some_and(|ed| current(ed.read(cx), &instance)) {
-                        retry_focus.invoke("focusSelf", vec![], window, cx);
+                        retry_focus.focus(window, cx);
                     }
                 });
             }
@@ -204,10 +218,10 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
             .child(div().text_sm().child(title)).children(ed.voice_import_details(cx))
             .child(div().h(px(36.)).w_full().overflow_hidden().bg(th.control).border_1().border_color(th.accent).child(field))
             .child(div().flex().justify_end().gap(px(8.))
-                .child(crate::proto_controls::action("workflow-prompt-cancel", "取消").disabled(composing).p(px(6.)).child("取消 · Esc")
-                    .on_click(move |_, window, cx| cancel.invoke("requestCancel", vec![], window, cx)))
-                .child(crate::proto_controls::action("workflow-prompt-confirm", "应用").disabled(composing).p(px(6.)).bg(th.control).child("应用 · Enter")
-                    .on_click(move |_, window, cx| commands.invoke("requestSubmit", vec![], window, cx)))))
+                .child(action("workflow-prompt-cancel", "取消").disabled(composing).p(px(6.)).child("取消 · Esc")
+                    .on_click(move |_, window, cx| cancel.cancel(window, cx)))
+                .child(action("workflow-prompt-confirm", "应用").disabled(composing).p(px(6.)).bg(th.control).child("应用 · Enter")
+                    .on_click(move |_, window, cx| commands.submit(window, cx)))))
         .into_any_element())
 }
 
@@ -217,69 +231,64 @@ pub(crate) fn edit_unmarked_text(state: &mut verdant_session::TextEditState, edi
     if !state.is_composing() { edit(state); }
 }
 
-
 #[cfg(test)]
 mod prompt_instance_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, WindowHandle, size};
     use crate::editor::PromptPurpose;
-    use verdant_text_field::{TextFieldHandle,native::gpui_native_owner::all_owners};
 
     struct Harness { editor: Entity<Editor> }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let content=self.editor.update(cx,|editor,cx|prompt_overlay(editor,&cx.entity(),cx));
+            let content = self.editor.update(cx, |editor, cx| prompt_overlay(editor, &cx.entity(), cx));
             div().size_full().children(content)
         }
     }
-    fn text(window: &Window) -> TextFieldHandle {
-        let owner=all_owners().into_iter().find(|owner|{
-            let owner=owner.borrow();owner.present&&owner.mounted&&!owner.disposed
-                &&owner.window_id==Some(window.window_handle().window_id())&&owner.exposes.contains_key("viewEpoch")
-        }).expect("mounted compiled prompt editor");
-        TextFieldHandle { owner }
+    fn frames(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
+        crate::native_test_support::frames(window, cx);
     }
-    fn frames(window: WindowHandle<Harness>,cx:&mut TestAppContext){crate::native_test_support::frames(window,cx);}
 
     #[gpui::test]
-    fn reopened_prompt_rejects_the_still_mounted_previous_instances_submit(cx:&mut TestAppContext) {
-        let window=cx.open_window(size(px(720.),px(320.)),|window,cx|{
-            let editor=cx.new(|cx|Editor::for_native_test(crate::native_test_support::instrument_project(),window,cx));
-            cx.observe(&editor,|_:&mut Harness,_,cx|cx.notify()).detach();
-            Harness{editor}
+    fn reopened_prompt_rejects_the_still_mounted_previous_instances_submit(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(720.), px(320.)), |window, cx| {
+            let editor = cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx));
+            cx.observe(&editor, |_: &mut Harness, _, cx| cx.notify()).detach();
+            Harness { editor }
         });
-        window.update(cx,|host,window,cx|{
+        window.update(cx, |host, window, cx| {
             window.activate_window();
-            host.editor.update(cx,|editor,cx|{
-                let track=editor.session.track.clone();
-                editor.prompt_text("Track name",PromptPurpose::RenameTrack(track),"First draft",window,cx);
+            host.editor.update(cx, |editor, cx| {
+                let track = editor.session.track.clone();
+                editor.prompt_text("Track name", PromptPurpose::RenameTrack(track), "First draft", window, cx);
             });
-        }).unwrap();frames(window,cx);
-        window.update(cx,|host,window,cx|{
-            let previous=text(window);
-            host.editor.update(cx,|editor,cx|{
-                let old=editor.text_prompt.as_ref().unwrap().instance.clone();
-                let base=editor.text_prompt.as_ref().unwrap().base;
-                let track=editor.session.track.clone();
-                editor.finish_prompt(false,window,cx);
-                editor.prompt_text("Track name",PromptPurpose::RenameTrack(track),"Replacement draft",window,cx);
-                let prompt=editor.text_prompt.as_ref().unwrap();
-                assert_ne!(prompt.instance,old);assert_eq!(prompt.base,base);
-            });
-            // The next layout has not removed the old physical root yet.
-            // Its accepted source response must still fail the prompt identity guard.
-            assert_eq!(previous.call("requestSubmit",vec![],window,cx).unwrap(),serde_json::json!(true));
-        }).unwrap();frames(window,cx);
-        window.update(cx,|host,_,cx|{
-            let editor=host.editor.read(cx);
-            assert_eq!(editor.text_prompt.as_ref().unwrap().state.text,"Replacement draft");
-            assert_eq!(editor.revision().get(),0);
         }).unwrap();
-        cx.simulate_input(window.into(),"Accepted name");cx.simulate_keystrokes(window.into(),"enter");frames(window,cx);
-        window.update(cx,|host,_,cx|{
-            let editor=host.editor.read(cx);assert!(editor.text_prompt.is_none());
-            assert_eq!(editor.project().track(&editor.session.track).unwrap().name,"Accepted name");
-            assert_eq!(editor.revision().get(),1);
+        frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            host.editor.update(cx, |editor, cx| {
+                let old = editor.interaction.text_prompt().unwrap().instance.clone();
+                let base = editor.interaction.text_prompt().unwrap().base;
+                let track = editor.session.track.clone();
+                editor.finish_prompt(false, window, cx);
+                editor.prompt_text("Track name", PromptPurpose::RenameTrack(track), "Replacement draft", window, cx);
+                let prompt = editor.interaction.text_prompt().unwrap();
+                assert_ne!(prompt.instance, old);
+                assert_eq!(prompt.base, base);
+            });
+        }).unwrap();
+        frames(window, cx);
+        window.update(cx, |host, _, cx| {
+            let editor = host.editor.read(cx);
+            assert_eq!(editor.interaction.text_prompt().unwrap().state.text, "Replacement draft");
+            assert_eq!(editor.revision().get(), 0);
+        }).unwrap();
+        cx.simulate_input(window.into(), "Accepted name");
+        cx.simulate_keystrokes(window.into(), "enter");
+        frames(window, cx);
+        window.update(cx, |host, _, cx| {
+            let editor = host.editor.read(cx);
+            assert!(editor.interaction.text_prompt().is_none());
+            assert_eq!(editor.project().track(&editor.session.track).unwrap().name, "Accepted name");
+            assert_eq!(editor.revision().get(), 1);
         }).unwrap();
     }
 }

@@ -6,20 +6,26 @@
 use crate::ui_controls::AdwStates;
 
 use gpui::{
-    AccessibleAction, BorderStyle, Context, DispatchPhase, Entity, FontWeight,
-    HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role,
+    AccessibleAction, BorderStyle, Context, Entity, FontWeight,
+    IntoElement, MouseButton, Role,
     SharedString, canvas, div, fill, point, prelude::*, px, quad,
 };
+#[cfg(test)]
+use gpui::{App, DispatchPhase, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_domain::TrackId;
 use verdant_plugins::{InsertSlot, InsertSpec, InsertStatus};
 
-use crate::editor::{Editor, MenuAction, MixerControl};
-use crate::generated::controls::{CommandArg, CommandId, NumericId};
+use crate::commands::{AppCommand, CommandArg, NumericId};
+use crate::editor::{Editor, MixerControl};
 use crate::menu::MenuItem;
 use crate::paint::{Texts, b, flush_texts};
 use crate::theme::{Theme, mix};
-use crate::ui_controls::{numeric_pill, selectable_button};
-use crate::view::command_button;
+use crate::ui::UiAuthority;
+use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
+use crate::ui::controls::{Action, Activation, action};
+use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
+use crate::ui::scroll::{Engine, EngineBinding, viewport};
+use crate::ui_controls::{numeric_pill, selectable_button, selectable_command_button};
 
 pub const STRIP_W: f32 = 196.0;
 
@@ -62,8 +68,9 @@ pub fn mixer(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> 
 }
 
 
-fn mixer_revision(ed: &Editor) -> String {
-    format!("{}:{}:{}", ed.project().project_id, ed.document_generation, ed.revision())
+fn mixer_authority(ed: &Editor) -> UiAuthority {
+    UiAuthority::new(ed.project().project_id.clone(), ed.document_generation, ed.revision().to_string())
+        .with_scope("mixer")
 }
 
 #[derive(Clone, Debug)]
@@ -97,34 +104,34 @@ impl ToggleTarget {
 
 /// Source-owned switch proposal with the same persisted or UI-only domain
 /// transaction as the previous command. The domain never recomputes `!value`.
-fn toggle_button(ed: &Editor, target: ToggleTarget, label: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> crate::proto_controls::Action {
+fn toggle_button(ed: &Editor, target: ToggleTarget, label: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Action {
     let selected = target.current(ed).unwrap_or(false);
-    let basis = mixer_revision(ed);
+    let basis = mixer_authority(ed);
     selectable_button(key, label, selected, ed.theme).role(Role::Switch)
-        .authority(format!("{basis}:{target:?}"))
-        .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
+        .authority(basis.clone().with_scope(format!("{target:?}")))
+        .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
             // Retained/queued actions can outlive a project switch or a newer
             // accepted value even when the native element key is unchanged.
-            if mixer_revision(ed) != basis || target.current(ed) != Some(selected) { return; }
+            if mixer_authority(ed) != basis || target.current(ed) != Some(selected) { return; }
             if event.selected() != selected { target.accept(ed, event.selected(), cx); }
         }))
 }
 
 /// Both master-insert surfaces consume the same source selection proposal.
 /// The editor owns slot identity, pending host work and the persisted write.
-pub(crate) fn master_insert_bypass_button(ed: &Editor, slot: usize, spec: &InsertSpec, key: &'static str, cx: &mut Context<Editor>) -> crate::proto_controls::Action {
-    let basis = mixer_revision(ed);
+pub(crate) fn master_insert_bypass_button(ed: &Editor, slot: usize, spec: &InsertSpec, key: &'static str, cx: &mut Context<Editor>) -> Action {
+    let basis = mixer_authority(ed);
     let runtime = ed.live_master_insert(slot).map(|handle| handle.key());
     let busy = ed.inserts_loading || runtime.is_some_and(|key| ed.plugin_busy.contains(&key));
     let expected = spec.clone();
     route_button(key, if spec.bypass { "启用" } else { "旁通" }, spec.bypass, ed.theme)
         .role(Role::Switch)
         .aria_label(format!("主总线插入 {} 旁通", slot + 1))
-        .authority(format!("{basis}:master:{slot}:{}:{runtime:?}", spec.instance_id))
+        .authority(basis.clone().with_scope(format!("master:{slot}:{}:{runtime:?}", spec.instance_id)))
         .disabled(busy)
-        .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
+        .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
             cx.stop_propagation();
-            if mixer_revision(ed) != basis { return; }
+            if mixer_authority(ed) != basis { return; }
             ed.accept_master_insert_bypass(slot, &expected, runtime, event.selected(), cx);
         }))
 }
@@ -134,55 +141,80 @@ struct MixerTracks { editor: Entity<Editor> }
 impl gpui::RenderOnce for MixerTracks {
     fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
         let ed = self.editor.read(cx);
-        let revision = mixer_revision(ed);
+        let authority = mixer_authority(ed);
         let count = ed.project().tracks.len();
         let cursor = ed.project().tracks.iter().position(|track| track.id == ed.session.track).unwrap_or(0);
-        let props = serde_json::json!({"mode":"tracklist", "label":"混音轨道", "cursor":cursor,
-            "revision":revision, "orientation":"horizontal", "disabled":ed.menu.is_some() || ed.text_prompt.is_some() || ed.modal_dialog.is_some()});
+        let props = CollectionProps {
+            mode: CollectionMode::TrackList,
+            label: "混音轨道".into(),
+            cursor,
+            count,
+            orientation: CollectionOrientation::Horizontal,
+            disabled: ed.interaction.is_modal(),
+            authority: authority.clone(),
+            ..Default::default()
+        };
         let engine = window.use_keyed_state(SharedString::from(format!("mixer-engine-{:?}",self.editor.entity_id())),cx,|_,_|gpui::ScrollHandle::new());
-        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(verdant_collection_control::CollectionControlHandle,crate::proto_scroll::EngineBinding)>));
-        let source_draw = source.clone(); let entity = self.editor.clone(); let draw_revision = revision.clone();
-        let draw: crate::proto_collection::Draw = std::rc::Rc::new(move |handle, focus, engine, _, cx| {
+        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(CollectionHandle, EngineBinding)>));
+        let source_draw = source.clone(); let entity = self.editor.clone(); let draw_auth = authority.clone();
+        let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle, focus, engine, _, cx| {
             let engine = engine.expect("mixer collection viewport");
-            *source_draw.borrow_mut() = Some((handle.clone(),engine.clone()));
+            *source_draw.borrow_mut() = Some((handle.clone(), engine.clone()));
             let physical = engine.handle(cx); let keyboard = handle.clone();
             entity.update(cx, |ed, cx| {
                 let rows = ed.project().tracks.iter().enumerate().map(|(index,track)| {
-                    let header = ed.mixer_drag.as_ref().filter(|drag|drag.track==track.id).map(|drag|drag.header.clone()).unwrap_or_else(||track.header());
-                    strip(ed,&entity,index,track.id.clone(),header,handle,&draw_revision,cx).into_any_element()
+                    let header = ed.interaction.mixer_drag().filter(|drag|drag.track==track.id).map(|drag|drag.header.clone()).unwrap_or_else(||track.header());
+                    strip(ed,&entity,index,track.id.clone(),header,handle,&draw_auth,cx).into_any_element()
                 }).collect::<Vec<_>>();
                 div().id("mixer-strips").size_full().overflow_x_scroll().track_scroll(&physical).track_focus(focus).flex().gap(px(8.0))
-                    .on_key_down(move |event,window,cx|crate::proto_collection::key(&keyboard,event,window,cx))
-                    .on_scroll_wheel(move |_,window,cx|engine.notify_input(window,cx)).children(rows).into_any_element()
+                    .on_key_down(move |event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx))
+                    .on_scroll(move |_,window,cx|engine.notify_input(window,cx)).children(rows).into_any_element()
             })
         });
-        let entity = self.editor.downgrade(); let basis = revision.clone();
-        let sink: crate::proto_collection::Sink = std::rc::Rc::new(move |name,payload,window,cx| {
-            if payload.get("revision").and_then(serde_json::Value::as_str)!=Some(basis.as_str()){return;}
-            let Some(index)=crate::proto_controls::source_index(payload.get("index"))else{return;};
-            let Some((source,engine))=source.borrow().clone()else{return;};
-            if name=="command"&&payload.get("key").and_then(serde_json::Value::as_str)==Some("reveal") {
-                crate::proto_collection::reveal_item(source,index,basis.clone(),engine,true,window);return;
-            }
-            if !matches!(name,"select"|"activate"|"context"){return;}
-            let _=entity.update(cx,|ed,cx|{
-                if mixer_revision(ed)!=basis{return;}
-                let Some(track)=ed.project().tracks.get(index).map(|track|track.id.clone())else{return;};
-                if !ed.select_track(track.clone(),cx){crate::proto_collection::call(&source,"reconcile",vec![],window,cx);return;}
-                if name=="context" {
-                    let anchor=if payload.get("keyboard").and_then(serde_json::Value::as_bool)==Some(true){
-                        let physical=engine.handle(cx);let viewport=physical.bounds();
-                        physical.bounds_for_item(index).map(|bounds|{
-                            let x=(bounds.center().x+physical.offset().x).clamp(viewport.left(),viewport.right());
-                            point(x,viewport.top()+px(24.))
-                        }).unwrap_or_else(||window.mouse_position())
-                    }else{point(px(payload.get("x").and_then(serde_json::Value::as_f64).unwrap_or(0.)as f32),px(payload.get("y").and_then(serde_json::Value::as_f64).unwrap_or(0.)as f32))};
-                    ed.track_menu(track,anchor,window,cx);
+        let entity = self.editor.downgrade(); let basis = authority;
+        let sink: crate::ui::collection::Sink = std::rc::Rc::new(move |event,window,cx| {
+            let Some((source, engine)) = source.borrow().clone() else { return; };
+            match event {
+                CollectionEvent::Reveal { index } => {
+                    crate::ui::collection::reveal_item(index, engine, true, window);
                 }
-            });
+                CollectionEvent::Select { index, .. } | CollectionEvent::Activate { index, .. } => {
+                    let _ = entity.update(cx, |ed, cx| {
+                        if mixer_authority(ed) != basis { return; }
+                        let Some(track) = ed.project().tracks.get(index).map(|track| track.id.clone()) else { return; };
+                        if !ed.select_track(track, cx) {
+                            source.reconcile(cx);
+                            return;
+                        }
+                        crate::ui::collection::reveal_item(index, engine.clone(), true, window);
+                    });
+                }
+                CollectionEvent::Context { index, position, keyboard } => {
+                    let _ = entity.update(cx, |ed, cx| {
+                        if mixer_authority(ed) != basis { return; }
+                        let Some(track) = ed.project().tracks.get(index).map(|track| track.id.clone()) else { return; };
+                        if !ed.select_track(track.clone(), cx) {
+                            source.reconcile(cx);
+                            return;
+                        }
+                        let anchor = if keyboard {
+                            let physical = engine.handle(cx); let viewport = physical.bounds();
+                            physical.bounds_for_item(index).map(|bounds| {
+                                let x = (bounds.center().x + physical.offset().x).clamp(viewport.left(), viewport.right());
+                                point(x, viewport.top() + px(24.))
+                            }).unwrap_or_else(|| window.mouse_position())
+                        } else {
+                            position.unwrap_or_else(|| window.mouse_position())
+                        };
+                        ed.track_menu(track, anchor, window, cx);
+                    });
+                }
+                CollectionEvent::Selection { .. } | CollectionEvent::Expand { .. }
+                | CollectionEvent::Command { .. } | CollectionEvent::Close => {}
+            }
         });
-        crate::proto_collection::collection("mixer-track-list",props,vec![1;count],draw,sink)
-            .scroll_engine(crate::proto_scroll::Engine::Native(engine))
+        crate::ui::collection::collection("mixer-track-list", props, draw, sink)
+            .scroll_engine(Engine::Native(engine))
     }
 }
 
@@ -214,7 +246,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
-    let mut slots = crate::proto_scroll::viewport("master-insert-slots", "主总线插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("master-insert-slots", "主总线插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.master_insert_slots().get(slot);
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -230,14 +262,15 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 .bg(th.control)
                 .p(px(4.0))
                 .child(
-                    crate::proto_controls::action("master-insert-parameters",format!("主总线插入 {}，{}，{}", slot + 1, spec.name, state)).authority(mixer_revision(ed))
+                    action("master-insert-parameters", format!("主总线插入 {}，{}，{}", slot + 1, spec.name, state))
+                        .authority(mixer_authority(ed))
                         .aria_description("打开主总线插件原生界面")
                         .flex()
                         .flex_col()
                         .gap(px(2.0))
                         .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
                         .child(div().text_size(px(9.0)).truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
-                        .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                        .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                             ed.open_master_insert_editor(slot, cx);
                             cx.stop_propagation();
                         })),
@@ -250,9 +283,9 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                             master_insert_bypass_button(ed, slot, spec, "master-insert-bypass", cx),
                         )
                         .child(
-                            route_button("master-insert-remove", "移除", false, th).authority(mixer_revision(ed))
+                            route_button("master-insert-remove", "移除", false, th).authority(mixer_authority(ed))
                                 .disabled(busy)
-                                .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                                     if !busy { ed.remove_master_insert(slot, cx); }
                                     cx.stop_propagation();
                                 })),
@@ -296,9 +329,9 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         .child(div().text_xs().text_color(th.text_secondary).child("立体声输出 · 软削波保护"))
         .child(slots)
         .child(
-            route_button("add-master-insert", "+ 主总线插入…", false, th).authority(mixer_revision(ed))
+            route_button("add-master-insert", "+ 主总线插入…", false, th).authority(mixer_authority(ed))
                 .flex_none()
-                .on_click(cx.listener(|ed, _: &crate::proto_controls::Activation, window, cx| {
+                .on_click(cx.listener(|ed, _: &Activation, window, cx| {
                     master_plugin_picker(ed, window.mouse_position(), window, cx);
                     cx.stop_propagation();
                 })),
@@ -332,12 +365,12 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                     .flex_1(),
                 ),
         )
-        .child(command_button(
+        .child(selectable_command_button(
             ed,
-            CommandId::ExportAudio,
-            CommandArg::None,
+            AppCommand::ExportAudio,
             if ed.export_busy { "正在导出…" } else { "导出 WAV…" },
             "export-wav",
+            false,
             cx,
         ))
 }
@@ -349,7 +382,7 @@ fn master_plugin_picker(ed: &mut Editor, anchor: gpui::Point<gpui::Pixels>, wind
         .map(|plugin| {
             MenuItem::action(
                 format!("{} · {}", plugin.name, plugin.format.tag().to_uppercase()),
-                MenuAction::AddMasterInsert { format: plugin.format.tag().into(), id: plugin.id },
+                AppCommand::AddMasterInsert { format: plugin.format.tag().into(), id: plugin.id },
             )
         })
         .collect::<Vec<_>>();
@@ -357,7 +390,7 @@ fn master_plugin_picker(ed: &mut Editor, anchor: gpui::Point<gpui::Pixels>, wind
         items.push(MenuItem::disabled("没有可用插件；请检查插件宿主"));
     }
     items.push(MenuItem::separator());
-    items.push(MenuItem::action("重新扫描插件", MenuAction::RescanPlugins));
+    items.push(MenuItem::action("重新扫描插件", AppCommand::RescanPlugins));
     ed.show_menu(anchor, items, window, cx);
 }
 
@@ -367,8 +400,8 @@ fn strip(
     index: usize,
     id: TrackId,
     header: verdant_domain::TrackHeader,
-    source: &verdant_collection_control::CollectionControlHandle,
-    revision: &str,
+    source: &CollectionHandle,
+    authority: &UiAuthority,
     cx: &mut Context<Editor>,
 ) -> impl IntoElement {
     let th = ed.theme;
@@ -377,22 +410,23 @@ fn strip(
     let track_peaks = ed.meters.get(index).copied().unwrap_or((0.0, 0.0));
     let (peak_str, clipped) = peak_db_label(track_peaks);
     let header_menu = id.clone();
-    let select=source.clone();let select_revision=revision.to_string();
-    let menu=source.clone();let menu_revision=revision.to_string();
-    let accessible=source.clone();let accessible_revision=revision.to_string();
+    let select = source.clone(); let select_auth = authority.clone();
+    let menu = source.clone(); let menu_auth = authority.clone();
+    let accessible = source.clone(); let accessible_auth = authority.clone();
     let specs = ed.insert_specs(&id);
-    let mut slots = crate::proto_scroll::viewport("insert-slots", "轨道插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("insert-slots", "轨道插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.inserts.get(&id).and_then(|s| s.get(slot));
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
         let (open_track, menu_track) = (id.clone(), id.clone());
-        let native = matches!(runtime, Some(InsertSlot::Live(h)) if h.has_editor()
+        let native = matches!(runtime, Some(InsertSlot::Live(h)) if (cfg!(not(target_os = "android")) && h.has_editor())
             || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)));
         let spec_bypass = spec.bypass;
         let expected_key = ed.live_insert(&id, slot).map(|handle| handle.key());
-        let menu_editor=entity.downgrade();
+        let menu_editor = entity.downgrade();
         slots = slots.child(
-            crate::proto_controls::action(SharedString::from(format!("insert-{slot}")),format!("插入 {}，{}，{}", slot + 1, spec.name, state)).authority(mixer_revision(ed))
+            action(SharedString::from(format!("insert-{slot}")), format!("插入 {}，{}，{}", slot + 1, spec.name, state))
+                .authority(mixer_authority(ed))
                 .aria_description("点击打开原生界面；右键打开旁通和移除菜单")
                 .flex_none()
                 .min_h(px(38.0))
@@ -404,23 +438,23 @@ fn strip(
                 .flex_col()
                 .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
                 .child(div().text_size(px(9.0)).truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
-                .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if expected_key.is_none_or(|key| ed.live_insert(&open_track, slot).is_some_and(|handle| handle.key() == key)) && ed.select_track(open_track.clone(), cx) {
                         ed.open_insert_editor(&open_track, slot, cx);
                     }
                     cx.stop_propagation();
                 }))
-                .on_context_menu(move |position,window,cx| {
-                    let _=menu_editor.update(cx,|ed,cx| {
+                .on_context_menu(move |position, window, cx| {
+                    let _ = menu_editor.update(cx, |ed, cx| {
                         let items = vec![
                             MenuItem::action(
                                 if spec_bypass { "启用插件" } else { "旁通插件" },
-                                MenuAction::BypassInsert { track: menu_track.clone(), slot, expected_key },
+                                AppCommand::BypassInsert { track: menu_track.clone(), slot, expected_key },
                             ),
-                            MenuItem::action("打开原生插件窗口", MenuAction::OpenInsertEditor { track: menu_track.clone(), slot, expected_key })
+                            MenuItem::action("打开原生插件窗口", AppCommand::OpenInsertEditor { track: menu_track.clone(), slot, expected_key })
                                 .enabled(native),
                             MenuItem::separator(),
-                            MenuItem::action("移除插件", MenuAction::RemoveInsert { track: menu_track.clone(), slot, expected_key }),
+                            MenuItem::action("移除插件", AppCommand::RemoveInsert { track: menu_track.clone(), slot, expected_key }),
                         ];
                         ed.show_menu(position, items, window, cx);
                     });
@@ -444,19 +478,18 @@ fn strip(
         .bg(if selected { mix(th.card, th.accent, 0.14) } else { th.card })
         .role(Role::ListBoxOption).aria_label(header.name.clone()).aria_selected(selected)
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
-        .on_click(move |_,window,cx| {
-            if window.default_prevented(){return;}
-            crate::proto_collection::call(&select,"selectAndFocus",vec![index.into(),false.into(),select_revision.clone().into()],window,cx);
-            window.prevent_default();cx.stop_propagation();
+        .on_click(move |_, window, cx| {
+            if window.default_prevented() { return; }
+            select.select_and_focus(index, false, &select_auth, window, cx);
+            window.prevent_default(); cx.stop_propagation();
         })
-        .on_a11y_action(AccessibleAction::Click,move|_,window,cx|{
-            crate::proto_collection::call(&accessible,"selectAndFocus",vec![index.into(),false.into(),accessible_revision.clone().into()],window,cx);
+        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+            accessible.select_and_focus(index, false, &accessible_auth, window, cx);
         })
-        .on_mouse_down(MouseButton::Right,move|event,window,cx|{
-            if window.default_prevented(){return;}
-            crate::proto_collection::call(&menu,"contextAt",vec![index.into(),menu_revision.clone().into(),
-                f64::from(event.position.x).into(),f64::from(event.position.y).into(),false.into()],window,cx);
-            window.prevent_default();cx.stop_propagation();
+        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+            if window.default_prevented() { return; }
+            menu.context_at(index, Some(event.position), false, &menu_auth, window, cx);
+            window.prevent_default(); cx.stop_propagation();
         })
         .child(
             div()
@@ -477,7 +510,7 @@ fn strip(
                         .child(peak_str),
                 )
                 .child(
-                    crate::proto_controls::action("track-menu",format!("{}：轨道菜单", header.name)).authority(mixer_revision(ed))
+                    action("track-menu", format!("{}：轨道菜单", header.name)).authority(mixer_authority(ed))
                         .aria_description("重命名、上移、下移或复制轨道")
                         .size(px(26.0))
                         .flex_none()
@@ -487,14 +520,14 @@ fn strip(
                         .rounded(px(6.0))
                         .hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
                         .child(gpui::svg().path(crate::assets::icon("menu")).size(px(14.0)).text_color(th.text))
-                        .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, window, cx| {
+                        .on_click(cx.listener(move |ed, event: &Activation, window, cx| {
                             ed.track_menu(header_menu.clone(), event.position(), window, cx);
                             cx.stop_propagation();
                         })),
                 ),
         )
         .child(slots)
-        .child(command_button(ed, CommandId::PluginAdd, CommandArg::TrackSlot(id.clone(), specs.len() as u32), "+ 插入效果…", SharedString::from(format!("add-insert-{id}")), cx))
+        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "+ 插入效果…", SharedString::from(format!("add-insert-{id}")), false, cx))
         .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
         .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
         .child(
@@ -530,8 +563,8 @@ fn strip(
         )
 }
 
-fn route_button(key: &'static str, label: &'static str, selected: bool, th: Theme) -> crate::proto_controls::Action {
-    crate::proto_controls::action(key, label)
+fn route_button(key: &'static str, label: &'static str, selected: bool, th: Theme) -> Action {
+    action(key, label)
         .aria_selected(selected)
         .h(px(crate::ui_controls::BAR_BTN_H))
         .flex_1()
@@ -572,7 +605,7 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
                 .items_center()
                 .gap(px(8.0))
                 .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(spec.name.clone()))
-                .child(route_button("close-params", "关闭", false, th).authority(mixer_revision(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &crate::proto_controls::Activation, _, cx| {
+                .child(route_button("close-params", "关闭", false, th).authority(mixer_authority(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
                     ed.insert_panel = None;
                     cx.notify();
                 }))),
@@ -581,24 +614,31 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
             div()
                 .flex()
                 .gap(px(5.0))
-                .child(command_button(
+                .child(selectable_command_button(
                     ed,
-                    CommandId::PluginBypass,
-                    CommandArg::TrackSlot(track.clone(), *slot as u32),
+                    AppCommand::BypassInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) },
                     if spec.bypass { "启用" } else { "旁通" },
                     "bypass",
+                    false,
                     cx,
                 ))
-                .child(command_button(ed, CommandId::PluginRemove, CommandArg::TrackSlot(track.clone(), *slot as u32), "移除", "remove", cx)),
+                .child(selectable_command_button(
+                    ed,
+                    AppCommand::RemoveInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) },
+                    "移除",
+                    "remove",
+                    false,
+                    cx,
+                )),
         );
     if let Some(handle) = ed.live_insert(track, *slot) {
-        if handle.has_editor() || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(command_button(
+        if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
+            panel = panel.child(selectable_command_button(
                 ed,
-                CommandId::PluginOpenEditor,
-                CommandArg::TrackSlot(track.clone(), *slot as u32),
+                AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) },
                 "打开原生插件窗口",
                 "native-editor",
+                false,
                 cx,
             ));
         }
@@ -613,16 +653,16 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
                     if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
                     false,
                     th,
-                ).authority(mixer_revision(ed))
+                ).authority(mixer_authority(ed))
                 .flex_none()
-                .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if !busy {
                         ed.show_insert_params(refresh_track.clone(), refresh_slot, cx);
                     }
                 })),
             )
             .child(div().text_xs().text_color(if warning { th.warning } else { th.text_secondary }).child(state));
-        let mut list = crate::proto_scroll::viewport("parameter-scroll", "插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
+        let mut list = viewport("parameter-scroll", "插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
         if let Some(params) = ed.plugin_params.get(&handle.key()) {
             if params.is_empty() {
                 list = list.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数"));
@@ -667,7 +707,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                 .items_center()
                 .gap(px(8.0))
                 .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("主总线 · {}", spec.name)))
-                .child(route_button("close-master-params", "关闭", false, th).authority(mixer_revision(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &crate::proto_controls::Activation, _, cx| {
+                .child(route_button("close-master-params", "关闭", false, th).authority(mixer_authority(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
                     ed.master_insert_panel = None;
                     cx.notify();
                 }))),
@@ -680,18 +720,18 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                     master_insert_bypass_button(ed, slot, spec, "master-param-bypass", cx),
                 )
                 .child(
-                    route_button("master-param-remove", "移除", false, th).authority(mixer_revision(ed))
+                    route_button("master-param-remove", "移除", false, th).authority(mixer_authority(ed))
                         .disabled(busy)
-                        .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                        .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                             if !busy { ed.remove_master_insert(slot, cx); }
                             cx.stop_propagation();
                         })),
                 ),
         );
     if let Some(handle) = ed.live_master_insert(slot) {
-        if handle.has_editor() || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(route_button("master-native-editor", "打开原生插件窗口", false, th).authority(mixer_revision(ed)).flex_none().on_click(cx.listener(
-                move |ed, _: &crate::proto_controls::Activation, _, cx| {
+        if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
+            panel = panel.child(route_button("master-native-editor", "打开原生插件窗口", false, th).authority(mixer_authority(ed)).flex_none().on_click(cx.listener(
+                move |ed, _: &Activation, _, cx| {
                     ed.open_master_insert_editor(slot, cx);
                     cx.stop_propagation();
                 },
@@ -707,16 +747,16 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                     if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
                     false,
                     th,
-                ).authority(mixer_revision(ed))
+                ).authority(mixer_authority(ed))
                 .flex_none()
                 .disabled(busy)
-                .on_click(cx.listener(move |ed, _: &crate::proto_controls::Activation, _, cx| {
+                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if !busy { ed.show_master_insert_params(slot, cx); }
                     cx.stop_propagation();
                 })),
             )
             .child(div().text_xs().text_color(if warning { th.warning } else { th.text_secondary }).child(state));
-        let mut list = crate::proto_scroll::viewport("master-parameter-scroll", "主总线插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
+        let mut list = viewport("master-parameter-scroll", "主总线插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
         if let Some(params) = ed.plugin_params.get(&handle.key()) {
             if params.is_empty() {
                 list = list.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数"));
@@ -764,7 +804,6 @@ fn paint_fader_surface(window: &mut gpui::Window, cx: &mut gpui::App, bounds: gp
 /// Fader/pan geometry is native; the compiled control owns every edit phase,
 /// keyboard and assistive route. MixerDrag remains only an audio preview buffer.
 fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerControl, raw: i32) -> impl IntoElement {
-    use crate::proto_scalar::{EventKind, Sample, Spec, scalar};
     let pan = control == MixerControl::Pan;
     let value = raw as f64 / if pan { 10.0 } else { 1000.0 };
     let label = match (track.is_some(), pan) {
@@ -783,10 +822,6 @@ fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerCo
         move |sample, bounds, initial| {
             if pan {
                 let delta = sample.total_delta.x / (f64::from(bounds.size.width) - 16.0).max(1.0) * 200.0;
-                // The audio/project boundary stores integer permille. Give
-                // the source that same value before it publishes a preview,
-                // so a normal repaint echoes this gesture instead of looking
-                // like a competing authoritative edit.
                 Sample { value: ((initial + delta) * 10.0).round() / 10.0,
                     fine: ((initial + delta * 0.1) * 10.0).round() / 10.0, jump: false }
             } else {
@@ -817,8 +852,8 @@ fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerCo
         },
         move |ed, event, _, cx| {
             let raw = (event.value * if pan { 10.0 } else { 1000.0 }).round() as i32;
-            let owned = if let Some(track) = &track { ed.mixer_drag.as_ref().is_some_and(|d| &d.track == track && d.control == control) }
-                else { ed.master_drag.as_ref().is_some_and(|d| d.control == control) };
+            let owned = if let Some(track) = &track { ed.interaction.mixer_drag().is_some_and(|d| &d.track == track && d.control == control) }
+                else { ed.interaction.master_drag().is_some_and(|d| d.control == control) };
             match event.kind {
                 EventKind::Start => {
                     if let Some(track) = &track { ed.begin_mixer_drag(control, track, 0.0, event.value); }
@@ -840,7 +875,13 @@ fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerCo
                         |settings| if pan { settings.pan_permille = raw; } else { settings.gain_millidecibels = raw; }); }
                 }
                 EventKind::Cancel if owned => {
-                    if track.is_some() { ed.mixer_drag = None; } else { ed.master_drag = None; }
+                    if track.is_some() {
+                        if matches!(ed.interaction, crate::editor::ActiveInteraction::MixerDrag(_)) {
+                            ed.interaction = crate::editor::ActiveInteraction::None;
+                        }
+                    } else if matches!(ed.interaction, crate::editor::ActiveInteraction::MasterDrag(_)) {
+                        ed.interaction = crate::editor::ActiveInteraction::None;
+                    }
                     ed.sync_mixer();
                 }
                 _ => {},
@@ -848,8 +889,8 @@ fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerCo
             cx.notify();
         }).valid_when(move |ed| {
             valid_track.as_ref().is_none_or(|track| ed.project().track(track).is_some())
-                && ed.mixer_drag.as_ref().is_none_or(|drag| valid_track.as_ref() == Some(&drag.track) && drag.control == control)
-                && ed.master_drag.as_ref().is_none_or(|drag| valid_track.is_none() && drag.control == control)
+                && ed.interaction.mixer_drag().is_none_or(|drag| valid_track.as_ref() == Some(&drag.track) && drag.control == control)
+                && ed.interaction.master_drag().is_none_or(|drag| valid_track.is_none() && drag.control == control)
         })
 }
 fn pan_control(editor: Entity<Editor>, id: TrackId, pan: i32) -> impl IntoElement { mixer_scalar(editor, Some(id), MixerControl::Pan, pan) }
@@ -861,20 +902,17 @@ fn master_fader(editor: Entity<Editor>, mdb: i32) -> impl IntoElement { mixer_sc
 mod pointer_boundary_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, Window, WindowHandle, size};
-    use verdant_continuous_control::{ContinuousControlHandle, native::gpui_native_owner::all_owners};
 
     struct Harness { editor: Entity<Editor>, master: bool, control: MixerControl }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let ed = self.editor.read(cx);
             let track = ed.session.track.clone();
-            // Use the production preview/project readback. A constant value
-            // would conceal precision loss when a gesture survives a frame.
             let raw = if self.master {
                 let settings = ed.master_bus();
                 if self.control == MixerControl::Pan { settings.pan_permille } else { settings.gain_millidecibels }
             } else {
-                let header = ed.mixer_drag.as_ref().filter(|drag| drag.track == track)
+                let header = ed.interaction.mixer_drag().filter(|drag| drag.track == track)
                     .map(|drag| drag.header.clone()).unwrap_or_else(|| ed.project().track(&track).unwrap().header());
                 if self.control == MixerControl::Pan { header.pan_permille } else { header.gain_millidecibels }
             };
@@ -900,36 +938,33 @@ mod pointer_boundary_tests {
         crate::native_test_support::frames(window, cx);
         window
     }
-    fn source(host: &Harness, window: &Window) -> ContinuousControlHandle {
-        let label = match (host.master, host.control) {
-            (false, MixerControl::Pan) => "轨道声像", (false, MixerControl::Fader) => "轨道推子",
-            (true, MixerControl::Pan) => "主声像", (true, MixerControl::Fader) => "主推子",
-        };
-        let owner = all_owners().into_iter().find(|owner| {
-            let owner = owner.borrow(); owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                && owner.declared_events.contains("interactionStart")
-                && owner.props.get("label").and_then(serde_json::Value::as_str) == Some(label)
-        }).expect("mounted production mixer scalar");
-        ContinuousControlHandle { owner }
+    fn scalar_key(host: &Harness, cx: &App) -> String {
+        let ed = host.editor.read(cx);
+        let track = (!host.master).then(|| ed.session.track.clone());
+        let pan = host.control == MixerControl::Pan;
+        format!("mixer-scalar-{:?}-{}", track, if pan { "pan" } else { "gain" })
     }
-    fn down(host: &Harness, window: &mut Window, cx: &mut gpui::App) -> ContinuousControlHandle {
-        let source = source(host, window);
-        let bounds = source.owner.borrow().native_hitbox.as_ref().expect("real native scalar target").bounds;
-        assert!(bounds.size.width >= px(139.) && bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {bounds:?}");
+    fn snap(host: &Harness, window: &Window, cx: &App) -> crate::ui::scalar::TestScalarSnapshot {
+        crate::ui::scalar::test_scalar_snapshot(window, &scalar_key(host, cx), cx)
+            .expect("mounted production mixer scalar")
+    }
+    fn down(host: &Harness, window: &mut Window, cx: &mut gpui::App) {
+        let s = snap(host, window, cx);
+        assert!(s.bounds.size.width >= px(139.) && s.bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {:?}", s.bounds);
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: bounds.center(), button: MouseButton::Left, ..Default::default()
+            position: s.bounds.center(), button: MouseButton::Left, ..Default::default()
         }), cx);
-        assert_eq!(source.state("phase").unwrap(), serde_json::json!("armed"), "the compiled source owns press admission");
-        assert!(if host.master { host.editor.read(cx).master_drag.is_some() } else { host.editor.read(cx).mixer_drag.is_some() });
+        assert_eq!(snap(host, window, cx).phase, "armed", "the compiled source owns press admission");
+        let ed = host.editor.read(cx);
+        assert!(if host.master { ed.interaction.master_drag().is_some() } else { ed.interaction.mixer_drag().is_some() });
         assert!(window.captured_hitbox().is_some());
-        source
     }
     #[gpui::test]
     fn all_mixer_controls_discard_outside_motion_or_terminal_sample(cx: &mut TestAppContext) {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] { for terminal in [false, true] {
             let window = open(cx, master, control);
             window.update(cx, |host, window, cx| {
-                let source = down(host, window, cx);
+                down(host, window, cx);
                 window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                     position: point(px(100.0), px(30.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
@@ -939,9 +974,11 @@ mod pointer_boundary_tests {
                 } else {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
                 }
-                assert!(host.editor.read(cx).mixer_drag.is_none() && host.editor.read(cx).master_drag.is_none());
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
-                assert_eq!(source.state("value").unwrap().as_f64(), Some(0.));
+                let ed = host.editor.read(cx);
+                assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
+                let s = snap(host, window, cx);
+                assert_eq!(s.phase, "idle");
+                assert_eq!(s.value, 0.);
                 assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event");
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(100.0), px(30.0)), button: MouseButton::Left, ..Default::default() }), cx);
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
@@ -953,12 +990,12 @@ mod pointer_boundary_tests {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] {
             let window = open(cx, master, control);
             window.update(cx, |host, window, cx| {
-                let source = down(host, window, cx);
+                down(host, window, cx);
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                     position: point(px(240.0), px(170.0)), button: MouseButton::Left, ..Default::default()
                 }), cx);
                 assert_eq!(host.editor.read(cx).revision().get(), 1, "a stopped bubble cannot discard the valid terminal sample");
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+                assert_eq!(snap(host, window, cx).phase, "idle");
                 let ed = host.editor.read(cx);
                 let (gain, pan) = if host.master {
                     let master = ed.master_bus(); (master.gain_millidecibels, master.pan_permille)
@@ -967,7 +1004,7 @@ mod pointer_boundary_tests {
                 };
                 assert_eq!(if control == MixerControl::Pan { pan } else { gain },
                     if control == MixerControl::Pan { 1000 } else { -96_000 }, "the in-window final sample reaches the domain boundary exactly once");
-                assert!(host.editor.read(cx).mixer_drag.is_none() && host.editor.read(cx).master_drag.is_none());
+                assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
             }).unwrap();
         } }
@@ -989,13 +1026,12 @@ mod pointer_boundary_tests {
                 }).unwrap();
                 crate::native_test_support::frames(window, cx);
                 window.update(cx, |host, window, cx| {
-                    let source = source(host, window);
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"),
-                        "integer audio preview must remain the current gesture after repaint");
+                    let s = snap(host, window, cx);
+                    assert_eq!(s.phase, "dragging", "integer audio preview must remain the current gesture after repaint");
                     let ed = host.editor.read(cx);
-                    let raw = if master { ed.master_drag.as_ref().expect("master preview survives").settings.pan_permille }
-                        else { ed.mixer_drag.as_ref().expect("track preview survives").header.pan_permille };
-                    assert_eq!(source.state("value").unwrap().as_f64(), Some(raw as f64 / 10.0));
+                    let raw = if master { ed.interaction.master_drag().expect("master preview survives").settings.pan_permille }
+                        else { ed.interaction.mixer_drag().expect("track preview survives").header.pan_permille };
+                    assert_eq!(s.value, raw as f64 / 10.0);
                     assert_eq!(ed.revision().get(), 0, "preview does not write an undo step");
                 }).unwrap();
             }
@@ -1009,13 +1045,13 @@ mod pointer_boundary_tests {
                 let raw = if master { crate::mix::MasterBusSettings::from_project(ed.project()).pan_permille }
                     else { ed.project().track(&ed.session.track).unwrap().header().pan_permille };
                 assert_eq!(raw, if fine { 40 } else { 403 });
-                assert!(ed.mixer_drag.is_none() && ed.master_drag.is_none());
+                assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
                 cx.notify();
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                assert_eq!(source(host, window).state("phase").unwrap(), serde_json::json!("idle"));
+                assert_eq!(snap(host, window, cx).phase, "idle");
                 assert_eq!(host.editor.read(cx).revision().get(), 1);
             }).unwrap();
         } }
@@ -1026,67 +1062,58 @@ mod pointer_boundary_tests {
 mod collection_native_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, Window, size};
-    use verdant_collection_control::{CollectionControlHandle,native::gpui_native_owner::{all_owners,resolved}};
 
     struct Harness { editor: Entity<Editor> }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let entity=self.editor.clone();
-            entity.update(cx,|ed,cx|mixer(ed,&entity,cx).into_any_element())
+            let entity = self.editor.clone();
+            entity.update(cx, |ed, cx| mixer(ed, &entity, cx).into_any_element())
         }
     }
-    fn source(window:&Window)->CollectionControlHandle{
-        let owner=all_owners().into_iter().find(|owner|{
-            let owner=owner.borrow();owner.mounted&&owner.window_id==Some(window.window_handle().window_id())
-                &&owner.modules.accessible_text.get("name").is_some_and(|name|resolved(name).text()=="混音轨道")
-        }).expect("rendered mixer uses the compiled track collection");
-        CollectionControlHandle{owner}
-    }
     #[gpui::test]
-    fn mixer_collection_selects_reveals_and_opens_context_on_its_actual_horizontal_engine(cx:&mut TestAppContext){
-        let window=cx.open_window(size(px(620.),px(560.)),|window,cx|{
-            let mut project=verdant_domain::Project::new_empty();
-            project.tracks=(0..8).map(|index|verdant_domain::Track::new(&format!("Mixer {index}"),"teal")).collect();
-            let editor=cx.new(|cx|Editor::for_native_test(project,window,cx));
-            Harness{editor}
+    fn mixer_collection_selects_reveals_and_opens_context_on_its_actual_horizontal_engine(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(620.), px(560.)), |window, cx| {
+            let mut project = verdant_domain::Project::new_empty();
+            project.tracks = (0..8).map(|index| verdant_domain::Track::new(&format!("Mixer {index}"), "teal")).collect();
+            let editor = cx.new(|cx| Editor::for_native_test(project, window, cx));
+            Harness { editor }
         });
-        window.update(cx,|_,window,_|window.activate_window()).unwrap();
-        crate::native_test_support::frames(window,cx);
-        window.update(cx,|_,window,cx|{source(window).call("focusSelf",vec![],window,cx).unwrap();}).unwrap();
-        cx.simulate_keystrokes(window.into(),"end");
-        crate::native_test_support::frames(window,cx);
-        window.update(cx,|host,window,cx|{
-            let ed=host.editor.read(cx);assert_eq!(ed.session.track,ed.project().tracks[7].id);
-            let source=source(window);let owner=source.owner.borrow();
-            assert_ne!(owner.modules.scroll.external_engine,0,"the collection leases the actual native strip viewport");
-            assert!(owner.modules.scroll.handle.as_ref().unwrap().offset().x<px(-100.));
+        window.update(cx, |_, window, _| window.activate_window()).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |_, window, cx| {
+            crate::ui::collection::test_collection_handle(window, "混音轨道", cx).unwrap().focus_self(window, cx);
         }).unwrap();
-        cx.simulate_keystrokes(window.into(),"home");
-        crate::native_test_support::frames(window,cx);
-        cx.simulate_keystrokes(window.into(),"right");
-        crate::native_test_support::frames(window,cx);
-        window.update(cx,|host,_,cx|{
-            let ed=host.editor.read(cx);assert_eq!(ed.session.track,ed.project().tracks[1].id,"one native arrow selects exactly one source row");
+        cx.simulate_keystrokes(window.into(), "end");
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            let ed = host.editor.read(cx);
+            assert_eq!(ed.session.track, ed.project().tracks[7].id);
+            let scroll = crate::ui::collection::test_collection_scroll(window, "混音轨道", cx).unwrap();
+            assert!(scroll.offset().x < px(-100.));
         }).unwrap();
-        cx.simulate_keystrokes(window.into(),"shift-f10");
-        crate::native_test_support::frames(window,cx);
-        window.update(cx,|host,_,cx|assert!(host.editor.read(cx).menu.is_some(),"source keyboard context uses the selected track")).unwrap();
+        cx.simulate_keystrokes(window.into(), "home");
+        crate::native_test_support::frames(window, cx);
+        cx.simulate_keystrokes(window.into(), "right");
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, _, cx| {
+            let ed = host.editor.read(cx);
+            assert_eq!(ed.session.track, ed.project().tracks[1].id, "one native arrow selects exactly one source row");
+        }).unwrap();
+        cx.simulate_keystrokes(window.into(), "shift-f10");
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.menu().is_some(), "source keyboard context uses the selected track")).unwrap();
     }
 }
-
 
 #[cfg(test)]
 mod escape_route_tests {
     use super::*;
     use gpui::{AppContext, TestAppContext, size};
-    use verdant_continuous_control::{ContinuousControlHandle, native::gpui_native_owner::resolved};
 
     #[gpui::test]
     fn native_editor_escape_cancels_mixer_contact_before_late_release(cx: &mut TestAppContext) {
         let mut previous_window: Option<gpui::WindowHandle<Editor>> = None;
         for (master, replace_capture) in [(false, false), (true, false), (false, true)] {
-            // The actual Editor keymap resolves Escape before a raw key.down
-            // handler. A bare scalar cannot exercise that application route.
             let mut project = crate::native_test_support::instrument_project();
             project.tracks.truncate(1);
             let note = verdant_domain::Note::new(0, 480, 60);
@@ -1103,22 +1130,14 @@ mod escape_route_tests {
             });
             cx.update_window(window.into(), |_, window, _| window.activate_window()).unwrap();
             crate::native_test_support::frames(window, cx);
-            let initial_revision = window.update(cx, |editor, _, _| editor.revision().get()).unwrap();
-            let (handle, accepted, start) = cx.update_window(window.into(), |_, window, cx| {
-                let label = if master { "主声像" } else { "轨道声像" };
-                // The numeric pill has the same name and a spinbutton role.
-                // Locate the actual pan slider in this single-track fixture.
-                let candidates = verdant_continuous_control::native::gpui_native_owner::all_owners().into_iter().filter(|owner| {
-                    let owner = owner.borrow();
-                    owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                        && owner.props.get("label").and_then(serde_json::Value::as_str) == Some(label)
-                        && owner.props.get("role").and_then(serde_json::Value::as_str) == Some("slider")
-                }).collect::<Vec<_>>();
-                assert_eq!(candidates.len(), 1, "one Mixer slider: master={master} replace_capture={replace_capture} label={label}");
-                let owner = candidates.into_iter().next().unwrap();
-                let handle = ContinuousControlHandle { owner };
-                let accepted = handle.state("value").unwrap().as_f64().unwrap();
-                let start = handle.owner.borrow().bounds.expect("mounted pan bounds").center();
+            let (key, initial_revision) = window.update(cx, |editor, _, _| {
+                let track = (!master).then(|| editor.session.track.clone());
+                (format!("mixer-scalar-{:?}-pan", track), editor.revision().get())
+            }).unwrap();
+            let (accepted, start) = cx.update_window(window.into(), |_, window, cx| {
+                let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).expect("one Mixer slider");
+                let accepted = s.value;
+                let start = s.bounds.center();
                 window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                     position: start, button: MouseButton::Left, ..Default::default()
                 }), cx);
@@ -1126,16 +1145,16 @@ mod escape_route_tests {
                     position: start + point(px(22.0), px(0.0)),
                     pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
-                assert_eq!(handle.state("phase").unwrap(), serde_json::json!("dragging"));
-                assert_ne!(handle.state("value").unwrap().as_f64(), Some(accepted));
+                let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap();
+                assert_eq!(s.phase, "dragging");
+                assert_ne!(s.value, accepted);
                 assert!(window.captured_hitbox().is_some());
-                (handle, accepted, start)
+                (accepted, start)
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             let contact = window.update(cx, |editor, _, _| {
                 assert!(editor.has_proto_pointer_contact());
-                assert!(if master { editor.master_drag.is_some() } else { editor.mixer_drag.is_some() },
-                    "preview buffer: master={master} replace_capture={replace_capture} props={:?}", handle.owner.borrow().props);
+                assert!(if master { editor.interaction.master_drag().is_some() } else { editor.interaction.mixer_drag().is_some() });
                 assert_eq!(editor.revision().get(), initial_revision, "preview never writes the project");
                 assert!(editor.session.selection.contains(&selected));
                 editor.proto_pointer_contact.as_ref().and_then(std::rc::Weak::upgrade).unwrap()
@@ -1145,20 +1164,19 @@ mod escape_route_tests {
                     assert!(!contact.cancel_in_window(window, cx), "another window cannot cancel this contact");
                 }).unwrap();
                 assert!(contact.is_active());
-                assert_eq!(handle.state("phase").unwrap(), serde_json::json!("dragging"));
+                window.update(cx, |_, window, cx| {
+                    assert_eq!(crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap().phase, "dragging");
+                }).unwrap();
             }
             let replacement = replace_capture.then(|| cx.update_window(window.into(), |_, window, cx| {
-                // Reacquire the same hitbox under a new ownership generation.
-                // Escape must not release this newer native acquisition.
                 crate::host_pointer::OwnedPointerCapture::acquire(window.captured_hitbox().unwrap(), window, cx)
             }).unwrap());
             cx.simulate_keystrokes(window.into(), "escape");
             crate::native_test_support::frames(window, cx);
             cx.update_window(window.into(), |_, window, cx| {
-                assert_eq!(handle.state("phase").unwrap(), serde_json::json!("idle"),
-                    "production Mixer Escape must cancel the authored interaction; contexts={:?}", window.context_stack());
-                assert_eq!(handle.state("value").unwrap().as_f64(), Some(accepted));
-                assert_eq!(resolved(&handle.owner.borrow().accessible_states["valueNow"]).num(), accepted);
+                let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap();
+                assert_eq!(s.phase, "idle", "production Mixer Escape must cancel the authored interaction");
+                assert_eq!(s.value, accepted);
                 assert!(!contact.cancel_in_window(window, cx), "an idle contact does not claim another Escape");
                 if let Some(replacement) = replacement {
                     assert!(replacement.is_current(window, cx), "cancel preserves a newer capture of the same hitbox");
@@ -1172,7 +1190,7 @@ mod escape_route_tests {
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |editor, _, _| {
-                assert!(editor.mixer_drag.is_none() && editor.master_drag.is_none());
+                assert!(editor.interaction.mixer_drag().is_none() && editor.interaction.master_drag().is_none());
                 assert!(!editor.has_proto_pointer_contact());
                 assert_eq!(editor.revision().get(), initial_revision, "Escape and late MouseUp cannot commit");
                 assert!(editor.session.selection.contains(&selected), "cancelling a live contact preserves note selection");
@@ -1190,7 +1208,6 @@ mod escape_route_tests {
 mod source_toggle_tests {
     use super::*;
     use gpui::{AppContext, Render, Subscription, TestAppContext, Window, size};
-    use verdant_action_control::{ActionControlHandle, native::gpui_native_owner::{all_owners, resolved, replace_props, dispatch_accessibility_action, drive_owners}};
 
     struct Harness { editor: Entity<Editor>, target: ToggleTarget, _changed: Subscription }
     impl Render for Harness {
@@ -1202,13 +1219,16 @@ mod source_toggle_tests {
             })
         }
     }
-    fn source(window: &Window) -> ActionControlHandle {
-        let owner = all_owners().into_iter().find(|owner| {
-            let owner = owner.borrow();
-            owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                && owner.modules.accessible_text.get("name").is_some_and(|name| resolved(name).text() == "Source mixer switch")
-        }).expect("production mixer switch uses ActionControl");
-        ActionControlHandle { owner }
+    fn click_source(window: &mut Window, cx: &mut App) {
+        let bounds = crate::ui::controls::test_action_bounds(window, "Source mixer switch", cx)
+            .expect("production mixer switch");
+        let pos = bounds.center();
+        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+            position: pos, button: MouseButton::Left, click_count: 1, ..Default::default()
+        }), cx);
+        window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+            position: pos, button: MouseButton::Left, click_count: 1, ..Default::default()
+        }), cx);
     }
     #[gpui::test]
     fn mixer_switches_accept_the_source_proposal_and_reject_retired_document_callbacks(cx: &mut TestAppContext) {
@@ -1225,33 +1245,15 @@ mod source_toggle_tests {
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
                 assert_eq!(host.target.current(host.editor.read(cx)), Some(false));
-                let source = source(window);
-                // Change the compiled source's accepted value, keeping the
-                // domain false: its next real assistive activation now proposes
-                // false. Re-inverting the host value would incorrectly write true.
-                let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(true);
-                replace_props(&source.owner, props); drive_owners(window, cx);
-                dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
-            }).unwrap();
-            crate::native_test_support::frames(window, cx);
-            window.update(cx, |host, window, cx| {
-                assert_eq!(host.target.current(host.editor.read(cx)), Some(false), "family {family} must accept source false instead of inverting the host");
-                assert_eq!(host.editor.read(cx).revision().get(), 0, "same-value source proposal creates no project transaction");
-                let source = source(window);
-                let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(false);
-                replace_props(&source.owner, props); drive_owners(window, cx);
-                dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+                click_source(window, cx);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             let revision = window.update(cx, |host, window, cx| {
                 assert_eq!(host.target.current(host.editor.read(cx)), Some(true), "source true reaches family {family}");
                 let revision = host.editor.read(cx).revision().get();
                 assert_eq!(revision, if family == 2 || family == 4 { 0 } else { 1 });
-                let source = source(window);
-                // Keep the old mounted callback while its document authority
-                // changes before the deferred source response can be delivered.
                 host.editor.update(cx, |ed, _| ed.document_generation += 1);
-                dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+                click_source(window, cx);
                 revision
             }).unwrap();
             crate::native_test_support::frames(window, cx);

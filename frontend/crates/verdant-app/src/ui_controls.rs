@@ -2,23 +2,27 @@
 //! controls, draggable pane splitters, and timeline scroll/zoom bars.
 
 use gpui::{
-    AccessibleAction, App, ClickEvent, Context, CursorStyle, DispatchPhase, Div, Entity,
-    FontWeight, Global, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
+    App, Context, CursorStyle, Div, Entity,
+    FontWeight, Global, HitboxBehavior, IntoElement,
+    Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
     svg,
 };
+#[cfg(test)]
+use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_backend::Route;
 use verdant_domain::timing::note_name;
 
 use crate::assets::icon;
-use crate::editor::Editor;
-use crate::generated::controls::{
-    self, CommandArg as Arg, CommandId as Cmd, NumericId as Num, NumericPhase, NumericTarget,
-    SelectId,
+use crate::commands::{
+    self as controls, AppCommand, CommandArg as Arg, NumericId as Num, NumericPhase,
+    NumericTarget as _, SelectId,
 };
+use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::b;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::UiAuthority;
+use crate::ui::controls::{Action, Activation, action};
 
 pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 
@@ -280,9 +284,9 @@ pub fn selectable_button(
     label: impl Into<SharedString>,
     active: bool,
     th: Theme,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
-    crate::proto_controls::action(id.into(), label.clone())
+    action(id.into(), label.clone())
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_selected(active)
@@ -307,10 +311,10 @@ pub fn icon_selectable_button(
     label: impl Into<SharedString>,
     active: bool,
     th: Theme,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
     let fg = th.text;
-    crate::proto_controls::action(id.into(), label.clone())
+    action(id.into(), label.clone())
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_selected(active)
@@ -339,9 +343,9 @@ pub fn combo_row(
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
     th: Theme,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
-    crate::proto_controls::action(id.into(), label.clone())
+    action(id.into(), label.clone())
         .role(Role::ComboBox)
         .aria_label(aria_name.into())
         .w_full()
@@ -366,9 +370,9 @@ pub fn select_button(
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
     th: Theme,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
-    crate::proto_controls::action(id.into(), label.clone())
+    action(id.into(), label.clone())
         .role(Role::ComboBox)
         .aria_label(aria_name.into())
         .h(px(PANEL_BTN_H))
@@ -392,23 +396,27 @@ pub fn select_button(
 /// Only classified Boolean commands accept the source's selected proposal.
 pub(crate) fn bind_command_action(
     ed: &Editor,
-    cmd: Cmd,
-    arg: Arg,
-    action: crate::proto_controls::Action,
+    cmd: AppCommand,
+    action_el: Action,
     active: bool,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
-    let basis = crate::proto_controls::editor_authority(ed);
-    let authority = format!("{basis}:{cmd:?}:{arg:?}");
-    let selection = ed.source_command_selection(cmd, &arg);
+) -> Action {
+    let basis = UiAuthority::for_editor(ed);
+    let authority = basis.clone().with_scope(format!("{cmd:?}"));
+    let selection = ed.source_command_selection(&cmd);
     let button = if let Some(accepted) = selection {
-        action.on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
-            if crate::proto_controls::editor_authority(ed) != basis
-                || ed.source_command_selection(cmd, &arg) != Some(accepted) { return; }
-            ed.accept_source_command_selection(cmd, &arg, event.selected(), cx);
+        let cmd = cmd.clone();
+        action_el.on_click(cx.listener(move |ed, event: &Activation, _, cx| {
+            if UiAuthority::for_editor(ed) != basis
+                || ed.source_command_selection(&cmd) != Some(accepted)
+            {
+                return;
+            }
+            ed.accept_source_command_selection(&cmd, event.selected(), cx);
         }))
     } else {
-        action.on_click(cx.listener(move |ed, _, window, cx| controls::dispatch(ed, cmd, arg.clone(), window, cx)))
+        let cmd = cmd.clone();
+        action_el.on_click(cx.listener(move |ed, _, window, cx| ed.run_command(cmd.clone(), window, cx)))
     };
     button
         .authority(authority)
@@ -419,72 +427,69 @@ pub(crate) fn bind_command_action(
 /// Command button with explicit visual active state and uniform `BAR_BTN_H` height.
 pub fn selectable_command_button(
     ed: &Editor,
-    cmd: Cmd,
-    arg: Arg,
+    cmd: AppCommand,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
     active: bool,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
     let th = ed.theme;
-    let active = ed.source_command_selection(cmd, &arg).unwrap_or(active);
+    let active = ed.source_command_selection(&cmd).unwrap_or(active);
     let (rest, hover, _) = states(th, active, false);
-    let action = controls::command_surface(cmd, &arg, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, arg, action, active, cx)
-    .aria_label(label)
-    .h(px(BAR_BTN_H))
-    .py(px(0.0))
-    .px(px(11.0))
-    .rounded(px(6.0))
-    .text_sm()
-    .border_1()
-    .border_color(rest)
-    .pressed_state(th, active, false)
-    .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
+    bind_command_action(ed, cmd, action_el, active, cx)
+        .aria_label(label)
+        .h(px(BAR_BTN_H))
+        .py(px(0.0))
+        .px(px(11.0))
+        .rounded(px(6.0))
+        .text_sm()
+        .border_1()
+        .border_color(rest)
+        .pressed_state(th, active, false)
+        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
 }
 
 /// libadwaita "flat" button for header bars: no fill until hovered; the
 /// accent fill marks a toggle that is on.
 pub fn flat_command_button(
     ed: &Editor,
-    cmd: Cmd,
-    arg: Arg,
+    cmd: AppCommand,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
     active: bool,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
     let th = ed.theme;
-    let active = ed.source_command_selection(cmd, &arg).unwrap_or(active);
+    let active = ed.source_command_selection(&cmd).unwrap_or(active);
     let (rest, hover, _) = states(th, active, true);
-    let action = controls::command_surface(cmd, &arg, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, arg, action, active, cx)
-    .aria_label(label)
-    .py(px(0.0))
-    .rounded(px(6.0))
-    .pressed_state(th, active, true)
+    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
+    bind_command_action(ed, cmd, action_el, active, cx)
+        .aria_label(label)
+        .py(px(0.0))
+        .rounded(px(6.0))
+        .pressed_state(th, active, true)
 }
 
 /// Command button with a leading Lucide SVG icon, text label, and uniform `BAR_BTN_H` height.
 pub fn icon_command_button(
     ed: &Editor,
-    cmd: Cmd,
-    arg: Arg,
+    cmd: AppCommand,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
     active: bool,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
     let th = ed.theme;
     let fg = th.text;
     // The command surface starts with an empty text child; a flex gap would
     // also open space before the icon and push the content off centre, so
     // the icon carries the spacing itself.
-    selectable_command_button(ed, cmd, arg, "", key, active, cx)
+    selectable_command_button(ed, cmd, "", key, active, cx)
         .aria_label(label.clone())
         .gap(px(0.0))
         .child(svg().path(icon(icon_name)).size(px(13.5)).flex_none().mr(px(5.0)).text_color(fg))
@@ -494,17 +499,17 @@ pub fn icon_command_button(
 /// Flat header-bar button with a leading icon and a text label.
 pub fn flat_icon_command_button(
     ed: &Editor,
-    cmd: Cmd,
+    cmd: AppCommand,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
     active: bool,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
+) -> Action {
     let label = label.into();
     let th = ed.theme;
     let fg = th.text;
-    flat_command_button(ed, cmd, Arg::None, "", key, active, cx)
+    flat_command_button(ed, cmd, "", key, active, cx)
         .aria_label(label.clone())
         .px(px(9.0))
         .gap(px(0.0))
@@ -520,12 +525,12 @@ pub fn generated_select_button(
     arg: Arg,
     key: impl Into<gpui::ElementId>,
     cx: &mut Context<Editor>,
-) -> crate::proto_controls::Action {
+) -> Action {
     let th = ed.theme;
     let current = ed.current_select_option(id, &arg);
     let spec = controls::select(id);
-    let authority = format!("{}:{id:?}:{arg:?}:{current}", crate::proto_controls::editor_authority(ed));
     controls::select_control(
+        ed,
         id,
         arg,
         current,
@@ -535,7 +540,6 @@ pub fn generated_select_button(
         th.control_pressed.into(),
         cx,
     )
-    .authority(authority)
     .role(Role::ComboBox)
     .aria_label(spec.label)
     .h(px(PANEL_BTN_H))
@@ -683,7 +687,7 @@ pub(crate) fn cancel_numeric_scrub(editor: gpui::EntityId, cx: &mut App) {
 /// An authored SpinButton with native Adwaita content and project-unit callbacks.
 pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
     compact: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
-    use crate::proto_scalar::{EventKind, Sample, Spec, scalar};
+    use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let key: SharedString = key.into();
     let spec = controls::numeric(id);
     assert_eq!(spec.arg, arg.kind(), "numeric argument kind mismatch");
@@ -699,27 +703,25 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
     config.step = spec.step;
     config.fine_step = spec.fine_step;
     config.default_value = spec.default;
-    config.role = "spinbutton";
+    config.role = Role::SpinButton;
     config.drag_mode = "steps";
     config.double_action = "edit";
     config.tap_action = if matches!(id, Num::SnapGridTicks | Num::DefaultNoteTicks) { "activate" } else { "none" };
     config.preview_echo = true;
     let scalar = scalar(entity, key.clone(), config,
-        // Step-mode scrubbing consumes raw displacement inside the prototype;
-        // no host axis choice or pixel-to-step policy precedes its decision.
         |_, _, initial| Sample { value: initial, fine: initial, jump: false },
         move |display, actions, _, cx| {
             let formatted = format_numeric_value(display_editor.read(cx), id, display.value);
             let text = if compact { format!("{label} {formatted}") } else { formatted };
             let stepper = |direction: f64, symbol: &'static str| {
                 let actions = actions.clone();
-                crate::proto_controls::action(symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
+                action(symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
                     .w(px(if compact { 24.0 } else { 30.0 })).h_full().flex_none()
                     .flex().items_center().justify_center().border_l_1().border_color(th.shade)
                     .text_color(th.text).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
                     .child(svg().path(icon(symbol)).size(px(13.0)).text_color(th.text))
                     .on_click(move |event, window, cx| {
-                        actions.invoke("adjust", vec![direction.into(), event.modifiers().shift.into()], window, cx);
+                        actions.adjust(direction, event.modifiers().shift, window, cx);
                         cx.stop_propagation();
                     })
             };
@@ -778,7 +780,7 @@ pub fn show_grid_preset_menu(
         items.push(
             MenuItem::action(
                 "关 · 不吸附网格",
-                crate::editor::MenuAction::SetGridTicks { snap: true, ticks: 0 },
+                AppCommand::SetGridTicks { snap: true, ticks: 0 },
             )
             .checked(current == 0)
             .with_hint("Alt 临时不吸附"),
@@ -801,7 +803,7 @@ pub fn show_grid_preset_menu(
             items.push(
                 MenuItem::action(
                     name,
-                    crate::editor::MenuAction::SetGridTicks { snap: is_snap, ticks },
+                    AppCommand::SetGridTicks { snap: is_snap, ticks },
                 )
                 .checked(current == ticks)
                 .with_hint(format!("{ticks}t")),
@@ -828,7 +830,7 @@ pub fn splitter_bar(editor: Entity<Editor>, kind: SplitterKind, th: Theme) -> im
 }
 impl gpui::RenderOnce for Splitter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        use crate::proto_scalar::{EventKind, Sample, Spec, scalar};
+        use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
         let kind = self.kind;
         let th = self.theme;
         let ed = self.editor.read(cx);
@@ -843,7 +845,7 @@ impl gpui::RenderOnce for Splitter {
         } else { 1.0 };
         let scale = f64::from(scale.max(1.0));
         let mut spec = Spec::slider(value as f64, min, max, label);
-        spec.role = "separator";
+        spec.role = Role::Splitter;
         spec.step = 8.0 / scale; spec.fine_step = 1.0 / scale; spec.default_value = default as f64;
         spec.preview_echo = true;
         let control = scalar(self.editor, id, spec,
@@ -912,6 +914,11 @@ mod splitter_precision_tests {
     fn native_splitters_keep_f32_previews_through_repaint_and_release(cx: &mut TestAppContext) {
         for kind in [SplitterKind::RightDockWidth,
             SplitterKind::ArrangeHeight, SplitterKind::LaneHeight] {
+            let key = match kind {
+                SplitterKind::RightDockWidth => "splitter-right-dock",
+                SplitterKind::ArrangeHeight => "splitter-arrange",
+                SplitterKind::LaneHeight => "splitter-lane",
+            };
             for fine in [false, true] {
                 let multi_column = kind == SplitterKind::RightDockWidth;
                 let width = if multi_column { 2000.0 } else { 400.0 };
@@ -926,20 +933,12 @@ mod splitter_precision_tests {
                 });
                 window.update(cx, |_, window, _| window.activate_window()).unwrap();
                 crate::native_test_support::frames(window, cx);
-                let (source, start, initial, saved_layout) = window.update(cx, |host, window, cx| {
-                    let owners = verdant_continuous_control::native::gpui_native_owner::all_owners().into_iter()
-                        .filter(|owner| {
-                            let owner = owner.borrow();
-                            owner.window_id == Some(window.window_handle().window_id()) && owner.mounted
-                                && owner.props.get("role").and_then(serde_json::Value::as_str) == Some("separator")
-                        }).collect::<Vec<_>>();
-                    assert_eq!(owners.len(), 1, "the production splitter has one compiled scalar");
-                    let source = verdant_continuous_control::ContinuousControlHandle { owner: owners[0].clone() };
-                    let bounds = source.owner.borrow().native_hitbox.as_ref().expect("painted production splitter").bounds;
-                    assert!(bounds.size.width > px(0.0) && bounds.size.height > px(0.0));
-                    let start = bounds.center();
+                let (start, initial, saved_layout) = window.update(cx, |host, window, cx| {
+                    let snap = crate::ui::scalar::test_scalar_snapshot(window, key, cx).expect("mounted production splitter");
+                    assert!(snap.bounds.size.width > px(0.0) && snap.bounds.size.height > px(0.0));
+                    let start = snap.bounds.center();
                     let editor = host.editor.read(cx);
-                    (source, start, f64::from(value(editor.layout, kind)), editor.prefs.extra.get(LAYOUT_PREFS_KEY).cloned())
+                    (start, f64::from(value(editor.layout, kind)), editor.prefs.extra.get(LAYOUT_PREFS_KEY).cloned())
                 }).unwrap();
                 cx.update_window(window.into(), |_, window, cx| {
                     window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
@@ -962,16 +961,13 @@ mod splitter_precision_tests {
                             modifiers: gpui::Modifiers { shift: fine, ..Default::default() }, ..Default::default()
                         }), cx);
                     }).unwrap();
-                    // The observed Editor is rendered again with its f32 draft;
-                    // retaining only the initial props would hide this bug.
                     crate::native_test_support::frames(window, cx);
                     window.update(cx, |host, window, cx| {
                         let editor = host.editor.read(cx);
-                        assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"), "{kind:?}, fine={fine}");
+                        let snap = crate::ui::scalar::test_scalar_snapshot(window, key, cx).unwrap();
+                        assert_eq!(snap.phase, "dragging", "{kind:?}, fine={fine}");
                         assert_eq!(value(editor.layout, kind), expected);
-                        assert_eq!(source.state("value").unwrap().as_f64(), Some(f64::from(expected)));
-                        // Window-bounds observation can independently dirty
-                        // preferences; inspect the actual persisted layout.
+                        assert_eq!(snap.value, f64::from(expected));
                         assert_eq!(editor.prefs.extra.get(LAYOUT_PREFS_KEY), saved_layout.as_ref(),
                             "preview must not persist layout preferences");
                         assert!(window.captured_hitbox().is_some(), "the same drag must retain native capture after repaint");
@@ -986,15 +982,15 @@ mod splitter_precision_tests {
                 crate::native_test_support::frames(window, cx);
                 window.update(cx, |host, window, cx| {
                     let editor = host.editor.read(cx);
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+                    let snap = crate::ui::scalar::test_scalar_snapshot(window, key, cx).unwrap();
+                    assert_eq!(snap.phase, "idle");
                     assert_eq!(value(editor.layout, kind), expected);
-                    assert_eq!(source.state("value").unwrap().as_f64(), Some(f64::from(expected)),
+                    assert_eq!(snap.value, f64::from(expected),
                         "release must retain the accepted layout for the next interaction");
                     assert!(editor.prefs_dirty, "release commits the production layout callback");
                     assert_eq!(LayoutPrefs::from_prefs(&editor.prefs), editor.layout);
                     assert_ne!(editor.prefs.extra.get(LAYOUT_PREFS_KEY), saved_layout.as_ref());
                     assert!(window.captured_hitbox().is_none());
-                    assert!(source.take_failures().is_empty());
                 }).unwrap();
             }
         }
@@ -1005,7 +1001,7 @@ mod splitter_precision_tests {
 struct TimelineScrollbar { editor: Entity<Editor>, arrange: bool, theme: Theme }
 impl gpui::RenderOnce for TimelineScrollbar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        use crate::proto_scalar::{EventKind, Sample, Spec, TrackPress, scalar};
+        use crate::ui::scalar::{EventKind, Sample, Spec, TrackPress, scalar};
         let ed = self.editor.read(cx);
         let arrange = self.arrange;
         let vp = if arrange { ed.arrange } else { ed.session.viewport };
@@ -1016,7 +1012,7 @@ impl gpui::RenderOnce for TimelineScrollbar {
         let ratio = (visible / total).clamp(0.04, 1.0);
         let th = self.theme;
         let mut spec = Spec::slider(vp.start_tick.max(0.0), 0.0, max_scroll, if arrange { "编曲区水平滚动" } else { "钢琴卷帘水平滚动" });
-        spec.role = "scrollbar"; spec.step = visible / 10.0; spec.fine_step = visible / 100.0;
+        spec.role = Role::ScrollBar; spec.step = visible / 10.0; spec.fine_step = visible / 100.0;
         spec.default_value = 0.0; spec.preview_echo = true;
         scalar(self.editor, if arrange { "arrange-timeline-scroll" } else { "roll-timeline-scroll" }, spec,
             move |sample, bounds, origin| {
@@ -1058,9 +1054,9 @@ impl gpui::RenderOnce for TimelineScrollbar {
 
 /// Horizontal timeline scrollbar + zoom buttons for Arrangement or Piano Roll.
 pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: Theme, cx: &mut Context<Editor>) -> impl IntoElement {
-    let space = if is_arrange { crate::clock::Space::Arrange } else { crate::clock::Space::Editor };
-    let e_zoom_out = editor.clone();
-    let e_zoom_in = editor.clone();
+    let _space = if is_arrange { crate::clock::Space::Arrange } else { crate::clock::Space::Editor };
+    let _e_zoom_out = editor.clone();
+    let _e_zoom_in = editor.clone();
     let id_prefix = if is_arrange { "arrange-scroll" } else { "roll-scroll" };
     div()
         .id(id_prefix)
@@ -1078,7 +1074,7 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
         .child(div().flex_1().h_full().key_context("TimelineScrollbar")
             .child(TimelineScrollbar { editor, arrange: is_arrange, theme: th }))
         .child(
-            crate::proto_controls::action(SharedString::from(format!("{id_prefix}-zoom-out")), "水平缩小")
+            action(SharedString::from(format!("{id_prefix}-zoom-out")), "水平缩小")
                 .w(px(20.0))
                 .h_full()
                 .flex()
@@ -1091,11 +1087,11 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
                 .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
                 .child("−")
                 .on_click(cx.listener(move |ed, _, window, cx| {
-                    crate::proto_editor_surface::zoom(ed, is_arrange, "zoom-out", window, cx);
+                    crate::ui::gesture_surface::zoom(ed, is_arrange, false, window, cx);
                 })),
         )
         .child(
-            crate::proto_controls::action(SharedString::from(format!("{id_prefix}-zoom-in")), "水平放大")
+            action(SharedString::from(format!("{id_prefix}-zoom-in")), "水平放大")
                 .w(px(20.0))
                 .h_full()
                 .flex()
@@ -1108,7 +1104,7 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
                 .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
                 .child("+")
                 .on_click(cx.listener(move |ed, _, window, cx| {
-                    crate::proto_editor_surface::zoom(ed, is_arrange, "zoom-in", window, cx);
+                    crate::ui::gesture_surface::zoom(ed, is_arrange, true, window, cx);
                 })),
         )
 }

@@ -5,11 +5,12 @@ use verdant_backend::Severity;
 use verdant_domain::TrackId;
 use verdant_service::audio::{RenderSettings, render_outputs};
 use verdant_service::project_audio::PhraseSource;
-use crate::editor::{Editor, MenuAction, WorkflowAction};
+use crate::commands::AppCommand;
+use crate::editor::Editor;
 
 pub use verdant_service::audio::{AudioScope, ExportOptions, ExportRange, WavEncoding};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ExportSetting {
     Rate(u32), Channels(u16), Encoding(WavEncoding), Scope(AudioScope),
     Range(ExportRange), Effects, Start,
@@ -18,7 +19,7 @@ pub enum ExportSetting {
 impl Editor {
     pub fn export_settings_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::menu::MenuItem as I;
-        let item = |label: String, setting| I::action(label, MenuAction::Workflow(WorkflowAction::ExportSetting(setting)));
+        let item = |label: String, setting| I::action(label, AppCommand::ExportSetting(setting));
         let mut items = vec![I::disabled(format!("当前：{} Hz · {} 声道 · {:?} · {:?} · {:?}", self.export_options.sample_rate, self.export_options.channels, self.export_options.encoding, self.export_options.scope, self.export_options.range))];
         for rate in [44_100, 48_000, 88_200, 96_000, 192_000] { items.push(item(format!("采样率 {rate} Hz"), ExportSetting::Rate(rate))); }
         for channels in [1, 2] { items.push(item(format!("{channels} 声道"), ExportSetting::Channels(channels))); }
