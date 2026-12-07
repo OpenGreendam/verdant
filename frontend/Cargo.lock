@@ -6722,7 +6722,6 @@ dependencies = [
  "thiserror 2.0.21",
  "verdant-audio",
  "verdant-domain",
- "verdant-voice-format",
  "zip 6.0.0",
 ]
 
@@ -6732,7 +6731,6 @@ version = "0.1.0"
 dependencies = [
  "hex",
  "libc",
- "rustix",
  "semver",
  "serde",
  "serde_json",
@@ -6744,8 +6742,6 @@ dependencies = [
  "verdant-backend",
  "verdant-domain",
  "verdant-exchange",
- "verdant-import",
- "verdant-launcher",
  "verdant-media",
  "verdant-plugins",
  "verdant-service",
@@ -6794,13 +6790,6 @@ dependencies = [
  "serde_json",
  "verdant-domain",
  "verdant-exchange",
-]
-
-[[package]]
-name = "verdant-launcher"
-version = "0.1.0"
-dependencies = [
- "tempfile",
 ]
 
 [[package]]
@@ -6886,7 +6875,7 @@ dependencies = [
  "tempfile",
  "toml 0.8.23",
  "verdant-agent-skills",
- "verdant-voice-format",
+ "verdant-domain",
  "zip 6.0.0",
 ]
 
@@ -6906,6 +6895,7 @@ dependencies = [
  "verdant-domain",
  "verdant-media",
  "verdant-plugins",
+ "verdant-worker",
  "windows-sys 0.61.2",
 ]
 
@@ -6953,18 +6943,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "verdant-test-worker"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde_json",
- "sha2",
- "uuid",
- "verdant-backend",
- "zip 6.0.0",
-]
-
-[[package]]
 name = "verdant-voice"
 version = "0.1.0"
 dependencies = [
@@ -6979,8 +6957,8 @@ dependencies = [
  "thiserror 2.0.21",
  "uuid",
  "verdant-backend",
+ "verdant-domain",
  "verdant-synthesis",
- "verdant-voice-format",
  "windows-sys 0.60.2",
  "zip 6.0.0",
 ]
