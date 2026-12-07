@@ -2,7 +2,10 @@ use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -20,8 +23,11 @@ use ndk::native_window::NativeWindow;
 
 use super::{
     dispatcher::{AndroidDispatcher, TaskQueue, run_main_thread_tasks},
+    jni_bridge,
     window::{AndroidDisplay, AndroidWindow, AndroidWindowState, appearance},
 };
+use crate::clipboard::{ClipboardBackend, FallbackClipboard, read_with_fallback, write_with_fallback};
+use crate::saf;
 
 /// How long the event loop sleeps between frame requests while a window is visible.
 /// GPUI skips frames that have nothing to draw.
@@ -63,6 +69,24 @@ struct PlatformCallbacks {
     thermal_state_change: Option<Box<dyn FnMut()>>,
 }
 
+struct AndroidClipboardBackend {
+    app: AndroidApp,
+}
+
+impl ClipboardBackend for AndroidClipboardBackend {
+    fn read(&self) -> Option<ClipboardItem> {
+        jni_bridge::read_clipboard_text(&self.app).map(ClipboardItem::new_string)
+    }
+
+    fn write(&self, item: ClipboardItem) {
+        if let Some(text) = item.text()
+            && let Err(error) = jni_bridge::write_clipboard_text(&self.app, &text)
+        {
+            log::warn!("failed to write Android clipboard: {error:#}");
+        }
+    }
+}
+
 /// The GPUI platform for an Android `NativeActivity`.
 ///
 /// Create it inside `android_main` and run the application there: that thread becomes
@@ -83,10 +107,15 @@ pub struct AndroidPlatform {
     quit_requested: Cell<bool>,
     callbacks: RefCell<PlatformCallbacks>,
     gestures: Rc<AndroidGestures>,
+    clipboard_fallback: FallbackClipboard,
+    keep_screen_on_guards: Arc<AtomicUsize>,
+    next_saf_stage_id: AtomicU64,
 }
 
 impl AndroidPlatform {
     pub fn new(app: AndroidApp) -> Self {
+        jni_bridge::register_verdant_activity_natives(&app);
+        jni_bridge::set_wakers(&app);
         let (dispatcher, main_queue) = AndroidDispatcher::new(app.create_waker());
         let dispatcher = Arc::new(dispatcher);
         Self {
@@ -102,6 +131,9 @@ impl AndroidPlatform {
             quit_requested: Cell::new(false),
             callbacks: RefCell::default(),
             gestures: Rc::new(AndroidGestures),
+            clipboard_fallback: FallbackClipboard::default(),
+            keep_screen_on_guards: Arc::new(AtomicUsize::new(0)),
+            next_saf_stage_id: AtomicU64::new(1),
             app,
         }
     }
@@ -110,6 +142,85 @@ impl AndroidPlatform {
     /// Android paths.
     pub fn android_app(&self) -> &AndroidApp {
         &self.app
+    }
+
+    /// Returns the app-private files directory (`internal_data_path` or `Context.getFilesDir()`).
+    pub fn app_files_dir(&self) -> Option<PathBuf> {
+        jni_bridge::app_files_dir(&self.app)
+    }
+
+    /// Returns the app-private cache directory (`Context.getCacheDir()`).
+    pub fn app_cache_dir(&self) -> Option<PathBuf> {
+        jni_bridge::app_cache_dir(&self.app)
+    }
+
+    /// Returns the directory containing unpacked native shared libraries
+    /// (`ApplicationInfo.nativeLibraryDir`).
+    pub fn native_lib_dir(&self) -> Option<PathBuf> {
+        jni_bridge::native_lib_dir(&self.app)
+    }
+
+    /// Toggles `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` for the activity window.
+    pub fn set_keep_screen_on(&self, keep_on: bool) {
+        jni_bridge::set_keep_screen_on(&self.app, keep_on);
+    }
+
+    /// Launches Android's Storage Access Framework document picker (`ACTION_OPEN_DOCUMENT`)
+    /// for a single document matching `mime_types` (extensions or MIME strings).
+    pub fn pick_document(&self, mime_types: &[&str]) -> oneshot::Receiver<Result<Option<String>>> {
+        let (tx, rx) = oneshot::channel();
+        let multi_rx = self.pick_documents(mime_types, false);
+        self.background_executor
+            .spawn(async move {
+                let result = match multi_rx.await {
+                    Ok(Ok(Some(mut uris))) => Ok(uris.drain(..).next()),
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(err)) => Err(err),
+                    Err(canceled) => Err(anyhow!("SAF pick_document channel canceled: {canceled}")),
+                };
+                let _ = tx.send(result);
+            })
+            .detach();
+        rx
+    }
+
+    /// Launches Android's Storage Access Framework document picker (`ACTION_OPEN_DOCUMENT`).
+    pub fn pick_documents(
+        &self,
+        mime_types: &[&str],
+        allow_multiple: bool,
+    ) -> oneshot::Receiver<Result<Option<Vec<String>>>> {
+        jni_bridge::pick_documents(&self.app, mime_types, allow_multiple)
+    }
+
+    /// Launches Android's Storage Access Framework document creation dialog
+    /// (`ACTION_CREATE_DOCUMENT`).
+    pub fn create_document(
+        &self,
+        default_name: &str,
+        mime_type: &str,
+    ) -> oneshot::Receiver<Result<Option<String>>> {
+        jni_bridge::create_document(&self.app, default_name, mime_type)
+    }
+
+    /// Streams a SAF `content://` URI into an app-private file path via `ContentResolver`.
+    pub fn read_saf_uri_to_path(&self, uri: &str, dest_path: &Path) -> Result<u64> {
+        jni_bridge::read_saf_uri_to_path(&self.app, uri, dest_path)
+    }
+
+    /// Streams an app-private file into a SAF `content://` URI via `ContentResolver`.
+    pub fn write_path_to_saf_uri(&self, src_path: &Path, uri: &str) -> Result<u64> {
+        jni_bridge::write_path_to_saf_uri(&self.app, src_path, uri)
+    }
+
+    /// Reads a SAF `content://` URI completely into memory via `ContentResolver`.
+    pub fn read_saf_uri_bytes(&self, uri: &str) -> Result<Vec<u8>> {
+        jni_bridge::read_saf_uri_bytes(&self.app, uri)
+    }
+
+    /// Writes `data` into a SAF `content://` URI via `ContentResolver`.
+    pub fn write_bytes_to_saf_uri(&self, uri: &str, data: &[u8]) -> Result<u64> {
+        jni_bridge::write_bytes_to_saf_uri(&self.app, uri, data)
     }
 
     fn window_state(&self) -> Option<Rc<AndroidWindowState>> {
@@ -197,6 +308,7 @@ impl AndroidPlatform {
 
 impl Drop for AndroidPlatform {
     fn drop(&mut self) {
+        jni_bridge::clear_wakers();
         self.dispatcher.shutdown();
     }
 }
@@ -239,6 +351,20 @@ impl Platform for AndroidPlatform {
             });
             if self.quit_requested.get() {
                 break;
+            }
+            if let Some(state) = self.window_state() {
+                state.process_ime_commands();
+            }
+            let open_urls = jni_bridge::drain_open_urls();
+            if !open_urls.is_empty() {
+                let callback = self.callbacks.borrow_mut().open_urls.take();
+                if let Some(mut callback) = callback {
+                    callback(open_urls);
+                    let mut callbacks = self.callbacks.borrow_mut();
+                    if callbacks.open_urls.is_none() {
+                        callbacks.open_urls = Some(callback);
+                    }
+                }
             }
             run_main_thread_tasks(&self.main_queue, || self.quit_requested.get());
             if self.quit_requested.get() {
@@ -319,7 +445,9 @@ impl Platform for AndroidPlatform {
     }
 
     fn open_url(&self, url: &str) {
-        log::warn!("opening URLs is not implemented on Android yet: {url}");
+        if let Err(error) = jni_bridge::open_url(&self.app, url) {
+            log::warn!("failed to open URL {url:?}: {error:#}");
+        }
     }
 
     fn on_open_urls(&self, callback: Box<dyn FnMut(Vec<String>)>) {
@@ -330,15 +458,60 @@ impl Platform for AndroidPlatform {
         Task::ready(Err(anyhow!("URL schemes are declared in the Android manifest")))
     }
 
-    fn prompt_for_paths(&self, _options: PathPromptOptions) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+    fn prompt_for_paths(&self, options: PathPromptOptions) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
         let (sender, receiver) = oneshot::channel();
-        sender.send(Err(anyhow!("file pickers need the Storage Access Framework, which is not implemented yet"))).ok();
+        if !options.files {
+            sender
+                .send(Err(anyhow!("Android SAF document picker only supports files, not directories")))
+                .ok();
+            return receiver;
+        }
+        let app = self.app.clone();
+        let stage_base = self.next_saf_stage_id.fetch_add(1, Ordering::Relaxed);
+        let uri_rx = self.pick_documents(&["*/*"], options.multiple);
+        self.background_executor
+            .spawn(async move {
+                let result = match uri_rx.await {
+                    Ok(Ok(Some(uris))) => {
+                        let Some(cache_dir) = jni_bridge::app_cache_dir(&app)
+                            .or_else(|| jni_bridge::app_files_dir(&app))
+                        else {
+                            let _ = sender.send(Err(anyhow!("Android app cache directory unavailable")));
+                            return;
+                        };
+                        let mut paths = Vec::with_capacity(uris.len());
+                        for (idx, uri) in uris.into_iter().enumerate() {
+                            let display_name = jni_bridge::query_saf_display_name(&app, &uri);
+                            let staged = saf::staged_cache_path(
+                                &cache_dir,
+                                stage_base.saturating_mul(1000).saturating_add(idx as u64),
+                                display_name.as_deref(),
+                            );
+                            if let Err(err) = jni_bridge::read_saf_uri_to_path(&app, &uri, &staged) {
+                                let _ = sender.send(Err(err));
+                                return;
+                            }
+                            paths.push(staged);
+                        }
+                        Ok(Some(paths))
+                    }
+                    Ok(Ok(None)) => Ok(None),
+                    Ok(Err(err)) => Err(err),
+                    Err(canceled) => Err(anyhow!("SAF prompt_for_paths canceled: {canceled}")),
+                };
+                let _ = sender.send(result);
+            })
+            .detach();
         receiver
     }
 
     fn prompt_for_new_path(&self, _directory: &Path, _suggested_name: Option<&str>) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let (sender, receiver) = oneshot::channel();
-        sender.send(Err(anyhow!("file pickers need the Storage Access Framework, which is not implemented yet"))).ok();
+        sender
+            .send(Err(anyhow!(
+                "Android save dialogs produce content:// URIs; use AndroidPlatform::create_document + write_path_to_saf_uri"
+            )))
+            .ok();
         receiver
     }
 
@@ -390,8 +563,17 @@ impl Platform for AndroidPlatform {
         self.callbacks.borrow_mut().thermal_state_change = Some(callback);
     }
 
-    fn prevent_idle_sleep(&self, reason: &str) -> Task<Result<ActivityGuard>> {
-        Task::ready(Err(anyhow!("keeping the screen on for {reason:?} is not implemented on Android yet")))
+    fn prevent_idle_sleep(&self, _reason: &str) -> Task<Result<ActivityGuard>> {
+        if self.keep_screen_on_guards.fetch_add(1, Ordering::SeqCst) == 0 {
+            jni_bridge::set_keep_screen_on(&self.app, true);
+        }
+        let app = self.app.clone();
+        let guards = self.keep_screen_on_guards.clone();
+        Task::ready(Ok(ActivityGuard::new(move || {
+            if guards.fetch_sub(1, Ordering::SeqCst) == 1 {
+                jni_bridge::set_keep_screen_on(&app, false);
+            }
+        })))
     }
 
     fn compositor_name(&self) -> &'static str {
@@ -419,11 +601,13 @@ impl Platform for AndroidPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        None
+        let backend = AndroidClipboardBackend { app: self.app.clone() };
+        read_with_fallback(Some(&backend), &self.clipboard_fallback)
     }
 
-    fn write_to_clipboard(&self, _item: ClipboardItem) {
-        log::warn!("the clipboard is not implemented on Android yet");
+    fn write_to_clipboard(&self, item: ClipboardItem) {
+        let backend = AndroidClipboardBackend { app: self.app.clone() };
+        write_with_fallback(Some(&backend), &self.clipboard_fallback, item);
     }
 
     fn write_credentials(&self, _url: &str, _username: &str, _password: &[u8]) -> Task<Result<()>> {
