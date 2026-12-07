@@ -4,7 +4,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io::Read, path::{Path, PathBuf}
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use crate::{MAX_ARTIFACT_BYTES, NAME, PACKAGE_FILES, parse_json, read_manifest, sha256, valid_sha256};
+use super::{MAX_ARTIFACT_BYTES, NAME, PACKAGE_FILES, parse_json, read_manifest, sha256, valid_sha256};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -121,7 +121,7 @@ pub fn verify(directory:&Path,policy_path:&Path,reviewed_sha256:&str)->Result<Po
 #[cfg(test)]
 mod tests{
     use super::*;
-    use crate::{Artifact,Manifest,RECORD_FILES,SCHEMA,STRATEGY};
+    use crate::voice_format::{Artifact,Manifest,RECORD_FILES,SCHEMA,STRATEGY};
     use serde_json::{Value,json};
     use std::sync::atomic::{AtomicU64,Ordering};
 

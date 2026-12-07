@@ -3,8 +3,12 @@
 //! retained source-only field and every numerical conversion.
 mod common;
 mod midi;
+mod strict_yaml;
 mod svp;
 mod ust;
+mod ust_controls;
+pub mod ust_import;
+mod ustx;
 mod ufdata;
 mod vocaloid;
 mod xml;
@@ -163,7 +167,7 @@ pub fn import(format: Format, bytes: &[u8], options: &ImportOptions) -> Result<I
         Format::Vsqx => xml::import(bytes, options, &mut report)?,
         Format::Vpr => vocaloid::import_vpr(bytes, options, &mut report)?,
         Format::Ufdata => ufdata::import(bytes, options, &mut report)?,
-        Format::Ust | Format::Ustx => return Err(ExchangeError::at("/format", "UST/USTX import is owned by verdant-import")),
+        Format::Ust | Format::Ustx => import_ust_or_ustx(format, bytes, options, &mut report)?,
     };
     for track in &mut project.tracks { track.refresh_index(); }
     common::validate(&project, &options.limits, None)?;
@@ -216,4 +220,52 @@ pub fn parse_project_json(bytes: &[u8], limits: &Limits) -> Result<Project> {
 pub fn parse_export_options_json(bytes: &[u8]) -> Result<ExportOptions> {
     if bytes.len() > 1024 * 1024 { return Err(ExchangeError::at("/options", "options sidecar exceeds one MiB")); }
     Ok(serde_json::from_value(common::parse_json(bytes, false)?)?)
+}
+
+fn import_ust_or_ustx(
+    format: Format,
+    bytes: &[u8],
+    options: &ImportOptions,
+    report: &mut ExchangeReport,
+) -> Result<Project> {
+    let import_format = match format {
+        Format::Ust => ust_import::ImportFormat::Ust,
+        Format::Ustx => ust_import::ImportFormat::Ustx,
+        _ => unreachable!(),
+    };
+    let ust_options = ust_import::ImportOptions {
+        source_name: options.source_name.clone(),
+        ..Default::default()
+    };
+    let mut imported = ust_import::import(import_format, bytes, &ust_options).map_err(|err| match err {
+        ust_import::ImportError::Invalid { location, message } => ExchangeError::Invalid { path: location, message },
+        ust_import::ImportError::Yaml(err) => ExchangeError::Yaml(err),
+        ust_import::ImportError::Json(err) => ExchangeError::Json(err),
+        ust_import::ImportError::Exchange(err) => err,
+    })?;
+    report.source_ppq = imported.report.source.ppq;
+    for field in &imported.report.fields {
+        let disposition = match field.disposition {
+            ust_import::FieldDisposition::RetainedUnsupported => Disposition::RetainedUnsupported,
+            ust_import::FieldDisposition::Translated | ust_import::FieldDisposition::Metadata => Disposition::Metadata,
+        };
+        report.issue(&field.location, disposition, field.source_value.clone(), &field.detail);
+    }
+    for notice in &imported.report.notices {
+        let disposition = match notice.code.as_str() {
+            "tempo_quantization" | "expression_sampling" => Disposition::Quantized,
+            "pitch_outside_note" | "source_voicebank_not_executed" => Disposition::RetainedUnsupported,
+            _ => Disposition::Metadata,
+        };
+        let value = if notice.code == "tempo_quantization" {
+            serde_json::to_value(&imported.report.source_tempos)?
+        } else {
+            Value::Null
+        };
+        report.issue(&notice.location, disposition, value, &notice.message);
+    }
+    if !options.preserve_extensions {
+        imported.project.extensions.remove("score_import");
+    }
+    Ok(imported.project)
 }

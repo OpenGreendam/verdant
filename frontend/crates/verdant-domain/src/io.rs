@@ -88,34 +88,7 @@ pub fn parse_project(text: &str) -> Result<(Project, LoadReport), IoError> {
         t.refresh_index();
     }
     report_keys(&mut report, "", project.unknown.keys());
-    report_keys(&mut report, "/render_preferences", project.render_preferences.unknown.keys());
-    if let Some(settings) = &project.render_preferences.synthesis {
-        report_keys(&mut report, "/render_preferences/synthesis", settings.unknown.keys());
-        if let Some(wideband) = &settings.wideband {
-            report_keys(&mut report, "/render_preferences/synthesis/wideband", wideband.unknown.keys());
-        }
-        if let Some(correction) = &settings.phonetic_correction {
-            report_keys(&mut report, "/render_preferences/synthesis/phonetic_correction", correction.unknown.keys());
-        }
-    }
-    if let Some(guard) = &project.render_preferences.vocoder_highband {
-        report_keys(&mut report, "/render_preferences/vocoder_highband", guard.unknown.keys());
-    }
-    if let Some(tract) = &project.render_preferences.vocal_tract {
-        report_keys(&mut report, "/render_preferences/vocal_tract", tract.unknown.keys());
-    }
-    if let Some(dynamics) = &project.render_preferences.model_dynamics {
-        report_keys(&mut report, "/render_preferences/model_dynamics", dynamics.unknown.keys());
-    }
-    if let Some(timing) = &project.render_preferences.phoneme_timing {
-        report_keys(&mut report, "/render_preferences/phoneme_timing", timing.unknown.keys());
-    }
-    if let Some(dynamics) = &project.render_preferences.consonant_dynamics {
-        report_keys(&mut report, "/render_preferences/consonant_dynamics", dynamics.unknown.keys());
-    }
-    if let Some(settings) = &project.render_preferences.output_transients {
-        report_keys(&mut report, "/render_preferences/output_transients", settings.unknown.keys());
-    }
+    project.render_preferences.synthesis_options.collect_unknown_keys(&mut report.preserved_unknown_keys);
     for (name, voice) in &project.voice_refs {
         let name = name.replace('~', "~0").replace('/', "~1");
         report_keys(&mut report, &format!("/voice_refs/{name}"), voice.unknown.keys());

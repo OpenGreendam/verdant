@@ -194,3 +194,73 @@ fn invalid_vocoder_highband_parameters_and_cancelled_batches_do_not_mutate_histo
     assert_eq!(store.revision(), revision);
     assert_eq!(store.undo_depth(), 0);
 }
+
+#[test]
+fn legacy_verp_with_all_seven_research_settings_round_trips_and_edits_via_synthesis_options() {
+    let legacy_json = serde_json::json!({
+        "format": "greendam-project",
+        "version": "0.1",
+        "project_id": "legacy-test-project",
+        "revision": 4,
+        "ppq": 960,
+        "tempo_map": [{"tick": 0, "micro_bpm": 120000000}],
+        "time_signatures": [{"tick": 0, "numerator": 4, "denominator": 4}],
+        "voice_refs": {},
+        "tracks": [{
+            "id": "t-1",
+            "name": "Lead",
+            "notes": []
+        }],
+        "render_preferences": {
+            "protocol": "ogd-worker/1",
+            "route": "C0",
+            "native_seed": 10008,
+            "synthesis": {
+                "vowel_balance_db": 18.0,
+                "wideband": {"method": "matched-balanced", "presence_db": 24.0},
+                "phonetic_correction": {"method": "articulatory-v1", "strength": 0.75}
+            },
+            "vocoder_highband": {"method": "source-coherent-v1", "strength": 0.5},
+            "vocal_tract": {"method": "anchored-warp-v1", "ratio": 1.1, "anchor_ratios": [0.95, 1.05]},
+            "model_dynamics": {"method": "voiced-envelope-v1", "strength": 0.25, "max_attenuation_db": 6.0},
+            "phoneme_timing": {"method": "vowel-anchor-v1"},
+            "consonant_dynamics": {"method": "unvoiced-model-envelope-v1", "strength": 0.4, "max_attenuation_db": 5.0},
+            "output_transients": {"method": "phoneme-output-envelope-v1", "strength": 0.8, "max_attenuation_db": 4.0},
+            "future_research_flag": {"enabled": true}
+        },
+        "extensions": {}
+    });
+    let (project, report) = parse_project(&legacy_json.to_string()).unwrap();
+    assert_eq!(report.preserved_unknown_keys, vec!["/render_preferences/future_research_flag"]);
+    assert!(project.render_preferences.synthesis.is_some());
+    assert!(project.render_preferences.vocoder_highband.is_some());
+    assert!(project.render_preferences.vocal_tract.is_some());
+    assert!(project.render_preferences.model_dynamics.is_some());
+    assert!(project.render_preferences.phoneme_timing.is_some());
+    assert!(project.render_preferences.consonant_dynamics.is_some());
+    assert!(project.render_preferences.output_transients.is_some());
+    assert_eq!(project.render_preferences.synthesis_options.to_map().len(), 8);
+
+    // Round-trip back to JSON preserves every single field identically.
+    let roundtrip = serde_json::to_value(&project).unwrap();
+    assert_eq!(roundtrip["render_preferences"], legacy_json["render_preferences"]);
+
+    // Mutate via unified Command::SetSynthesisOption and verify atomic undo/redo.
+    let mut store = ProjectStore::new(project);
+    store.validate_document().unwrap();
+    let rev0 = store.revision();
+    store.apply(rev0, CommandBatch::single("clear tract", Command::SetSynthesisOption {
+        key: "vocal_tract".into(),
+        value: None,
+    })).unwrap().unwrap();
+    assert!(store.project().render_preferences.vocal_tract.is_none());
+    store.undo().unwrap();
+    assert!(store.project().render_preferences.vocal_tract.is_some());
+    assert_eq!(
+        store.apply(store.revision(), CommandBatch::single("bad key", Command::SetSynthesisOption {
+            key: "route".into(),
+            value: Some(serde_json::json!("C1")),
+        })).is_err(),
+        true
+    );
+}

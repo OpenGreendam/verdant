@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use crate::{MAX_ARTIFACT_BYTES, parse_json};
+use super::{MAX_ARTIFACT_BYTES, parse_json};
 
 const MAX_HEADER: usize = 8 * 1024 * 1024;
 const MAX_TENSORS: usize = 128;

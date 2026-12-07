@@ -486,29 +486,23 @@ pub struct RenderPreferences {
     pub route: String,
     #[serde(default = "default_seed")]
     pub native_seed: u32,
-    /// Explicit sound settings; absence preserves legacy rendering.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub synthesis: Option<crate::SynthesisSettings>,
-    /// Independent post-vocoder protection. Does not opt a legacy project
-    /// into Native synthesis settings or change its implicit vocoder seed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vocoder_highband: Option<crate::VocoderHighbandSettings>,
-    /// Independent envelope transform; never changes the authored note pitch
-    /// or opts a legacy document into explicit synthesis settings.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub vocal_tract: Option<crate::VocalTractSettings>,
-    /// Opt-in vowel dynamics; absence preserves the existing sound and seed policy.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_dynamics: Option<crate::ModelDynamicsSettings>,
-    /// Optional vowel-onset anchoring; older projects retain their exact timing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub phoneme_timing: Option<crate::PhonemeTimingSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub consonant_dynamics: Option<crate::ConsonantDynamicsSettings>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_transients: Option<crate::OutputTransientsSettings>,
+    /// Unified extensible synthesis and research options; flattened so `.verp`
+    /// top-level `render_preferences` JSON remains 100% backwards-compatible.
     #[serde(flatten)]
-    pub unknown: Map<String, Value>,
+    pub synthesis_options: crate::SynthesisOptions,
+}
+
+impl std::ops::Deref for RenderPreferences {
+    type Target = crate::SynthesisOptions;
+    fn deref(&self) -> &Self::Target {
+        &self.synthesis_options
+    }
+}
+
+impl std::ops::DerefMut for RenderPreferences {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.synthesis_options
+    }
 }
 
 fn default_protocol() -> String {
@@ -523,7 +517,12 @@ fn default_seed() -> u32 {
 
 impl Default for RenderPreferences {
     fn default() -> Self {
-        RenderPreferences { protocol: default_protocol(), route: default_route(), native_seed: default_seed(), synthesis: None, vocoder_highband: None, vocal_tract: None, model_dynamics: None, phoneme_timing: None, consonant_dynamics: None, output_transients: None, unknown: Map::new() }
+        RenderPreferences {
+            protocol: default_protocol(),
+            route: default_route(),
+            native_seed: default_seed(),
+            synthesis_options: crate::SynthesisOptions::default(),
+        }
     }
 }
 
