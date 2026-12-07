@@ -7,7 +7,9 @@
 //! that is harmless and does not replace cancellation cleanup.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc};
-use gpui::{AnyWindowHandle, App, AppContext, AsyncApp, HitboxId, SharedString, Window, WindowId};
+use gpui::{AnyWindowHandle, App, AsyncApp, HitboxId, SharedString, Window, WindowId};
+#[cfg(test)]
+use gpui::AppContext;
 
 /// Verdant cancels an edit when its pointer leaves the application window.
 /// Wayland's implicit grab can keep delivering out-of-window coordinates until
@@ -28,6 +30,7 @@ impl SurfaceToken {
     pub(crate) fn is_live(&self) -> bool { self.0.get() }
     pub(crate) fn same(&self, other: &Self) -> bool { Rc::ptr_eq(&self.0, &other.0) }
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn for_test() -> Self { Self(Rc::new(Cell::new(true))) }
 }
 
@@ -74,6 +77,7 @@ pub(crate) struct OwnedPointerCapture {
 }
 
 impl OwnedPointerCapture {
+    #[allow(dead_code)]
     pub(crate) fn window(&self) -> AnyWindowHandle { self.window }
     pub(crate) fn is_current(&self, window: &Window, cx: &App) -> bool {
         self.active && self.window == window.window_handle() && window.captured_hitbox() == Some(self.hitbox)

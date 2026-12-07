@@ -2,7 +2,7 @@
 //! records their exact bounds/masks; the playback layer uses those anchors
 //! after static prepaint, including scroll clipping and same-frame resizing.
 use std::{cell::RefCell, rc::Rc, time::Instant};
-use gpui::{AnyElement, App, AppContext, Bounds, ContentMask, Context, Entity, IntoElement, Pixels, Render, Role, WeakEntity, Window, canvas, div, fill, prelude::*, px};
+use gpui::{AnyElement, App, AppContext, Bounds, ContentMask, Context, Entity, IntoElement, Pixels, Render, WeakEntity, Window, canvas, div, fill, prelude::*, px};
 use verdant_domain::timing::{MeterMap, TempoMap};
 use verdant_session::{EditorSession, viewport::Viewport};
 use crate::editor::Editor;
@@ -195,8 +195,10 @@ impl Render for ClockDriver {
                         let tick = ed.tempo().tick_at(ed.frame_playhead);
                         let roll_before = ed.session.viewport.start_tick;
                         let arrange_before = ed.arrange.start_tick;
-                        let editing = ed.session.pointer_owner().is_some() || ed.note_creation.is_some()
-                            || ed.lane_stroke.is_some() || ed.arrange_drag.is_some()
+                        let editing = ed.session.pointer_owner().is_some()
+                            || ed.interaction.note_creation().is_some()
+                            || ed.interaction.lane_stroke().is_some()
+                            || ed.interaction.arrange_drag().is_some()
                             || crate::roll::has_extra_drag(cx.entity_id(), cx)
                             || crate::ruler_navigation::is_active(cx.entity_id(), cx);
                         let settling = !editing && follow_playhead(&mut ed.session, &mut ed.arrange, tick, elapsed);
@@ -327,6 +329,7 @@ fn lcd_position(frame: u64, sample_rate: u32, tempo: &TempoMap, meter: &MeterMap
 pub struct LcdView { editor: WeakEntity<Editor> }
 
 /// Keep the LCD's four one-based fields aligned with the ruler's meter map.
+#[cfg(test)]
 pub(crate) fn position_label(meter: &verdant_domain::MeterMap, tick: f64) -> String {
     let position = meter.position_at(tick.max(0.0).floor() as i64);
     format!("{}  {}  {}  {}", position.bar, position.beat, position.subdivision, position.tick)
@@ -345,14 +348,15 @@ pub(crate) fn bar_target_tick(meter: &verdant_domain::MeterMap, text: &str) -> R
 }
 
 fn position_menu(ed:&mut Editor,position:gpui::Point<gpui::Pixels>,window:&mut Window,cx:&mut Context<Editor>) {
-    use crate::editor::{MenuAction as M,WorkflowAction as A};use crate::menu::MenuItem as I;
-    use crate::generated::controls::{CommandId as C, CommandArg};
+    use crate::commands::AppCommand as C;
+    use crate::menu::MenuItem as I;
     let playback=ed.playback_settings();
-    let items=vec![I::action("跳转到小节…",M::Workflow(A::GoToBar)),I::action("回到开头",M::SeekTick(0)),I::separator(),
-        I::boolean("跟随播放头",crate::menu::MenuBoolean::FollowPlayhead,ed.session.follow_playhead),I::boolean_command("循环播放",C::ToggleLoop,CommandArg::None,playback.looping),
-        I::boolean_command("节拍器",C::ToggleMetronome,CommandArg::None,playback.metronome),I::separator(),
-        I::action("在播放头编辑 / 新增速度…",M::Workflow(A::EditTempo(ed.tempo().tick_at(ed.frame_playhead).max(0.) as i64))),
-        I::action("在播放头编辑 / 新增拍号…",M::Workflow(A::EditMeter(ed.tempo().tick_at(ed.frame_playhead).max(0.) as i64)))];
+    let items=vec![I::action("跳转到小节…",C::GoToBar),I::action("回到开头",C::SeekTick(0)),I::separator(),
+        I::boolean("跟随播放头",crate::menu::MenuBoolean::FollowPlayhead,ed.session.follow_playhead),
+        I::boolean_command("循环播放",C::ToggleLoop,playback.looping),
+        I::boolean_command("节拍器",C::ToggleMetronome,playback.metronome),I::separator(),
+        I::action("在播放头编辑 / 新增速度…",C::EditTempo(Some(ed.tempo().tick_at(ed.frame_playhead).max(0.) as i64))),
+        I::action("在播放头编辑 / 新增拍号…",C::EditMeter(Some(ed.tempo().tick_at(ed.frame_playhead).max(0.) as i64)))];
     ed.show_menu(position,items,window,cx);
 }
 
@@ -366,7 +370,7 @@ impl Render for LcdView {
         let frame = (seconds.max(0.0) * ed.audio_info.sample_rate as f64).round() as u64;
         let position = lcd_position(frame, ed.audio_info.sample_rate, &ed.tempo(), &ed.meter());
         let follow = ed.session.follow_playhead;
-        let follow_authority = crate::proto_controls::editor_authority(ed);
+        let follow_authority = crate::ui::UiAuthority::for_editor(ed);
         let ui_font = ed.ui_font.clone();
         let compact = ed.width_class == crate::ui_controls::WidthClass::Phone;
         // Every readout uses a fixed-pitch face with tabular figures and a
@@ -376,7 +380,7 @@ impl Render for LcdView {
         // digits from shifting.
         div().size_full().flex().items_center().gap(px(10.0)).pl(px(12.0)).pr(px(4.0)).rounded(px(8.0)).bg(th.control)
             .font_family(ui_font.clone()).font_features(crate::theme::tabular_figures())
-            .child(crate::proto_controls::action("lcd-position","播放位置菜单").flex_1()
+            .child(crate::ui::controls::action("lcd-position","播放位置菜单").flex_1()
                 .on_context_menu({let editor=editor.clone();move|position,window,cx|editor.update(cx,|ed,cx|position_menu(ed,position,window,cx))})
                 .on_click({let editor=editor.clone();move|event,window,cx|editor.update(cx,|ed,cx|position_menu(ed,event.position(),window,cx))})
                 .min_w_0().h_full().flex().flex_col().items_center().justify_center()
@@ -387,14 +391,14 @@ impl Render for LcdView {
                 .whitespace_nowrap()
                 .child(div().text_size(px(13.0)).line_height(px(16.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{:.1}", position.bpm)))
                 .child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(th.text_secondary).child(format!("BPM · {}", position.signature)))))
-            .when(!compact, |d| d.child(crate::proto_controls::action("transport-follow", "跟随播放头").aria_selected(follow)
+            .when(!compact, |d| d.child(crate::ui::controls::action("transport-follow", "跟随播放头").aria_selected(follow)
                 .authority(follow_authority.clone())
                 .flex_none().h(px(28.0)).px(px(8.0)).flex().items_center().rounded(px(6.0)).text_size(px(12.0))
                 .when(follow, |d| d.bg(th.checked))
                 .text_color(if follow { th.text } else { th.text_secondary }).hover(move |s| s.bg(if follow { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if follow { th.checked } else { th.hover })))
                 .child("跟随")
                 .on_click(move |event, _, cx| editor.update(cx, |ed, cx| {
-                    if crate::proto_controls::editor_authority(ed) != follow_authority
+                    if !follow_authority.matches_editor(ed)
                         || ed.session.follow_playhead != follow { return; }
                     set_follow(ed, event.selected(), cx);
                 })))).into_any_element()

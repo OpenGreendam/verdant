@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use gpui::{App, AppContext, Context, FocusHandle, Window};
 use verdant_audio::device::{DeviceEvent, DeviceSelection, OutputEngine};
-use verdant_audio::{Clip, Control, OutputInfo, Timeline, Transport};
+use verdant_audio::{Control, OutputInfo, Timeline, Transport};
+#[cfg(test)]
+use verdant_audio::Clip;
 use verdant_backend::adapter::{self, normalize_pinyin};
 use verdant_backend::cache::ArtifactCache;
 use verdant_backend::params::{self, Param};
@@ -39,7 +41,338 @@ pub(crate) mod integrations;
 pub(crate) mod voice_ui;
 #[path = "workflow.rs"]
 pub(crate) mod workflow;
-pub use workflow::{WorkflowAction, PromptPurpose, TextPrompt};
+pub use workflow::{PromptPurpose, TextPrompt};
+
+/// Mutually exclusive modal overlays, inline text sessions, and active drags on `Editor`.
+#[derive(Default)]
+pub enum ActiveInteraction {
+    #[default]
+    None,
+    Menu(crate::menu::OpenMenu),
+    TextPrompt(TextPrompt),
+    Modal(crate::dialogs::ModalDialog),
+    Lyric(LyricSession),
+    NoteCreation(workflow::NoteCreation),
+    LaneStroke(LaneStroke),
+    MixerDrag(MixerDrag),
+    MasterDrag(MasterMixerDrag),
+    DeviceDrag(crate::devices::DeviceDrag),
+    ArrangeDrag(crate::arrange::RegionDrag),
+}
+
+impl ActiveInteraction {
+    #[allow(dead_code)]
+    pub fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub fn is_modal(&self) -> bool {
+        matches!(self, Self::Menu(_) | Self::TextPrompt(_) | Self::Modal(_))
+    }
+
+    pub fn is_drag(&self) -> bool {
+        matches!(
+            self,
+            Self::NoteCreation(_)
+                | Self::LaneStroke(_)
+                | Self::MixerDrag(_)
+                | Self::MasterDrag(_)
+                | Self::DeviceDrag(_)
+                | Self::ArrangeDrag(_)
+        )
+    }
+
+    #[allow(dead_code)]
+    pub fn allows_drag(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub fn allows_surface_start(&self) -> bool {
+        matches!(self, Self::None | Self::Lyric(_))
+    }
+
+    pub fn allows_device_input(&self) -> bool {
+        matches!(self, Self::None | Self::Lyric(_) | Self::DeviceDrag(_))
+    }
+
+    pub fn menu(&self) -> Option<&crate::menu::OpenMenu> {
+        match self {
+            Self::Menu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn menu_mut(&mut self) -> Option<&mut crate::menu::OpenMenu> {
+        match self {
+            Self::Menu(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn take_menu(&mut self) -> Option<crate::menu::OpenMenu> {
+        if matches!(self, Self::Menu(_)) {
+            match std::mem::take(self) {
+                Self::Menu(m) => Some(m),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn text_prompt(&self) -> Option<&TextPrompt> {
+        match self {
+            Self::TextPrompt(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn text_prompt_mut(&mut self) -> Option<&mut TextPrompt> {
+        match self {
+            Self::TextPrompt(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    pub fn take_text_prompt(&mut self) -> Option<TextPrompt> {
+        if matches!(self, Self::TextPrompt(_)) {
+            match std::mem::take(self) {
+                Self::TextPrompt(p) => Some(p),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn modal(&self) -> Option<&crate::dialogs::ModalDialog> {
+        match self {
+            Self::Modal(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn modal_mut(&mut self) -> Option<&mut crate::dialogs::ModalDialog> {
+        match self {
+            Self::Modal(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn take_modal(&mut self) -> Option<crate::dialogs::ModalDialog> {
+        if matches!(self, Self::Modal(_)) {
+            match std::mem::take(self) {
+                Self::Modal(d) => Some(d),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn lyric(&self) -> Option<&LyricSession> {
+        match self {
+            Self::Lyric(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn lyric_mut(&mut self) -> Option<&mut LyricSession> {
+        match self {
+            Self::Lyric(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn take_lyric(&mut self) -> Option<LyricSession> {
+        if matches!(self, Self::Lyric(_)) {
+            match std::mem::take(self) {
+                Self::Lyric(l) => Some(l),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn note_creation(&self) -> Option<&workflow::NoteCreation> {
+        match self {
+            Self::NoteCreation(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn note_creation_mut(&mut self) -> Option<&mut workflow::NoteCreation> {
+        match self {
+            Self::NoteCreation(n) => Some(n),
+            _ => None,
+        }
+    }
+
+    pub fn take_note_creation(&mut self) -> Option<workflow::NoteCreation> {
+        if matches!(self, Self::NoteCreation(_)) {
+            match std::mem::take(self) {
+                Self::NoteCreation(n) => Some(n),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn lane_stroke(&self) -> Option<&LaneStroke> {
+        match self {
+            Self::LaneStroke(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn lane_stroke_mut(&mut self) -> Option<&mut LaneStroke> {
+        match self {
+            Self::LaneStroke(l) => Some(l),
+            _ => None,
+        }
+    }
+
+    pub fn take_lane_stroke(&mut self) -> Option<LaneStroke> {
+        if matches!(self, Self::LaneStroke(_)) {
+            match std::mem::take(self) {
+                Self::LaneStroke(l) => Some(l),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn mixer_drag(&self) -> Option<&MixerDrag> {
+        match self {
+            Self::MixerDrag(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn mixer_drag_mut(&mut self) -> Option<&mut MixerDrag> {
+        match self {
+            Self::MixerDrag(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn take_mixer_drag(&mut self) -> Option<MixerDrag> {
+        if matches!(self, Self::MixerDrag(_)) {
+            match std::mem::take(self) {
+                Self::MixerDrag(m) => Some(m),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn master_drag(&self) -> Option<&MasterMixerDrag> {
+        match self {
+            Self::MasterDrag(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn master_drag_mut(&mut self) -> Option<&mut MasterMixerDrag> {
+        match self {
+            Self::MasterDrag(m) => Some(m),
+            _ => None,
+        }
+    }
+
+    pub fn take_master_drag(&mut self) -> Option<MasterMixerDrag> {
+        if matches!(self, Self::MasterDrag(_)) {
+            match std::mem::take(self) {
+                Self::MasterDrag(m) => Some(m),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn device_drag(&self) -> Option<&crate::devices::DeviceDrag> {
+        match self {
+            Self::DeviceDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn device_drag_mut(&mut self) -> Option<&mut crate::devices::DeviceDrag> {
+        match self {
+            Self::DeviceDrag(d) => Some(d),
+            _ => None,
+        }
+    }
+
+    pub fn take_device_drag(&mut self) -> Option<crate::devices::DeviceDrag> {
+        if matches!(self, Self::DeviceDrag(_)) {
+            match std::mem::take(self) {
+                Self::DeviceDrag(d) => Some(d),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn arrange_drag(&self) -> Option<&crate::arrange::RegionDrag> {
+        match self {
+            Self::ArrangeDrag(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn arrange_drag_mut(&mut self) -> Option<&mut crate::arrange::RegionDrag> {
+        match self {
+            Self::ArrangeDrag(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    pub fn take_arrange_drag(&mut self) -> Option<crate::arrange::RegionDrag> {
+        if matches!(self, Self::ArrangeDrag(_)) {
+            match std::mem::take(self) {
+                Self::ArrangeDrag(a) => Some(a),
+                _ => unreachable!(),
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn clear_non_modal(&mut self) {
+        if !self.is_modal() {
+            *self = Self::None;
+        }
+    }
+
+    pub fn clear_drag(&mut self) {
+        if self.is_drag() {
+            *self = Self::None;
+        }
+    }
+
+    pub fn set(&mut self, next: Self) {
+        *self = next;
+    }
+
+    pub fn clear_note_creation(&mut self) {
+        if matches!(self, Self::NoteCreation(_)) {
+            *self = Self::None;
+        }
+    }
+
+    pub fn clear_lane_stroke(&mut self) {
+        if matches!(self, Self::LaneStroke(_)) {
+            *self = Self::None;
+        }
+    }
+}
 
 /// Editing tool (Logic's Tool menu / Cubase's tool buttons).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,94 +427,7 @@ pub struct CurveSegment {
     pub samples: Vec<(i64, f64)>,
 }
 
-/// Context-menu commands; `menu.rs` renders entries, `Editor::run_menu_action`
-/// executes them. All of them are real project or session edits.
-#[derive(Clone, Debug)]
-pub enum MenuAction {
-    Undo,
-    Redo,
-    Save,
-    SaveAs,
-    OpenProject,
-    ChooseExample,
-    OpenBuiltinExample(String),
-    ExampleCredits,
-    OpenAudition(PathBuf),
-    ExportProject,
-    Cut,
-    Copy,
-    /// Paste the note clipboard at the given tick (menu position or playhead).
-    Paste,
-    PasteAtTick(i64),
-    DeleteSelection,
-    SelectAll,
-    Duplicate,
-    EditLyric(NoteId),
-    AddNoteAt(i64, i32),
-    SetTool(Tool),
-    SetLaneTool(LaneTool),
-    CopyCurve,
-    PasteCurveAt(i64),
-    /// Append a master-bus insert: `format` is the plugin format tag.
-    AddMasterInsert { format: String, id: String },
-    AddTrack,
-    DeleteTrack(TrackId),
-    MuteTrack(TrackId),
-    SoloTrack(TrackId),
-    CycleColor(TrackId),
-    SeekTick(i64),
-    /// Insert-slot actions; `slot` = index inside the track's insert list.
-    AddInsert { track: TrackId, format: String, id: String },
-    BypassInsert { track: TrackId, slot: usize, expected_key: Option<verdant_plugins::InsertKey> },
-    RemoveInsert { track: TrackId, slot: usize, expected_key: Option<verdant_plugins::InsertKey> },
-    OpenInsertEditor { track: TrackId, slot: usize, expected_key: Option<verdant_plugins::InsertKey> },
-    /// Route another track's signal to an insert's sidechain (`None` = off).
-    SetSidechain { target: crate::devices::DeviceTarget, slot: usize, expected_key: Option<verdant_plugins::InsertKey>, source: Option<TrackId> },
-    AddInstrumentTrack,
-    /// Make a vocal track an instrument track or back.
-    MakeInstrumentTrack { track: TrackId, instrument: bool },
-    SetInstrumentPreset { track: TrackId, expected_key: verdant_plugins::InsertKey, preset: String },
-    SetHostedInstrument { track: TrackId, format: String, id: String },
-    UseBuiltinSynth { track: TrackId },
-    UseBuiltinOne { track: TrackId },
-    /// Set parameters of a track insert as one undo step.
-    SetInsertParams { track: TrackId, slot: usize, values: Vec<(String, f64)> },
-    /// The same atomic edit for either a track or the master-bus native editor.
-    SetDeviceParams { target: crate::devices::DeviceTarget, slot: usize, expected_key: Option<verdant_plugins::InsertKey>, values: Vec<(String, f64)> },
-    RescanPlugins,
-    /// Select an audio device by name (empty = system default, `None` text →
-    /// silent clock is never offered here; `--silent-audio` starts it).
-    ChooseDevice(String),
-    ReopenDevice,
-    SetGridTicks { snap: bool, ticks: i64 },
-    ToggleTrackAutomation(TrackId),
-    ToggleMasterAutomation,
-    SelectAutomationTarget { track: Option<TrackId>, target: verdant_domain::automation::AutomationTarget },
-    AutomationPointInterp { target: verdant_domain::automation::AutomationTarget, tick: i64, interpolation: verdant_domain::automation::Interpolation },
-    DeleteAutomationPoint { target: verdant_domain::automation::AutomationTarget, tick: i64 },
-    TogglePhonemeLane,
-    ToggleTempoLane,
-    SetTrackLanguage { track: TrackId, language: Option<String> },
-    GeneratedSelect {
-        id: crate::generated::controls::SelectId,
-        arg: crate::generated::controls::CommandArg,
-        option: &'static str,
-    },
-    ShowHistoryWindow,
-    ShowShortcutsWindow,
-    /// Switch the touch (tablet) layout on or off and remember the choice.
-    ToggleTouchLayout,
-    ShowDisclosuresWindow,
-    /// Open one of the toolbar menus (from the folded menu in narrow windows).
-    OpenMenu(TopMenu),
-    /// Show the left inspector (the selection's properties live there).
-    ShowProperties,
-    ToggleFollow,
-    ShowBottom(Bottom),
-    /// Run a toolbar command that is folded away in narrow windows.
-    Run(crate::generated::controls::CommandId),
-    Workflow(WorkflowAction),
-}
+// Unified command type lives in `crate::commands::AppCommand`.
 
 /// The toolbar's menus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,6 +443,7 @@ pub struct LaneStroke {
     pub note: Option<NoteId>,
     pub point: Option<verdant_domain::PointId>,
     pub roll: bool,
+    #[allow(dead_code)]
     pub origin_screen: (f64, f64),
     pub axis: Option<bool>,
     /// (absolute tick, value) samples in input order.
@@ -219,7 +466,9 @@ pub struct MixerDrag {
     pub header: TrackHeader,
     pub base: Revision,
     /// Pointer coordinate and control value (0…1) at the press.
+    #[allow(dead_code)]
     pub origin_pos: f64,
+    #[allow(dead_code)]
     pub origin_value: f64,
 }
 
@@ -228,7 +477,9 @@ pub struct MasterMixerDrag {
     pub control: MixerControl,
     pub settings: crate::mix::MasterBusSettings,
     pub base: Revision,
+    #[allow(dead_code)]
     pub origin_pos: f64,
+    #[allow(dead_code)]
     pub origin_value: f64,
 }
 
@@ -271,8 +522,8 @@ pub struct Editor {
     pub session: EditorSession,
     pub(crate) roll_capture: Option<crate::host_pointer::OwnedPointerCapture>,
     pub(crate) roll_surface: Option<crate::host_pointer::SurfaceToken>,
-    pub(crate) proto_pointer_contact: Option<std::rc::Weak<crate::proto_knob::Contact>>,
-    pub lyric: Option<LyricSession>,
+    pub(crate) proto_pointer_contact: Option<std::rc::Weak<crate::ui::knob::Contact>>,
+    pub interaction: ActiveInteraction,
     pub focus_roll: FocusHandle,
     pub focus_lyric: FocusHandle,
     pub focus_table: FocusHandle,
@@ -337,8 +588,6 @@ pub struct Editor {
     pub playback: crate::clock::PlaybackViews,
     pub static_view: gpui::Entity<crate::view::StaticEditor>,
     pub(crate) chrome: crate::view::ChromeViews,
-    pub(crate) compiled_roll: gpui::Entity<verdant_pitch_gesture_surface::PitchGestureSurface>,
-    pub(crate) compiled_pitch_move: crate::proto_roll::PitchMove,
 
     pub theme: Theme,
     pub tool: Tool,
@@ -355,9 +604,8 @@ pub struct Editor {
     pub window_chrome: crate::window_chrome::ChromeState,
     /// A press on an empty toolbar area that becomes a window move on drag.
     pub title_drag: bool,
-    /// A knob or curve handle being dragged in the device view.
-    pub device_drag: Option<crate::devices::DeviceDrag>,
     /// The EQ band shown in the device view's band strip.
+    #[allow(dead_code)]
     pub device_band: usize,
     /// The saved insert state each cached parameter list was read against.
     pub device_param_state: HashMap<verdant_plugins::InsertKey, String>,
@@ -367,8 +615,6 @@ pub struct Editor {
     pub param: Param,
     /// PIT lane vertical range, ± cents (VOCALOID PBS-like zoom).
     pub pit_range_cents: f64,
-    pub lane_stroke: Option<LaneStroke>,
-    pub mixer_drag: Option<MixerDrag>,
     /// Decayed peak meters per track and the master (UI-side ballistics).
     pub meters: Vec<(f32, f32)>,
     pub master_meter: (f32, f32),
@@ -384,8 +630,6 @@ pub struct Editor {
     /// Application preferences (loaded in main, flushed by the slow pump).
     pub prefs: crate::files::Prefs,
     pub(crate) prefs_dirty: bool,
-    /// Open context menu, if any.
-    pub menu: Option<crate::menu::OpenMenu>,
     /// Copied notes for paste (deep copies; ids regenerated on paste).
     pub note_clipboard: Vec<Note>,
     /// Copied lane samples for curve paste.
@@ -396,7 +640,7 @@ pub struct Editor {
     pub table_focus: crate::table::TableFocus,
     pub table_scroll: gpui::UniformListScrollHandle,
     pub point_scroll: gpui::UniformListScrollHandle,
-    pub numeric_preview: Option<(crate::generated::controls::NumericId, crate::generated::controls::CommandArg, f64)>,
+    pub numeric_preview: Option<(crate::commands::NumericId, crate::commands::CommandArg, f64)>,
     /// Plugin host client and live insert state per track.
     pub plugins: Option<Arc<verdant_plugins::PluginClient>>,
     pub(crate) insert_runtime: plugin_ui::InsertRuntime,
@@ -414,16 +658,11 @@ pub struct Editor {
     /// Which master slot's parameter panel is open.
     pub master_insert_panel: Option<usize>,
     pub export_busy: bool,
-    pub text_prompt: Option<TextPrompt>,
-    pub modal_dialog: Option<crate::dialogs::ModalDialog>,
     pub focus_dialog: FocusHandle,
     pub layout: crate::ui_controls::LayoutPrefs,
     pub automation_ui: crate::automation_lane::AutomationUiState,
-    pub master_drag: Option<MasterMixerDrag>,
     pub selected_part: std::option::Option<std::string::String>,
     pub point_selection: std::collections::BTreeSet<(NoteId, verdant_domain::PointId)>,
-    pub note_creation: Option<workflow::NoteCreation>,
-    pub arrange_drag: Option<crate::arrange::RegionDrag>,
     pub export_options: crate::export::ExportOptions,
     pub integrations: integrations::IntegrationState,
     shut_down: bool,
@@ -466,8 +705,8 @@ impl Editor {
         let focus_table = cx.focus_handle();
         let focus_devices = cx.focus_handle();
         cx.on_blur(&focus_roll, window, |this: &mut Self, window, cx| {
-            if this.session.pointer_owner().is_some() || this.note_creation.is_some()
-                || this.lane_stroke.as_ref().is_some_and(|stroke| stroke.roll)
+            if this.session.pointer_owner().is_some() || this.interaction.note_creation().is_some()
+                || this.interaction.lane_stroke().is_some_and(|stroke| stroke.roll)
                 || crate::roll::has_note_mod_drag(cx.entity_id(), cx) {
                 this.cancel_edits(verdant_session::CancelReason::FocusLost, window, cx);
             }
@@ -501,7 +740,6 @@ impl Editor {
         let chrome = crate::view::ChromeViews::new(cx.weak_entity(), cx);
         let owner = cx.weak_entity();
         let static_view = cx.new(|cx| crate::view::StaticEditor::new(owner, cx));
-        let (compiled_roll, compiled_pitch_move) = crate::proto_roll::mount(cx.weak_entity(), window, cx);
         cx.observe_window_bounds(window, |ed, window, _| {
             crate::files::capture_bounds(&mut ed.prefs, window);
             ed.prefs_dirty = true;
@@ -535,7 +773,7 @@ impl Editor {
             roll_capture: None,
             roll_surface: None,
             proto_pointer_contact: None,
-            lyric: None,
+            interaction: ActiveInteraction::None,
             focus_roll,
             focus_lyric,
             focus_table,
@@ -586,8 +824,6 @@ impl Editor {
             playback,
             static_view,
             chrome,
-            compiled_roll,
-            compiled_pitch_move,
             theme: Theme::resolve(window.appearance(), None, &opts.prefs),
             tool: Tool::Pointer,
             lane_tool: LaneTool::default(),
@@ -600,15 +836,12 @@ impl Editor {
                 .unwrap_or_else(|| std::env::var("VERDANT_TOUCH").is_ok_and(|v| v == "1")),
             window_chrome: Default::default(),
             title_drag: false,
-            device_drag: None,
             device_band: 2,
             device_param_state: HashMap::new(),
             device_anim: HashMap::new(),
             native_plugin_windows: HashMap::new(),
             param: Param::Pit,
             pit_range_cents: 200.0,
-            lane_stroke: None,
-            mixer_drag: None,
             meters: Vec::new(),
             master_meter: (0.0, 0.0),
             arrange,
@@ -618,7 +851,6 @@ impl Editor {
             appearance_override: None,
             prefs: opts.prefs,
             prefs_dirty: false,
-            menu: None,
             note_clipboard: Vec::new(),
             curve_clipboard: None,
             table_cursor: 0,
@@ -641,16 +873,11 @@ impl Editor {
             master_inserts: Vec::new(),
             master_insert_panel: None,
             export_busy: false,
-            text_prompt: None,
-            modal_dialog: None,
             focus_dialog: cx.focus_handle(),
             layout,
             automation_ui: crate::automation_lane::AutomationUiState::default(),
-            master_drag: None,
             selected_part: None,
             point_selection: Default::default(),
-            note_creation: None,
-            arrange_drag: None,
             export_options: crate::export::ExportOptions::default(),
             integrations: integrations::IntegrationState::default(),
             shut_down: false,
@@ -783,10 +1010,12 @@ impl Editor {
         self.project().tracks.iter().position(|t| &t.id == id)
     }
 
+    #[allow(dead_code)]
     pub fn plan_for(&self, id: &TrackId) -> Option<&PhrasePlan> {
         self.plans.iter().find(|p| &p.track == id)
     }
 
+    #[allow(dead_code)]
     pub fn active_plan(&self) -> Option<&PhrasePlan> {
         self.plan_for(&self.session.track)
     }
@@ -823,11 +1052,62 @@ impl Editor {
         }
     }
 
+    pub(crate) fn is_modal_active(&self) -> bool {
+        self.interaction.is_modal()
+    }
+
+    pub(crate) fn is_other_pointer_active(&self) -> bool {
+        self.has_proto_pointer_contact()
+            || !self.interaction.allows_surface_start()
+            || self.session.pointer_owner().is_some()
+    }
+
+    pub(crate) fn allows_device_input(&self) -> bool {
+        self.session.pointer_owner().is_none() && self.interaction.allows_device_input()
+    }
+
+    pub(crate) fn allows_scalar_edit(&self, _mixer_preview: bool) -> bool {
+        self.session.pointer_owner().is_none()
+            && !matches!(
+                self.interaction,
+                ActiveInteraction::Menu(_) | ActiveInteraction::TextPrompt(_)
+            )
+    }
+
+    pub(crate) fn allows_control_start(&self) -> bool {
+        self.session.pointer_owner().is_none()
+            && !self.interaction.is_drag()
+            && !matches!(
+                self.interaction,
+                ActiveInteraction::Menu(_) | ActiveInteraction::TextPrompt(_)
+            )
+            && !self.has_proto_pointer_contact()
+    }
+
+    pub(crate) fn active_modal_discriminant(&self) -> Option<std::mem::Discriminant<crate::dialogs::ModalDialog>> {
+        self.interaction.modal().map(std::mem::discriminant)
+    }
+
+    pub(crate) fn has_control_contact(&self) -> bool {
+        self.active_control_contact().is_some()
+    }
+
+    pub(crate) fn active_control_contact(&self) -> Option<std::rc::Rc<crate::ui::knob::Contact>> {
+        self.proto_pointer_contact
+            .as_ref()
+            .and_then(std::rc::Weak::upgrade)
+            .filter(|contact| contact.is_active())
+    }
+
+    pub(crate) fn set_control_contact(&mut self, contact: &std::rc::Rc<crate::ui::knob::Contact>) {
+        self.proto_pointer_contact = Some(std::rc::Rc::downgrade(contact));
+    }
+
     /// These controls retain previews outside the session gesture machine.
     pub(crate) fn has_control_drag(&self, cx: &Context<Self>) -> bool {
-        self.master_drag.is_some()
+        self.interaction.master_drag().is_some()
             || self.numeric_preview.is_some()
-            || self.device_drag.is_some()
+            || self.interaction.device_drag().is_some()
             || crate::ui_controls::has_numeric_scrub(cx.entity().entity_id(), cx)
             || crate::roll::has_extra_drag(cx.entity().entity_id(), cx)
     }
@@ -843,7 +1123,7 @@ impl Editor {
     }
 
     fn cancel_legacy_control_drags(&mut self, cx: &mut Context<Self>) {
-        self.master_drag = None;
+        let _ = self.interaction.take_master_drag();
         self.numeric_preview = None;
         let editor = cx.entity().entity_id();
         crate::ui_controls::cancel_numeric_scrub(editor, cx);
@@ -864,17 +1144,14 @@ impl Editor {
         if self.table_anchor.as_ref().is_some_and(|id| !self.index.contains(id)) {
             self.table_anchor = None;
         }
-        if self.lyric.as_ref().is_some_and(|l| l.track != self.session.track || !self.index.contains(&l.note_id)) {
-            self.lyric = None;
+        if self.interaction.lyric().is_some_and(|l| l.track != self.session.track || !self.index.contains(&l.note_id)) {
+            let _ = self.interaction.take_lyric();
             self.lyric_line = None;
             self.lyric_bounds = None;
         }
         self.sync_table_cursor();
         self.cancel_control_drags(cx);
-        self.note_creation = None;
-        self.arrange_drag = None;
-        self.lane_stroke = None;
-        self.mixer_drag = None;
+        self.interaction.clear_drag();
         for f in fx {
             match f {
                 Effect::Notice(n) => self.notice(n),
@@ -885,7 +1162,7 @@ impl Editor {
         // Pencil/touch-pitch previews have the same native capture executor,
         // even though their domain geometry is intentionally not a planner.
         self.release_roll_capture_deferred(cx);
-        self.compiled_pitch_move.cancel_deferred(cx);
+        crate::ui::gesture_surface::cancel_from_editor_deferred(cx.entity_id(), cx);
         self.prepare_insert_topology(cx);
         self.sync_mixer();
         // Invalidate the old timeline before insert restoration can prepare a
@@ -945,7 +1222,7 @@ impl Editor {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if self.lyric.is_some() {
+        if self.interaction.lyric().is_some() {
             return;
         }
         self.cancel_control_drags(cx);
@@ -967,7 +1244,7 @@ impl Editor {
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
-        if self.lyric.is_some() {
+        if self.interaction.lyric().is_some() {
             return;
         }
         self.cancel_control_drags(cx);
@@ -1174,7 +1451,7 @@ impl Editor {
 
     fn finish_project_opened(&mut self, report: verdant_domain::RecoveryReport, window: &mut Window, cx: &mut Context<Self>) {
         self.document_generation = self.document_generation.wrapping_add(1);
-        self.menu = None;
+        self.interaction = ActiveInteraction::None;
         self.device_anim.clear();
         let windows: Vec<_> = self.native_plugin_windows.drain().map(|(_, handle)| handle).collect();
         cx.defer(move |cx| {
@@ -1201,19 +1478,13 @@ impl Editor {
         self.phrase_pcm = project_audio::PhrasePcmCache::default();
         self.cache_restore_gen += 1;
         self.cache_restoring = false;
-        self.text_prompt = None;
-        self.modal_dialog = None;
         self.automation_ui = crate::automation_lane::AutomationUiState::default();
-        self.master_drag = None;
         self.selected_part = None;
         self.point_selection.clear();
-        self.note_creation = None;
-        self.arrange_drag = None;
         self.cancel_midi_recording("工程切换，MIDI 录音已取消");
         self.integrations.selected_clip=None;let clipboard=self.integrations.audio_edit.clipboard.take();self.integrations.audio_edit=Default::default();self.integrations.audio_edit.clipboard=clipboard;self.integrations.timeline_preparation=Default::default();self.integrations.media_ready=false;self.integrations.media_previews.clear();self.integrations.media_save_generation=self.integrations.media_save_generation.wrapping_add(1);
         self.project_path = crate::demos::save_destination(self.persistence.project(), Some(self.persistence.project_path()),
             &crate::files::state_dir().join("documents"));
-        self.lyric = None;
         self.session = EditorSession::new(track);
         let quarter_ticks = self.project().ppq;
         self.session.viewport.set_quarter_ticks(quarter_ticks);
@@ -1533,52 +1804,109 @@ impl Editor {
     // ---- context menu dispatch ------------------------------------------------
 
     /// Every menu entry resolves here; all actions are real callbacks.
-    pub fn run_menu_action(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+    /// Unified GPUI action dispatcher for the application root.
+    pub fn on_app_command(&mut self, command: &crate::commands::AppCommand, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_command(command.clone(), window, cx);
+    }
+
+    pub fn run_command(&mut self, action: crate::commands::AppCommand, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::commands::{AppCommand as C, SelectTarget as _};
+        let active_tick = || self.tempo().tick_at(self.playhead_seconds()) as i64;
+        let snapped_tick = || self.session.snap.snap(self.tempo().tick_at(self.playhead_seconds())).max(0);
         match action {
-            MenuAction::Undo => self.undo(cx),
-            MenuAction::Redo => self.redo(cx),
-            MenuAction::Save => self.save(window, cx),
-            MenuAction::SaveAs => crate::files::save_as_dialog(self, window, cx),
-            MenuAction::OpenProject => crate::files::open_project_dialog(self, window, cx),
-            MenuAction::ChooseExample => self.audition_picker(window, cx),
-            MenuAction::OpenBuiltinExample(id) => self.open_builtin_example(&id, window, cx),
-            MenuAction::ExampleCredits => {
+            C::NewProject => {
+                if let Err(error) = self.new_document(window, cx) {
+                    self.notice(error);
+                }
+            }
+            C::OpenProject => crate::files::open_project_dialog(self, window, cx),
+            C::FileMenu => self.file_menu(window, cx),
+            C::RecentProjects => self.recent_menu(false, window, cx),
+            C::RecoverProjects => self.recent_menu(true, window, cx),
+            C::RevertProject => {
+                if let Err(error) = self.revert_document(window, cx) {
+                    self.notice(error);
+                }
+            }
+            C::OpenRecent(path) => self.open_project_path(path, window, cx),
+            C::Save => self.save(window, cx),
+            C::SaveAs => crate::files::save_as_dialog(self, window, cx),
+            C::ExportProject => crate::files::export_dialog(self, window, cx),
+            C::ExportAudio => crate::files::export_audio_dialog(self, window, cx),
+            C::ExportSettings => self.export_settings_menu(window, cx),
+            C::ExportSetting(setting) => self.apply_export_setting(setting, window, cx),
+            C::ImportScore(format) => self.run_file_action(crate::menu::FileAction::Import(format), window, cx),
+            C::ExportScore(format) => self.run_file_action(crate::menu::FileAction::Export(format), window, cx),
+            C::ChooseExample | C::AuditionProjects => self.audition_picker(window, cx),
+            C::OpenBuiltinExample(id) => self.open_builtin_example(&id, window, cx),
+            C::ExampleCredits => {
                 if let Some(detail) = crate::demos::credit_text(self.project()) {
                     let response = window.prompt(gpui::PromptLevel::Info, "示例署名与来源", Some(&detail), &["关闭"], cx);
                     cx.spawn(async move |_, _| { let _ = response.await; }).detach();
-                } else { self.notice("当前工程没有内建示例的署名记录"); }
+                } else {
+                    self.notice("当前工程没有内建示例的署名记录");
+                }
             }
-            MenuAction::OpenAudition(path) => {
-                if crate::files::is_native_project_path(&path) { self.open_project_path(path, window, cx); }
-                else { self.import_project_path(path, window, cx); }
+            C::OpenAudition(path) => {
+                if crate::files::is_native_project_path(&path) {
+                    self.open_project_path(path, window, cx);
+                } else {
+                    self.import_project_path(path, window, cx);
+                }
             }
-            MenuAction::ExportProject => crate::files::export_dialog(self, window, cx),
-            action @ (MenuAction::Cut | MenuAction::Copy | MenuAction::Paste | MenuAction::DeleteSelection | MenuAction::SelectAll | MenuAction::Duplicate) if self.focus_arrange.contains_focused(window, cx) => {
+            C::ShowHistory => self.show_history_panel(window, cx),
+            C::ShowShortcuts => crate::shortcuts::open(cx),
+            C::ShowDisclosures => crate::disclosures::open(cx),
+            C::Quit => {
+                if self.shutdown(cx) {
+                    cx.quit();
+                }
+            }
+            C::Undo => self.undo(cx),
+            C::Redo => self.redo(cx),
+            cmd @ (C::Cut | C::Copy | C::Paste | C::DeleteSelection | C::SelectAll | C::Duplicate)
+                if self.focus_arrange.contains_focused(window, cx) =>
+            {
                 use integrations::audio_edit_ui::AudioUiAction as A;
-                let action=match action{MenuAction::Cut=>A::Cut,MenuAction::Copy=>A::Copy,MenuAction::Paste=>A::Paste,MenuAction::DeleteSelection=>A::Delete,MenuAction::SelectAll=>A::SelectAll,_=>A::Duplicate};
-                if let Err(error)=self.run_audio_ui(action,window,cx){self.notice(error);cx.notify();}
+                let action = match cmd {
+                    C::Cut => A::Cut,
+                    C::Copy => A::Copy,
+                    C::Paste => A::Paste,
+                    C::DeleteSelection => A::Delete,
+                    C::SelectAll => A::SelectAll,
+                    _ => A::Duplicate,
+                };
+                if let Err(error) = self.run_audio_ui(action, window, cx) {
+                    self.notice(error);
+                    cx.notify();
+                }
             }
-            MenuAction::Cut => self.cut_notes(window, cx),
-            MenuAction::Copy => self.copy_notes(cx),
-            MenuAction::Paste => {
-                let t = self.tempo().tick_at(self.playhead_seconds()) as i64;
-                self.paste_notes_at(t, cx)
-            }
-            MenuAction::PasteAtTick(t) => self.paste_notes_at(t, cx),
-            MenuAction::DeleteSelection => {
+            C::Cut => self.cut_notes(window, cx),
+            C::Copy => self.copy_notes(cx),
+            C::Paste => self.paste_notes_at(active_tick(), cx),
+            C::PasteAtTick(t) => self.paste_notes_at(t, cx),
+            C::Duplicate => self.duplicate_selection(window, cx),
+            C::DeleteSelection => {
                 let p = self.store().snapshot();
                 let fx = self.session.delete_selection(&p, self.revision());
                 self.apply_effects(fx, window, cx);
             }
-            MenuAction::SelectAll => {
+            C::SelectAll => {
                 let p = self.store().snapshot();
                 self.session.select_all(&p);
-                cx.notify();
             }
-            MenuAction::Duplicate => self.duplicate_selection(window, cx),
-            MenuAction::EditLyric(id) => self.begin_lyric(id, window, cx),
-            MenuAction::AddNoteAt(tick, midi) => {
-                let n = Note::new(self.session.snap.floor(tick as f64).max(0), self.session.default_note_ticks, midi.clamp(0, 127));
+            C::EditLyric(id) => self.begin_lyric(id, window, cx),
+            C::EditSelectedLyric => {
+                if let Some(id) = self.session.selection.iter().next().cloned() {
+                    self.begin_lyric(id, window, cx);
+                }
+            }
+            C::AddNoteAt(tick, midi) => {
+                let n = Note::new(
+                    self.session.snap.floor(tick as f64).max(0),
+                    self.session.default_note_ticks,
+                    midi.clamp(0, 127),
+                );
                 let id = n.id.clone();
                 let track = self.session.track.clone();
                 if self.commit(
@@ -1590,74 +1918,282 @@ impl Editor {
                     self.begin_lyric(id, window, cx);
                 }
             }
-            MenuAction::SetTool(tool) => {
-                self.tool = tool;
-                cx.notify();
+            C::SplitNotes => {
+                let t = snapped_tick();
+                self.run_split(t, cx);
             }
-            MenuAction::SetLaneTool(tool) => {
+            C::SplitAt(tick) => self.run_split(tick, cx),
+            C::JoinNotes => self.run_join(cx),
+            C::QuantizeNotes => self.run_quantize(cx),
+            C::CloseGaps => self.run_cleanup(false, cx),
+            C::RemoveOverlaps => self.run_cleanup(true, cx),
+            C::MuteNotes => self.run_mute_notes(cx),
+            C::BatchLyrics(character) => self.run_batch_lyrics(character, window, cx),
+            C::ShiftLyrics(right) => {
+                if let Err(error) = self.shift_lyrics(right, cx) {
+                    self.notice(error);
+                }
+            }
+            C::ContinueSyllable => {
+                if let Err(error) = self.continue_syllable(cx) {
+                    self.notice(error);
+                }
+            }
+            C::VibratoShape | C::OpenVibratoDialog => self.open_vibrato_dialog(window, cx),
+            C::ToggleVibrato => {
+                let on = self.selected_notes().first().is_some_and(|n| n.vibrato.is_some());
+                self.set_vibrato(if on { None } else { Some(Vibrato::DEFAULT) }, cx);
+            }
+            C::SetVowel(v) => self.set_vowel(v, cx),
+            C::SetTrackLanguage { track, language } => self.set_track_language(&track, language, cx),
+            C::NudgeLeft => self.nudge_notes(-self.session.snap.grid_ticks.max(1), 0, window, cx),
+            C::NudgeRight => self.nudge_notes(self.session.snap.grid_ticks.max(1), 0, window, cx),
+            C::NudgeUp => self.nudge_notes(0, 1, window, cx),
+            C::NudgeDown => self.nudge_notes(0, -1, window, cx),
+            C::NudgeLeftBar => self.nudge_notes(self.bar_nudge_delta(false), 0, window, cx),
+            C::NudgeRightBar => self.nudge_notes(self.bar_nudge_delta(true), 0, window, cx),
+            C::NudgeUpOctave => self.nudge_notes(0, 12, window, cx),
+            C::NudgeDownOctave => self.nudge_notes(0, -12, window, cx),
+            C::SelectPrev => {
+                let project = self.store().snapshot();
+                self.session.step_selection(&project, false);
+            }
+            C::SelectNext => {
+                let project = self.store().snapshot();
+                self.session.step_selection(&project, true);
+            }
+            C::Escape => {
+                if let Some(contact) = self.active_control_contact()
+                    && !self.is_modal_active()
+                {
+                    self.proto_pointer_contact = None;
+                    self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
+                    window.defer(cx, move |w, cx| {
+                        contact.cancel_in_window(w, cx);
+                    });
+                    return;
+                }
+                if self.interaction.menu().is_some() {
+                    self.close_menu(window, cx);
+                } else if self.interaction.modal().is_some() {
+                    self.close_modal_dialog(false, window, cx);
+                } else if self.session.gesture.is_some()
+                    || self.interaction.is_drag()
+                    || self.has_control_drag(cx)
+                    || crate::ruler_navigation::is_active(cx.entity_id(), cx)
+                {
+                    self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
+                } else {
+                    self.session.selection.clear();
+                }
+            }
+            C::SetTool(tool) => self.tool = tool,
+            C::SetLaneTool(tool) => {
+                if matches!(self.interaction, ActiveInteraction::LaneStroke(_)) {
+                    self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
+                }
                 self.lane_tool = tool;
-                cx.notify();
             }
-            MenuAction::CopyCurve => self.copy_curve(cx),
-            MenuAction::PasteCurveAt(t) => self.paste_curve_at(t, cx),
-            MenuAction::AddTrack => self.add_track(cx),
-            MenuAction::DeleteTrack(id) => self.delete_track(id, cx),
-            MenuAction::MuteTrack(id) => self.toggle_mute(&id, cx),
-            MenuAction::SoloTrack(id) => self.toggle_solo(&id, cx),
-            MenuAction::CycleColor(id) => self.cycle_color(&id, cx),
-            MenuAction::SeekTick(t) => {
-                self.seek_tick(t as f64);
-                cx.notify();
+            C::CopyCurve => self.copy_curve(cx),
+            C::PasteCurve => self.paste_curve_at(active_tick(), cx),
+            C::PasteCurveAt(t) => self.paste_curve_at(t, cx),
+            C::SelectPoints => {
+                self.point_selection = self
+                    .selected_notes()
+                    .iter()
+                    .flat_map(|n| self.param.point_samples(n).into_iter().map(|(id, _, _)| (n.id.clone(), id)))
+                    .collect();
             }
-            MenuAction::AddInsert { track, format, id } => self.add_insert(&track, &format, &id, cx),
-            MenuAction::BypassInsert { track, slot, expected_key } => {
-                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) { self.toggle_insert_bypass(&track, slot, cx); }
+            C::ClearPoints => self.point_selection.clear(),
+            C::TransformPoints | C::OpenTransformPoints => self.open_transform_points_dialog(window, cx),
+            C::OpenScaleDialog => self.open_scale_dialog(window, cx),
+            C::SetInterpolation(mode) => {
+                let mut notes = self.selected_notes();
+                for n in &mut notes {
+                    n.curves.set_interpolation(self.param.short(), mode);
+                }
+                self.replace_selected_notes("曲线插值", notes, cx);
             }
-            MenuAction::RemoveInsert { track, slot, expected_key } => {
-                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) { self.remove_insert(&track, slot, cx); }
+            C::TogglePhonemeLane => {
+                self.layout.show_phoneme_lane = !self.layout.show_phoneme_lane;
+                self.layout.store(&mut self.prefs);
+                self.prefs_dirty = true;
             }
-            MenuAction::OpenInsertEditor { track, slot, expected_key } => {
-                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) { self.open_insert_editor(&track, slot, cx); }
+            C::ToggleTempoLane => {
+                self.layout.show_tempo_lane = !self.layout.show_tempo_lane;
+                self.layout.store(&mut self.prefs);
+                self.prefs_dirty = true;
             }
-            MenuAction::SetSidechain { target, slot, expected_key, source } => {
-                if expected_key.is_none_or(|key| self.device_target_matches(&target, slot, key)) {
-                    self.set_device_sidechain(target, slot, source, cx);
+            C::ToggleOtherTracks => self.integrations.other_tracks = !self.integrations.other_tracks,
+            C::ToggleThreeLanes => self.add_lane(None, cx),
+            C::ToggleF0Overlay => self.show_f0 = !self.show_f0,
+            C::ResetPhonemeDurations(id) => self.reset_phoneme_durations(&id, cx),
+            C::TogglePhonemeApproximation(id) => self.toggle_phoneme_approximation(&id, cx),
+            C::TogglePhonemeTiming => {
+                let settings = if self.project().render_preferences.phoneme_timing.is_some() {
+                    None
+                } else {
+                    Some(verdant_domain::PhonemeTimingSettings::vowel_anchor_v1())
+                };
+                self.commit(self.revision(), CommandBatch::single("元音对拍", Command::SetPhonemeTiming { settings }), cx);
+            }
+            C::ToggleOutputTransients => {
+                let settings = if self.project().render_preferences.output_transients.is_some() {
+                    None
+                } else {
+                    Some(verdant_domain::OutputTransientsSettings::phoneme_output_envelope_v1())
+                };
+                self.commit(self.revision(), CommandBatch::single("最终辅音约束", Command::SetOutputTransients { settings }), cx);
+            }
+            C::CreatePart => self.run_part_op(workflow::PartOp::Create, window, cx),
+            C::CreatePartAt(track, tick) => crate::arrange::create_part_at(self, &track, tick as f64, window, cx),
+            C::SelectPart(id) => self.run_part_op(workflow::PartOp::Select(id), window, cx),
+            C::RenamePart => self.run_part_op(workflow::PartOp::Rename, window, cx),
+            C::MovePart => self.run_part_op(workflow::PartOp::Move, window, cx),
+            C::TrimPart => self.run_part_op(workflow::PartOp::Trim, window, cx),
+            C::SplitPart(tick) => self.run_part_op(workflow::PartOp::Split(tick.unwrap_or_else(snapped_tick)), window, cx),
+            C::JoinPart => self.run_part_op(workflow::PartOp::Join, window, cx),
+            C::DissolvePart => self.run_part_op(workflow::PartOp::Dissolve, window, cx),
+            C::DuplicatePart(linked) => self.run_part_op(workflow::PartOp::Duplicate(linked), window, cx),
+            C::UnlinkPart => self.run_part_op(workflow::PartOp::Unlink, window, cx),
+            C::MutePart => self.run_part_op(workflow::PartOp::Mute, window, cx),
+            C::DeletePart => self.run_part_op(workflow::PartOp::Delete, window, cx),
+            C::TogglePlay => self.toggle_play(cx),
+            C::Stop => self.stop(cx),
+            C::GoToStart => self.seek_tick(0.0),
+            C::SeekTick(t) => self.seek_tick(t as f64),
+            C::BackBar => {
+                let tick = self.tempo().tick_at(self.playhead_seconds());
+                let target = crate::clock::bar_navigation_tick(&self.meter(), tick, false);
+                self.seek_tick(target as f64);
+            }
+            C::ForwardBar => {
+                let tick = self.tempo().tick_at(self.playhead_seconds());
+                let target = crate::clock::bar_navigation_tick(&self.meter(), tick, true);
+                self.seek_tick(target as f64);
+            }
+            C::RepeatSelection => self.run_repeat_selection(cx),
+            C::ToggleLoop => {
+                let anchor = self.playback_settings().loop_start.max(0);
+                let length = self.meter().bar_ticks_at(anchor);
+                self.edit_playback("循环播放", cx, |s| {
+                    if s.loop_end <= s.loop_start {
+                        s.loop_end = s.loop_start + length;
+                    }
+                    s.looping = !s.looping;
+                });
+            }
+            C::LoopStart(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                self.edit_playback("循环起点", cx, |s| {
+                    s.loop_start = t;
+                    if s.loop_end <= t {
+                        s.loop_end = t + 1;
+                    }
+                });
+            }
+            C::LoopEnd(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                self.edit_playback("循环终点", cx, |s| s.loop_end = t);
+            }
+            C::ToggleMetronome => self.edit_playback("节拍器", cx, |s| s.metronome = !s.metronome),
+            C::SetCountIn(bars) => self.edit_playback("预备拍", cx, |s| s.count_in_bars = bars),
+            C::ToggleExportClick => self.edit_playback("导出节拍器", cx, |s| s.export_click = !s.export_click),
+            C::TempoUp => self.nudge_tempo(1.0, cx),
+            C::TempoDown => self.nudge_tempo(-1.0, cx),
+            C::EditTempo(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                let bpm = self.tempo().bpm_at(t);
+                self.prompt_text(format!("tick {t} 的速度（BPM）"), PromptPurpose::Tempo(t), &format!("{bpm}"), window, cx);
+            }
+            C::DeleteTempo(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                self.commit(self.revision(), CommandBatch::single("删除速度事件", Command::SetTempoEvent { tick: t, micro_bpm: None }), cx);
+            }
+            C::EditMeter(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                let m = self.meter();
+                let sig = m.signature_at(t);
+                self.prompt_text(format!("tick {t} 的拍号（例如 3/4）"), PromptPurpose::Meter(t), &format!("{}/{}", sig.numerator, sig.denominator), window, cx);
+            }
+            C::DeleteMeter(tick) => {
+                let t = tick.unwrap_or_else(snapped_tick);
+                self.commit(self.revision(), CommandBatch::single("删除拍号事件", Command::SetTimeSignatureEvent { tick: t, numerator: None, denominator: 4 }), cx);
+            }
+            C::GoToBar => self.prompt_text("跳转到小节（从 1 开始）", PromptPurpose::GoToBar, "", window, cx),
+            C::SetGridTicks { snap, ticks } => {
+                if snap {
+                    self.session.snap.grid_ticks = ticks.max(0);
+                } else {
+                    self.session.default_note_ticks = ticks.max(1);
                 }
             }
-            MenuAction::SetInsertParams { track, slot, values } => self.set_track_insert_params(track, slot, values, cx),
-            MenuAction::SetDeviceParams { target, slot, expected_key, values } => {
-                if expected_key.is_none_or(|key| self.device_target_matches(&target, slot, key)) {
-                    self.set_device_params(target, slot, values, cx);
+            C::GridFiner => {
+                self.session.snap.grid_ticks = (self.session.snap.grid_ticks / 2).max((self.project().ppq / 32).max(1));
+            }
+            C::GridCoarser => {
+                self.session.snap.grid_ticks = (self.session.snap.grid_ticks * 2).min(self.meter().bar_ticks_at(self.tempo_event_tick()));
+            }
+            C::ToggleInspector => self.toggle_properties_panel(cx),
+            C::ShowProperties => self.open_right_dock(crate::ui_controls::RightDockTab::VoiceTimbre, cx),
+            C::ToggleRightDock => self.toggle_right_dock(cx),
+            C::ShowBottom(bottom) => self.show_bottom(bottom, window, cx),
+            C::ToggleFollow => crate::clock::toggle_follow(self, cx),
+            C::ToggleTouchLayout => {
+                self.touch_ui = !self.touch_ui;
+                self.prefs.extra.insert("touch_layout".into(), serde_json::Value::Bool(self.touch_ui));
+                self.prefs_dirty = true;
+            }
+            C::OpenMenu(menu) => self.open_top_menu(menu, window.mouse_position(), window, cx),
+            C::ZoomIn => crate::ui::gesture_surface::zoom(self, false, true, window, cx),
+            C::ZoomOut => crate::ui::gesture_surface::zoom(self, false, false, window, cx),
+            C::FitView => self.fit_view(),
+            C::FitArrange => self.fit_arrange(),
+            C::SetSelect { id, arg, option } => self.set_select(id, arg, option, window, cx),
+            C::AddTrack => self.add_track(cx),
+            C::AddInstrumentTrack => self.add_instrument_track(cx),
+            C::DeleteTrack(id) => self.delete_track(id.unwrap_or_else(|| self.session.track.clone()), cx),
+            C::RenameTrack(id) => {
+                let id = id.unwrap_or_else(|| self.session.track.clone());
+                if let Some(name) = self.project().track(&id).map(|t| t.name.clone()) {
+                    self.prompt_text("轨道名称", PromptPurpose::RenameTrack(id), &name, window, cx);
+                } else {
+                    self.notice("轨道已不存在");
                 }
             }
-            MenuAction::AddInstrumentTrack => self.add_instrument_track(cx),
-            MenuAction::MakeInstrumentTrack { track, instrument } => self.make_instrument_track(&track, instrument, cx),
-            MenuAction::SetInstrumentPreset { track, expected_key, preset } => {
-                if self.device_target_matches(&crate::devices::DeviceTarget::Track(track.clone()), crate::instrument::INSTRUMENT_SLOT, expected_key) {
-                    self.set_instrument_preset(&track, &preset, cx);
+            C::MoveTrack(id, direction) => {
+                let id = id.unwrap_or_else(|| self.session.track.clone());
+                if let Some(index) = self.track_index(&id) {
+                    let dest = (index as isize + direction).clamp(0, self.project().tracks.len() as isize - 1) as usize;
+                    self.commit(self.revision(), CommandBatch::single("调整轨道顺序", Command::MoveTrack { track: id, index: dest }), cx);
+                } else {
+                    self.notice("轨道已不存在");
                 }
             }
-            MenuAction::SetHostedInstrument { track, format, id } => self.set_hosted_instrument(&track, &format, &id, cx),
-            MenuAction::UseBuiltinSynth { track } => self.use_builtin_synth(&track, cx),
-            MenuAction::UseBuiltinOne { track } => self.use_builtin_one(&track, cx),
-            MenuAction::RescanPlugins => self.rescan_plugins(cx),
-            MenuAction::AddMasterInsert { format, id } => self.add_master_insert(&format, &id, cx),
-            MenuAction::ChooseDevice(name) => self.choose_device(&name),
-            MenuAction::ReopenDevice => { let selected = self.prefs.device.clone().unwrap_or_default(); self.choose_device(&selected); },
-            MenuAction::SetGridTicks { snap, ticks } => {
-                if snap { self.session.snap.grid_ticks = ticks.max(0); }
-                else { self.session.default_note_ticks = ticks.max(1); }
-                cx.notify();
+            C::DuplicateTrack(id) => {
+                let id = id.unwrap_or_else(|| self.session.track.clone());
+                if let Err(error) = self.duplicate_track(&id, cx) {
+                    self.notice(error);
+                }
             }
-            MenuAction::ToggleTrackAutomation(track) => {
+            C::MuteTrack(id) => {
+                let id = id.unwrap_or_else(|| self.session.track.clone());
+                self.toggle_mute(&id, cx);
+            }
+            C::SoloTrack(id) => {
+                let id = id.unwrap_or_else(|| self.session.track.clone());
+                self.toggle_solo(&id, cx);
+            }
+            C::CycleColor(id) => self.cycle_color(&id, cx),
+            C::PrevTrack => self.step_track(-1, cx),
+            C::NextTrack => self.step_track(1, cx),
+            C::MakeInstrumentTrack { track, instrument } => self.make_instrument_track(&track, instrument, cx),
+            C::ToggleTrackAutomation(track) => {
                 self.automation_ui.toggle_track(&track);
-                cx.notify();
             }
-            MenuAction::ToggleMasterAutomation => {
-                self.automation_ui.show_master = !self.automation_ui.show_master;
-                cx.notify();
-            }
-            MenuAction::SelectAutomationTarget { track, target } => {
+            C::ToggleMasterMute => self.edit_master_bus("主总线静音", cx, |m| m.muted = !m.muted),
+            C::ToggleMasterAutomation => self.automation_ui.show_master = !self.automation_ui.show_master,
+            C::SelectAutomationTarget { track, target } => {
                 if let Some(tid) = track {
                     self.automation_ui.selected_targets.insert(tid.clone(), target);
                     self.automation_ui.expanded_tracks.insert(tid);
@@ -1665,72 +2201,134 @@ impl Editor {
                     self.automation_ui.master_target = Some(target);
                     self.automation_ui.show_master = true;
                 }
-                cx.notify();
             }
-            MenuAction::AutomationPointInterp { target, tick, interpolation } => {
+            C::AutomationPointInterp { target, tick, interpolation } => {
                 self.set_automation_point_interp(target, tick, interpolation, cx);
             }
-            MenuAction::DeleteAutomationPoint { target, tick } => {
-                self.delete_automation_point(target, tick, cx);
+            C::DeleteAutomationPoint { target, tick } => self.delete_automation_point(target, tick, cx),
+            C::RenderNow => self.render_now(cx),
+            C::CancelRender => self.cancel_active(cx),
+            C::ToggleAutoRender => {
+                self.auto_render = !self.auto_render;
+                self.render_armed = self.auto_render;
             }
-            MenuAction::TogglePhonemeLane => {
-                self.layout.show_phoneme_lane = !self.layout.show_phoneme_lane;
-                self.layout.store(&mut self.prefs);
-                self.prefs_dirty = true;
-                cx.notify();
+            C::StartWorker => self.start_worker(cx),
+            C::RescanPlugins => self.rescan_plugins(cx),
+            C::ChooseDevice(name) => self.choose_device(&name),
+            C::ReopenDevice => {
+                let selected = self.prefs.device.clone().unwrap_or_default();
+                self.choose_device(&selected);
             }
-            MenuAction::ToggleTempoLane => {
-                self.layout.show_tempo_lane = !self.layout.show_tempo_lane;
-                self.layout.store(&mut self.prefs);
-                self.prefs_dirty = true;
-                cx.notify();
-            }
-            MenuAction::SetTrackLanguage { track, language } => {
-                if let Some(lang) = language {
-                    let result = self
-                        .scheduler
-                        .capabilities
-                        .as_ref()
-                        .ok_or_else(|| "后端未就绪".to_string())
-                        .and_then(|caps| crate::voice_presets::language_choice_batch(self.project(), &track, Some(&lang), caps));
-                    match result {
-                        Ok(batch) => {
-                            self.commit(self.revision(), batch, cx);
-                        }
-                        Err(error) => {
-                            self.notice(error);
-                            cx.notify();
-                        }
-                    }
-                } else {
-                    self.commit(
-                        self.revision(),
-                        CommandBatch::single(
-                            "语言跟随读音器",
-                            Command::SetTrackData { track, key: "voice_language".into(), value: None },
-                        ),
-                        cx,
-                    );
+            C::AddMasterInsert { format, id } => self.add_master_insert(&format, &id, cx),
+            C::AddInsert { track, format, id } => self.add_insert(&track, &format, &id, cx),
+            C::PluginAdd { track, slot } => self.plugin_picker(track, slot, window.mouse_position(), window, cx),
+            C::BypassInsert { track, slot, expected_key } => {
+                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) {
+                    self.toggle_insert_bypass(&track, slot, cx);
                 }
             }
-            MenuAction::ShowHistoryWindow => self.show_history_panel(window, cx),
-            MenuAction::ShowShortcutsWindow => crate::shortcuts::open(cx),
-            MenuAction::ToggleTouchLayout => {
-                self.touch_ui = !self.touch_ui;
-                self.prefs.extra.insert("touch_layout".into(), serde_json::Value::Bool(self.touch_ui));
-                self.prefs_dirty = true;
-                cx.notify();
+            C::RemoveInsert { track, slot, expected_key } => {
+                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) {
+                    self.remove_insert(&track, slot, cx);
+                }
             }
-            MenuAction::ShowDisclosuresWindow => crate::disclosures::open(cx),
-            MenuAction::OpenMenu(menu) => self.open_top_menu(menu, window.mouse_position(), window, cx),
-            MenuAction::ShowProperties => self.open_right_dock(crate::ui_controls::RightDockTab::VoiceTimbre, cx),
-            MenuAction::ToggleFollow => crate::clock::toggle_follow(self, cx),
-            MenuAction::ShowBottom(bottom) => self.show_bottom(bottom, window, cx),
-            MenuAction::Run(command) => crate::generated::controls::dispatch(self, command, crate::generated::controls::CommandArg::None, window, cx),
-            MenuAction::GeneratedSelect { id, arg, option } => {
-                crate::generated::controls::dispatch_select(self, id, arg, option, window, cx);
+            C::OpenInsertEditor { track, slot, expected_key } => {
+                if expected_key.is_none_or(|key| self.live_insert(&track, slot).is_some_and(|handle| handle.key() == key)) {
+                    self.open_insert_editor(&track, slot, cx);
+                }
             }
-            MenuAction::Workflow(action) => self.run_workflow(action, window, cx),
+            C::SetSidechain { target, slot, expected_key, source } => {
+                if expected_key.is_none_or(|key| self.device_target_matches(&target, slot, key)) {
+                    self.set_device_sidechain(target, slot, source, cx);
+                }
+            }
+            C::SetInstrumentPreset { track, expected_key, preset } => {
+                if self.device_target_matches(&crate::devices::DeviceTarget::Track(track.clone()), crate::instrument::INSTRUMENT_SLOT, expected_key) {
+                    self.set_instrument_preset(&track, &preset, cx);
+                }
+            }
+            C::SetHostedInstrument { track, format, id } => self.set_hosted_instrument(&track, &format, &id, cx),
+            C::UseBuiltinSynth { track } => self.use_builtin_synth(&track, cx),
+            C::UseBuiltinOne { track } => self.use_builtin_one(&track, cx),
+            C::SetInsertParams { track, slot, values } => {
+                let raw = values.into_iter().map(|w| (w.id, w.value)).collect();
+                self.set_track_insert_params(track, slot, raw, cx);
+            }
+            C::SetDeviceParams { target, slot, expected_key, values } => {
+                if expected_key.is_none_or(|key| self.device_target_matches(&target, slot, key)) {
+                    let raw = values.into_iter().map(|w| (w.id, w.value)).collect();
+                    self.set_device_params(target, slot, raw, cx);
+                }
+            }
+            C::DeviceSuite { target, slot, expected_key, action: suite } => {
+                crate::devices::suite::run_command(self, target, slot, expected_key, suite, window, cx);
+            }
+            C::Integration(integration) => {
+                if let Err(error) = self.run_integration(integration, window, cx) {
+                    self.notice(error);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    fn step_track(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.project().tracks.is_empty() {
+            return;
+        }
+        let index = self.track_index(&self.session.track).unwrap_or(0) as isize;
+        let next = (index + delta).clamp(0, self.project().tracks.len() as isize - 1) as usize;
+        if !self.select_track(self.project().tracks[next].id.clone(), cx) {
+            cx.stop_propagation();
+        }
+    }
+
+    fn nudge_notes(&mut self, tick: i64, pitch: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let project = self.store().snapshot();
+        let effects = self.session.nudge_selection(&project, self.revision(), tick, pitch);
+        self.apply_effects(effects, window, cx);
+    }
+
+    fn run_batch_lyrics(&mut self, character: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.prompt_text(
+            if character {
+                "逐字填入歌词；空格和标点分隔，读音注释保留"
+            } else {
+                "歌词按空格和标点分配；用 + 延续前一音节"
+            },
+            PromptPurpose::Lyrics(character),
+            "",
+            window,
+            cx,
+        );
+    }
+
+    pub fn set_track_language(&mut self, track: &TrackId, language: Option<String>, cx: &mut Context<Self>) {
+        if let Some(lang) = language {
+            let result = self
+                .scheduler
+                .capabilities
+                .as_ref()
+                .ok_or_else(|| "后端未就绪".to_string())
+                .and_then(|caps| crate::voice_presets::language_choice_batch(self.project(), track, Some(&lang), caps));
+            match result {
+                Ok(batch) => {
+                    self.commit(self.revision(), batch, cx);
+                }
+                Err(error) => {
+                    self.notice(error);
+                    cx.notify();
+                }
+            }
+        } else {
+            self.commit(
+                self.revision(),
+                CommandBatch::single(
+                    "语言跟随读音器",
+                    Command::SetTrackData { track: track.clone(), key: "voice_language".into(), value: None },
+                ),
+                cx,
+            );
         }
     }
 
@@ -1738,6 +2336,7 @@ impl Editor {
 
     /// Step the selected (or given) notes' pitch by `ds` semitones via one
     /// Command::SetPitch batch — the AccessKit Increment/Decrement action.
+    #[allow(dead_code)]
     pub fn step_notes_pitch(&mut self, ids: Vec<NoteId>, ds: i32, cx: &mut Context<Self>) {
         let track = self.session.track.clone();
         let Some(t) = self.project().track(&track).cloned() else { return };
@@ -1759,6 +2358,7 @@ impl Editor {
     }
 
     /// Move the table cursor; selection follows the cursor (list semantics).
+    #[allow(dead_code)]
     pub fn table_step(&mut self, forward: bool, extend: bool, cx: &mut Context<Self>) {
         let next = if forward { self.table_cursor.saturating_add(1) } else { self.table_cursor.saturating_sub(1) };
         self.table_select(next, extend, cx);
@@ -1829,12 +2429,10 @@ impl Editor {
         self.session.track = id;
         self.session.selection.clear();
         self.selected_part = None;
-        self.lyric = None;
+        self.interaction.clear_non_modal();
         self.lyric_line = None;
         self.lyric_bounds = None;
         self.numeric_preview = None;
-        self.lane_stroke = None;
-        self.mixer_drag = None;
         self.table_cursor = 0;
         self.table_anchor = None;
         self.needs_fit = true;
@@ -1856,8 +2454,8 @@ impl Editor {
         }
         self.cancel_control_drags(cx);
         self.release_roll_capture_deferred(cx);
-        self.compiled_pitch_move.cancel_deferred(cx);
-        self.note_creation = None;
+        crate::ui::gesture_surface::cancel_from_editor_deferred(cx.entity_id(), cx);
+        self.interaction.clear_drag();
         self.change_active_track(id);
         self.sync_index();
         self.sync_mixer();
@@ -1909,6 +2507,7 @@ impl Editor {
         }
     }
 
+    #[allow(dead_code)]
     pub fn delete_active_track(&mut self, cx: &mut Context<Self>) {
         self.delete_track(self.session.track.clone(), cx);
     }
@@ -1928,18 +2527,18 @@ impl Editor {
     /// Push track and master settings to the audio atomics, applying live
     /// mixer and numeric previews without changing the stored project.
     pub fn sync_mixer(&mut self) {
-        let drag = self.mixer_drag.clone();
+        let drag = self.interaction.mixer_drag().cloned();
         let any_solo = self.project().tracks.iter().any(|track| track.solo);
         for (i, t) in self.project().tracks.iter().enumerate() {
             let mut h = match &drag {
                 Some(d) if d.track == t.id => d.header.clone(),
                 _ => t.header(),
             };
-            if let Some((id, crate::generated::controls::CommandArg::Track(track), value)) = &self.numeric_preview {
+            if let Some((id, crate::commands::CommandArg::Track(track), value)) = &self.numeric_preview {
                 if track == &t.id {
                     match id {
-                        crate::generated::controls::NumericId::TrackGainDb => h.gain_millidecibels = (value * 1000.0).round() as i32,
-                        crate::generated::controls::NumericId::TrackPan => h.pan_permille = (value * 10.0).round() as i32,
+                        crate::commands::NumericId::TrackGainDb => h.gain_millidecibels = (value * 1000.0).round() as i32,
+                        crate::commands::NumericId::TrackPan => h.pan_permille = (value * 10.0).round() as i32,
                         _ => {},
                     }
                 }
@@ -1947,10 +2546,10 @@ impl Editor {
             self.audio.set_channel(i, crate::mix::channel_settings(&h, any_solo));
         }
         let mut master = self.master_bus();
-        if let Some((id, crate::generated::controls::CommandArg::None, value)) = &self.numeric_preview {
+        if let Some((id, crate::commands::CommandArg::None, value)) = &self.numeric_preview {
             match id {
-                crate::generated::controls::NumericId::MasterGainDb => master.gain_millidecibels = (value * 1000.0).round() as i32,
-                crate::generated::controls::NumericId::MasterPan => master.pan_permille = (value * 10.0).round() as i32,
+                crate::commands::NumericId::MasterGainDb => master.gain_millidecibels = (value * 1000.0).round() as i32,
+                crate::commands::NumericId::MasterPan => master.pan_permille = (value * 10.0).round() as i32,
                 _ => {},
             }
         }
@@ -1958,7 +2557,7 @@ impl Editor {
     }
 
     pub fn master_bus(&self) -> crate::mix::MasterBusSettings {
-        self.master_drag.as_ref().map(|d| d.settings).unwrap_or_else(|| crate::mix::MasterBusSettings::from_project(self.project()))
+        self.interaction.master_drag().map(|d| d.settings).unwrap_or_else(|| crate::mix::MasterBusSettings::from_project(self.project()))
     }
 
     pub fn edit_master_bus(&mut self, label: impl Into<String>, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::mix::MasterBusSettings)) {
@@ -1975,7 +2574,7 @@ impl Editor {
     }
 
     pub fn begin_master_drag(&mut self, control: MixerControl, origin_pos: f64, origin_value: f64) {
-        self.master_drag = Some(MasterMixerDrag {
+        self.interaction = ActiveInteraction::MasterDrag(MasterMixerDrag {
             control,
             settings: crate::mix::MasterBusSettings::from_project(self.project()),
             base: self.revision(),
@@ -1985,7 +2584,7 @@ impl Editor {
     }
 
     pub fn update_master_drag(&mut self, f: impl FnOnce(&mut crate::mix::MasterBusSettings)) {
-        if let Some(d) = self.master_drag.as_mut() {
+        if let Some(d) = self.interaction.master_drag_mut() {
             f(&mut d.settings);
             d.settings = d.settings.clamped();
         }
@@ -1993,7 +2592,7 @@ impl Editor {
     }
 
     pub fn end_master_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.master_drag.take() else { return };
+        let Some(d) = self.interaction.take_master_drag() else { return };
         let cmd = Command::SetProjectExtension {
             key: crate::mix::MASTER_BUS_KEY.into(),
             value: d.settings.clamped().extension_value(),
@@ -2004,20 +2603,21 @@ impl Editor {
 
     pub fn begin_mixer_drag(&mut self, control: MixerControl, id: &TrackId, origin_pos: f64, origin_value: f64) {
         if let Some(t) = self.project().track(id) {
-            self.mixer_drag =
-                Some(MixerDrag { control, track: id.clone(), header: t.header(), base: self.revision(), origin_pos, origin_value });
+            self.interaction = ActiveInteraction::MixerDrag(
+                MixerDrag { control, track: id.clone(), header: t.header(), base: self.revision(), origin_pos, origin_value },
+            );
         }
     }
 
     pub fn update_mixer_drag(&mut self, f: impl FnOnce(&mut TrackHeader)) {
-        if let Some(d) = self.mixer_drag.as_mut() {
+        if let Some(d) = self.interaction.mixer_drag_mut() {
             f(&mut d.header);
         }
         self.sync_mixer();
     }
 
     pub fn end_mixer_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(d) = self.mixer_drag.take() else { return };
+        let Some(d) = self.interaction.take_mixer_drag() else { return };
         let label = "调整推子 / 声像";
         let cmd = Command::SetTrackHeader { track: d.track.clone(), header: d.header };
         self.commit(d.base, CommandBatch::single(label, cmd), cx);
@@ -2080,7 +2680,7 @@ impl Editor {
     /// the stroke crosses, replace that note's points inside the stroke span
     /// (one transaction for the whole stroke).
     pub fn commit_lane_stroke(&mut self, cx: &mut Context<Self>) {
-        let Some(stroke) = self.lane_stroke.take() else { return };
+        let Some(stroke) = self.interaction.take_lane_stroke() else { return };
         if stroke.tool==LaneTool::Select&&stroke.point.is_none(){
             let Some(first)=stroke.samples.first()else{return;};let last=stroke.samples.last().unwrap_or(first);
             let(lo,hi)=(first.0.min(last.0),first.0.max(last.0));let(bottom,top)=(first.1.min(last.1),first.1.max(last.1));
@@ -2214,11 +2814,11 @@ impl Editor {
     }
 
     pub fn begin_lyric(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.lyric.as_ref().is_some_and(|l| l.note_id == id) {
+        if self.interaction.lyric().is_some_and(|l| l.note_id == id) {
             return;
         }
         self.end_lyric(true, None, window, cx);
-        if self.lyric.is_some() {
+        if self.interaction.lyric().is_some() {
             return;
         }
         let text = self.lyric_display(&id);
@@ -2226,7 +2826,7 @@ impl Editor {
             self.session.viewport.reveal(&n);
         }
         self.session.selection = [id.clone()].into();
-        self.lyric = Some(LyricSession::new(self.session.track.clone(), id, &text));
+        self.interaction = ActiveInteraction::Lyric(LyricSession::new(self.session.track.clone(), id, &text));
         window.focus(&self.focus_lyric, cx);
         cx.notify();
     }
@@ -2253,9 +2853,9 @@ impl Editor {
     }
 
     pub(crate) fn commit_pending_lyric(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(lyric) = self.lyric.take() else { return true };
+        let Some(lyric) = self.interaction.take_lyric() else { return true };
         if lyric.state.is_composing() {
-            self.lyric = Some(lyric);
+            self.interaction = ActiveInteraction::Lyric(lyric);
             self.notice("请先完成歌词输入法组合，再切换轨道或关闭");
             cx.notify();
             return false;
@@ -2267,7 +2867,7 @@ impl Editor {
         }
         if let LyricOutcome::Commit(text) = lyric.clone().confirm() {
             if !self.commit_lyric_on_track(&lyric.track, &lyric.note_id, &text, cx) {
-                self.lyric = Some(lyric);
+                self.interaction = ActiveInteraction::Lyric(lyric);
                 return false;
             }
         }
@@ -2279,7 +2879,7 @@ impl Editor {
     /// Close the lyric editor. `confirm` commits pending text; `advance`
     /// moves on to the next/previous note (Tab / Shift-Tab).
     pub fn end_lyric(&mut self, confirm: bool, advance: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(l) = self.lyric.take() else { return };
+        let Some(l) = self.interaction.take_lyric() else { return };
         if confirm {
             let exists = self.project().track(&l.track).and_then(|t| t.note(&l.note_id)).is_some();
             let rejected = exists && (l.state.is_composing() || match l.clone().confirm() {
@@ -2287,7 +2887,7 @@ impl Editor {
                 _ => false,
             });
             if rejected {
-                self.lyric = Some(l);
+                self.interaction = ActiveInteraction::Lyric(l);
                 window.focus(&self.focus_lyric, cx);
                 cx.notify();
                 return;
@@ -2310,8 +2910,9 @@ impl Editor {
     }
 
     /// IME commit arrives through `replace_text_in_range` (see `lyric_view`).
+    #[allow(dead_code)]
     pub fn lyric_ime_commit(&mut self, range: Option<std::ops::Range<usize>>, text: &str, cx: &mut Context<Self>) {
-        let Some(l) = self.lyric.as_mut() else { return };
+        let Some(l) = self.interaction.lyric_mut() else { return };
         let id = l.note_id.clone();
         if let LyricOutcome::Commit(full) = l.on_ime_commit(range, text) {
             self.commit_lyric_text(&id, &full, cx);
@@ -3022,19 +3623,20 @@ impl Editor {
     /// Device picker menu items (mixer status area + choose command). Names
     /// come from the live engine enumeration; empty = system default.
     pub fn device_menu_items(&self) -> Vec<crate::menu::MenuItem> {
+        use crate::commands::AppCommand;
         use crate::menu::MenuItem;
-        let mut items = vec![MenuItem::action("系统默认输出", MenuAction::ChooseDevice(String::new()))];
+        let mut items = vec![MenuItem::action("系统默认输出", AppCommand::ChooseDevice(String::new()))];
         match self.engine.devices() {
             Ok(devs) => {
                 for d in devs {
                     let label = if d.is_default { format!("{}（默认）", d.name) } else { d.name.clone() };
-                    items.push(MenuItem::action(label, MenuAction::ChooseDevice(d.id.unwrap_or(d.name))));
+                    items.push(MenuItem::action(label, AppCommand::ChooseDevice(d.id.unwrap_or(d.name))));
                 }
             }
             Err(e) => items.push(MenuItem::disabled(format!("无法枚举设备：{e}"))),
         }
         items.push(MenuItem::separator());
-        items.push(MenuItem::action("重新打开设备", MenuAction::ReopenDevice));
+        items.push(MenuItem::action("重新打开设备", AppCommand::ReopenDevice));
         items
     }
 

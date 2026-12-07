@@ -8,7 +8,6 @@ description = "EditorSession: viewport, selection, headless gesture planning, ly
 
 [dependencies]
 verdant-domain = { path = "../verdant-domain" }
-verdant-ui-protocol = { path = "../verdant-ui-protocol" }
 serde.workspace = true
 unicode-segmentation = "1.12"
 

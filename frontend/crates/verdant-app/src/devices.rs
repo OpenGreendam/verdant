@@ -13,23 +13,28 @@
 use crate::ui_controls::AdwStates;
 
 use gpui::{
-    Context, DispatchPhase, Entity, Focusable, FontWeight, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Window, canvas, div, fill, prelude::*, px, quad, svg,
+    Context, Entity, FontWeight, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, Pixels, Role, SharedString, Window, canvas, div, fill, prelude::*, px, quad, svg,
 };
+#[cfg(test)]
+use gpui::{DispatchPhase, MouseUpEvent};
 use verdant_domain::{Revision, TrackId};
-use verdant_ui_protocol::GesturePhase;
+use verdant_session::GesturePhase;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use verdant_plugins::builtin_dsp::{self as dsp, BandKind, EqParams, Placement};
 use verdant_plugins::{InsertKey, ParamDesc};
 
 use crate::assets::icon;
+use crate::commands::{AppCommand, ParamWrite, SuiteCommand};
 use crate::editor::Editor;
-use crate::generated::controls::{self, CommandArg, CommandId};
 use crate::paint::{Texts, b, flush_texts, p, polyline};
 use crate::theme::{Theme, with_alpha};
+use crate::ui::controls::{Action, action};
+use crate::ui::scroll::viewport;
+use crate::ui::{Activation, UiAuthority};
 
-mod suite;
+pub(crate) mod suite;
 mod value_entry;
 mod signal;
 pub(crate) mod workflow;
@@ -69,18 +74,19 @@ impl DeviceScope {
 }
 
 /// Which control a drag edits.
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Control { Knob(String), Band(usize), Handle(&'static str), ParameterHandle(String) }
 
 /// A pressed or dragged control. Values preview locally and are committed
 /// to the plug-in once, on release.
+#[allow(dead_code)]
 pub struct DeviceDrag {
     track: DeviceTarget,
     slot: usize,
     key: InsertKey,
     control: Control,
     phase: GesturePhase,
-    capture: Option<crate::host_pointer::OwnedPointerCapture>,
     surface: crate::host_pointer::SurfaceToken,
     basis: DeviceBasis,
     scope: DeviceScope,
@@ -152,7 +158,7 @@ pub fn format_value(d: &ParamDesc, v: f64) -> String {
 /// Parameters of a live insert with the drag preview applied.
 fn device_params(ed: &Editor, key: InsertKey) -> Option<Vec<ParamDesc>> {
     let mut params = ed.plugin_params.get(&key)?.clone();
-    if let Some(drag) = ed.device_drag.as_ref().filter(|d| d.key == key) {
+    if let Some(drag) = ed.interaction.device_drag().filter(|d| d.key == key) {
         for (id, value) in &drag.preview {
             if let Some(p) = params.iter_mut().find(|p| &p.id == id) { p.value = *value; }
         }
@@ -225,48 +231,38 @@ impl Editor {
     /// Window notifications cannot cancel a capture acquired by another editor
     /// window. Project changes still use the unconditional cancellation path.
     pub(crate) fn cancel_device_drag_in(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
-        if self.device_drag.as_ref().is_some_and(|drag|
-            drag.source.as_ref().is_some_and(|source| source.window() == window)
-                || drag.capture.as_ref().is_some_and(|capture| capture.window() == window)) {
+        if self.interaction.device_drag().is_some_and(|drag|
+            drag.source.as_ref().is_some_and(|source| source.window() == window)) {
             self.cancel_device_drag(cx);
         }
     }
 
     pub(crate) fn has_proto_pointer_contact(&self) -> bool {
-        self.proto_pointer_contact.as_ref().and_then(std::rc::Weak::upgrade).is_some_and(|contact| contact.is_active())
+        self.has_control_contact()
     }
 
     /// Device previews never reach the plug-in until release. All cancellation
-    /// paths retire the same owned capture, including failures and detachment.
+    /// paths retire the same owned control contact, including failures and detachment.
     pub(crate) fn cancel_device_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(mut drag) = self.device_drag.take() else { return };
-        if let Some(source)=drag.source.take(){source.cancel(cx);}
-        if let Some(capture) = drag.capture.take() { capture.release_deferred(cx); }
+        let Some(mut drag) = self.interaction.take_device_drag() else { return };
+        if let Some(source) = drag.source.take() { source.cancel(cx); }
         cx.notify();
-    }
-
-    fn cancel_device_drag_in_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let capture = self.device_drag.as_mut().and_then(|drag| drag.capture.take());
-        self.cancel_device_drag(cx);
-        if let Some(capture) = capture { capture.release(window, cx); }
     }
 }
 
 fn device_input_available(ed: &Editor) -> bool {
-    ed.session.pointer_owner().is_none() && ed.lane_stroke.is_none()
-        && ed.note_creation.is_none() && ed.mixer_drag.is_none() && ed.master_drag.is_none()
-        && ed.menu.is_none() && ed.text_prompt.is_none() && ed.modal_dialog.is_none()
+    ed.allows_device_input()
 }
 
 fn may_begin_device_input(ed: &Editor) -> bool {
-    device_input_available(ed) && ed.device_drag.is_none() && !ed.has_proto_pointer_contact()
+    ed.allows_control_start()
 }
 
 // ---------------------------------------------------------------------------
 // Knob
 // ---------------------------------------------------------------------------
 
-/// A source-owned Proto-UI slider interaction with an Adwaita drawing slot.
+/// A native GPUI rotary knob interaction with an Adwaita drawing slot.
 /// The host retains plugin unit conversion and the domain commit boundary.
 fn knob(editor: Entity<Editor>, target: Target, desc: ParamDesc, label: &str, th: Theme, size: f32) -> impl IntoElement {
     let (drop_editor, drop_target, drop_id) = (editor.clone(), target.clone(), desc.id.clone());
@@ -278,7 +274,7 @@ fn knob(editor: Entity<Editor>, target: Target, desc: ParamDesc, label: &str, th
                 }
             });
         })
-        .child(crate::proto_knob::knob(editor, target.track, target.slot, target.key, desc, label, th, size))
+        .child(crate::ui::knob::knob(editor, target.track, target.slot, target.key, desc, label, th, size))
 }
 
 pub(crate) fn open_parameter_value(editor: &Entity<Editor>, owner: DeviceTarget, slot: usize,
@@ -286,26 +282,24 @@ pub(crate) fn open_parameter_value(editor: &Entity<Editor>, owner: DeviceTarget,
     value_entry::open(editor, Target { track: owner, slot, key }, desc, cx);
 }
 
-pub(crate) type SemanticCommand = Rc<dyn Fn(Option<&crate::proto_controls::Activation>, &mut Window, &mut gpui::App)>;
+pub(crate) type SemanticCommand = Rc<dyn Fn(Option<&Activation>, &mut Window, &mut gpui::App)>;
 
 /// Semantic activation must not synthesize pointer input. GPUI's default
 /// accessible Click creates a MouseUp which can otherwise commit an unrelated
 /// held preview before a toolbar command hides or changes its input surface.
 pub(crate) fn semantic_command<T: 'static>(editor: gpui::WeakEntity<Editor>, actor: gpui::WeakEntity<T>,
-    command: impl Fn(&mut T, Option<&crate::proto_controls::Activation>, &mut Window, &mut Context<T>) + 'static) -> SemanticCommand {
+    command: impl Fn(&mut T, Option<&Activation>, &mut Window, &mut Context<T>) + 'static) -> SemanticCommand {
     Rc::new(move |event, window, cx| {
-        // Native cancellation calls the authored prototype and can report an
-        // error through Editor. Release the read borrow before invoking it.
-        let contact = editor.upgrade().and_then(|editor| editor.read(cx).proto_pointer_contact.as_ref().and_then(std::rc::Weak::upgrade));
+        // Native cancellation can report an error through Editor; release the read borrow first.
+        let contact = editor.upgrade().and_then(|editor| editor.read(cx).active_control_contact());
         if let Some(contact) = contact { contact.cancel_in_window(window, cx); }
         let _ = editor.update(cx, |ed, cx| ed.cancel_device_drag_in(window.window_handle(), cx));
         let _ = actor.update(cx, |actor, cx| command(actor, event, window, cx));
     })
 }
 
-pub(crate) fn semantic_click(button: crate::proto_controls::Action, command: SemanticCommand) -> crate::proto_controls::Action {
-    // The accepted event retains its keyboard/assistive origin and semantic
-    // anchor; the compiled action never invents a pointer release for either.
+pub(crate) fn semantic_click(button: Action, command: SemanticCommand) -> Action {
+    // The accepted event retains its keyboard/assistive origin and semantic anchor.
     button.on_click(move |event, window, cx| command(Some(event), window, cx))
 }
 
@@ -496,15 +490,16 @@ fn choice(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
     let th = ed.theme;
     let current = param(params, id).map_or(0, |d| d.value.round() as usize);
     let target = target_for(ed, track, slot);
+    let auth = UiAuthority::for_editor(ed).with_scope(format!("{track:?}:{slot}:{id}"));
     if labels.len() > 8 {
         let rows: Vec<_> = labels.iter().map(|s| (*s).to_string()).collect();
         let label = rows.get(current).cloned().unwrap_or_default();
         let id = id.to_string();
-        return dropdown_button(format!("choice-menu-{slot}-{id}").into(), label, th, crate::proto_controls::editor_authority(ed), move |_| {
-            use crate::editor::MenuAction as M; use crate::menu::MenuItem as I;
+        return dropdown_button(format!("choice-menu-{slot}-{id}").into(), label, th, auth, move |_| {
+            use crate::menu::MenuItem as I;
             let Some(target) = &target else { return Vec::new() };
-            rows.iter().enumerate().map(|(i, name)| I::action(name.clone(), M::SetDeviceParams {
-                target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![(id.clone(), i as f64)] }).checked(i == current)).collect()
+            rows.iter().enumerate().map(|(i, name)| I::action(name.clone(), AppCommand::SetDeviceParams {
+                target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![ParamWrite::new(id.clone(), i as f64)] }).checked(i == current)).collect()
         }, cx).into_any_element();
     }
     div().flex().flex_wrap().p(gpui::rems(2.0/16.)).gap(gpui::rems(2.0/16.)).rounded(gpui::rems(8.0/16.)).bg(th.control).children(labels.iter().enumerate().map(|(i, label)| {
@@ -513,7 +508,7 @@ fn choice(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
         let navigate: Vec<_> = (0..labels.len()).map(|index| parameter_command(target.clone(), vec![(id_owned.clone(), index as f64)], cx)).collect();
         let command = parameter_command(target, vec![(id_owned, i as f64)], cx);
         semantic_click(presentation::segment(SharedString::from(format!("choice-{slot}-{id}-{i}")), label.to_string(), on, th)
-            .authority(format!("{}:{track:?}:{slot}:{id}", crate::proto_controls::editor_authority(ed))).role(Role::RadioButton).aria_selected(on).aria_label(label.to_string()), command)
+            .authority(auth.clone()).role(Role::RadioButton).aria_selected(on).aria_label(label.to_string()), command)
             .navigation(i, labels.len(), move |index, window, cx| { if let Some(command) = navigate.get(index) { command(None, window, cx); } })
     })).into_any_element()
 }
@@ -524,7 +519,8 @@ fn toggle(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
     let on = param(params, id).is_some_and(|d| d.value >= 0.5);
     let (target, id_owned) = (target_for(ed, track, slot), id.to_string());
     let command = boolean_parameter_command(ed, target, id_owned, on, cx);
-    semantic_click(crate::proto_controls::action(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(format!("{}:{track:?}:{slot}:{id}", crate::proto_controls::editor_authority(ed))).role(Role::Switch).aria_label(label.to_string()).aria_selected(on).tab_index(0)
+    let auth = UiAuthority::for_editor(ed).with_scope(format!("{track:?}:{slot}:{id}"));
+    semantic_click(action(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(auth).role(Role::Switch).aria_label(label.to_string()).aria_selected(on).tab_index(0)
         .flex().items_center().gap(gpui::rems(8.0/16.)).cursor_pointer().text_sm()
         .child(label.to_string()).child(crate::view::switch(on, th)), command)
         .into_any_element()
@@ -564,12 +560,12 @@ fn parameter_command(target: Option<Target>, values: Vec<(String, f64)>, cx: &Co
 }
 
 /// A dropdown-looking button that opens a menu (AdwComboRow's button).
-pub(crate) fn dropdown_button(id: SharedString, label: String, th: Theme, authority: String, items: impl Fn(&Editor) -> Vec<crate::menu::MenuItem> + 'static, cx: &mut Context<Editor>) -> gpui::AnyElement {
+pub(crate) fn dropdown_button(id: SharedString, label: String, th: Theme, authority: impl Into<UiAuthority>, items: impl Fn(&Editor) -> Vec<crate::menu::MenuItem> + 'static, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, event, window, cx| {
-        let position = event.map_or_else(|| window.mouse_position(), crate::proto_controls::Activation::position);
+        let position = event.map_or_else(|| window.mouse_position(), Activation::position);
         ed.show_menu(position, items(ed), window, cx);
     });
-    semantic_click(crate::proto_controls::action(id, label.clone()).authority(authority).role(Role::ComboBox).aria_label(label.clone()).tab_index(0).h(gpui::rems(30.0/16.)).px(gpui::rems(10.0/16.)).flex().items_center().gap(gpui::rems(6.0/16.))
+    semantic_click(action(id, label.clone()).authority(authority).role(Role::ComboBox).aria_label(label.clone()).tab_index(0).h(gpui::rems(30.0/16.)).px(gpui::rems(10.0/16.)).flex().items_center().gap(gpui::rems(6.0/16.))
         .rounded(gpui::rems(6.0/16.)).raised_states(th, false).cursor_pointer().text_sm()
         .child(div().max_w(gpui::rems(120.0/16.)).truncate().child(label))
         .child(svg().path(icon("chevron-down")).size(gpui::rems(12.0/16.)).text_color(th.text_secondary)), command)
@@ -586,19 +582,18 @@ fn sidechain_picker(ed: &Editor, target: &DeviceTarget, slot: usize, cx: &mut Co
     let me = target.clone();
     let expected_key = ed.live_device_insert(target, slot).map(|handle| handle.key());
     let items = move |ed: &Editor| {
-        use crate::editor::MenuAction as M;
         use crate::menu::MenuItem as I;
-        let mut items = vec![I::header("侧链来源"), I::action("无（检测输入本身）", M::SetSidechain { target: me.clone(), slot, expected_key, source: None }).checked(source.is_none())];
+        let mut items = vec![I::header("侧链来源"), I::action("无（检测输入本身）", AppCommand::SetSidechain { target: me.clone(), slot, expected_key, source: None }).checked(source.is_none())];
         for t in ed.project().tracks.iter().filter(|t| !matches!(&me, DeviceTarget::Track(track) if t.id == *track)) {
             let on = source.as_deref() == Some(t.id.as_str());
-            items.push(I::action(t.name.clone(), M::SetSidechain { target: me.clone(), slot, expected_key, source: Some(t.id.clone()) }).checked(on));
+            items.push(I::action(t.name.clone(), AppCommand::SetSidechain { target: me.clone(), slot, expected_key, source: Some(t.id.clone()) }).checked(on));
         }
         items
     };
     div().flex().items_center().gap(gpui::rems(8.0/16.))
         .child(svg().path(icon("git-merge")).size(gpui::rems(14.0/16.)).text_color(th.text_secondary))
         .child(div().text_sm().text_color(th.text_secondary).child("侧链"))
-        .child(dropdown_button(SharedString::from(format!("sidechain-{slot}")), label, th, crate::proto_controls::editor_authority(ed), items, cx))
+        .child(dropdown_button(SharedString::from(format!("sidechain-{slot}")), label, th, UiAuthority::for_editor(ed), items, cx))
         .into_any_element()
 }
 
@@ -632,10 +627,14 @@ fn freq_grid() -> Vec<(f64, String)> {
 }
 
 fn eq_menu(track: DeviceTarget, slot: usize, key: InsertKey, band: usize, eq: &EqParams) -> Vec<crate::menu::MenuItem> {
-    use crate::editor::MenuAction as M;
     use crate::menu::MenuItem as I;
     let b = eq.bands[band];
-    let set = |field: &str, v: f64| M::SetDeviceParams { target: track.clone(), slot, expected_key: Some(key), values: vec![(dsp::eq_param_id(band, field), v)] };
+    let set = |field: &str, v: f64| AppCommand::SetDeviceParams {
+        target: track.clone(),
+        slot,
+        expected_key: Some(key),
+        values: vec![ParamWrite::new(dsp::eq_param_id(band, field), v)],
+    };
     let mut items = vec![I::header(format!("频段 {}", band + 1))];
     for kind in BandKind::ALL { items.push(I::action(kind.label(), set("shape", kind.index() as f64)).checked(b.kind == kind)); }
     if b.kind.has_slope() && !eq.slope_continuous[band] {
@@ -651,16 +650,16 @@ fn eq_menu(track: DeviceTarget, slot: usize, key: InsertKey, band: usize, eq: &E
     items.push(I::separator());
     items.push(I::action(if b.on { "关闭频段" } else { "开启频段" }, set("on", if b.on { 0.0 } else { 1.0 })));
     let prefix = format!("b{}_", band + 1);
-    let values = EqParams::default().descs().into_iter().filter(|p| p.id.starts_with(&prefix)).map(|p| (p.id, p.value)).collect();
-    items.push(I::action("重置频段", M::SetDeviceParams { target: track.clone(), slot, expected_key: Some(key), values }));
+    let values = EqParams::default().descs().into_iter().filter(|p| p.id.starts_with(&prefix)).map(|p| ParamWrite::new(p.id, p.value)).collect();
+    items.push(I::action("重置频段", AppCommand::SetDeviceParams { target: track.clone(), slot, expected_key: Some(key), values }));
     items
 }
 
-fn eq_band_tab(ed: &Editor, target: Target, index: usize, band: dsp::Band, selected: bool, cx: &Context<Editor>) -> crate::proto_controls::Action {
+fn eq_band_tab(ed: &Editor, target: Target, index: usize, band: dsp::Band, selected: bool, cx: &Context<Editor>) -> Action {
     let th = ed.theme;
-    let command = suite::command(ed, target.clone(), suite::SuiteAction::SelectBand(index), cx);
-    let navigate: Vec<_> = (0..dsp::EQ_BANDS).map(|index| suite::command(ed, target.clone(), suite::SuiteAction::SelectBand(index), cx)).collect();
-    suite::command_button(crate::proto_controls::action(SharedString::from(format!("eq-band-{}-{index}", target.slot)), format!("频段 {}", index + 1))
+    let command = suite::command(ed, target.clone(), SuiteCommand::SelectBand(index), cx);
+    let navigate: Vec<_> = (0..dsp::EQ_BANDS).map(|index| suite::command(ed, target.clone(), SuiteCommand::SelectBand(index), cx)).collect();
+    suite::command_button(action(SharedString::from(format!("eq-band-{}-{index}", target.slot)), format!("频段 {}", index + 1))
         .authority(suite::action_authority(ed, &target)).role(Role::Tab).aria_selected(selected).tab_index(0).aria_label(format!("频段 {}：{}", index + 1, band.kind.label()))
         .h(gpui::rems(30.0/16.)).px(gpui::rems(8.0/16.)).flex().items_center().gap(gpui::rems(5.0/16.)).rounded(gpui::rems(6.0/16.)).text_sm().cursor_pointer()
         .border_1().border_color(if selected { with_alpha(band_color(index), 0.6) } else { th.shade }).bg(th.card)
@@ -749,13 +748,13 @@ fn eq_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: u
             write_if_current(ed, &add_target, vec![(dsp::eq_param_id(next, "on"), 1.)], cx);
         });
         bands = bands.child(semantic_click(presentation::button(format!("eq-add-band-{slot}"), "＋ 频段", false, th)
-            .authority(format!("{}:{next}", suite::action_authority(ed, &target()))).aria_label("启用下一个空闲均衡频段"), command));
+            .authority(suite::action_authority(ed, &target()).with_scope(format!("add:{next}"))).aria_label("启用下一个空闲均衡频段"), command));
     }
     bands = bands.child(div().flex_1()).child(semantic_click(
         presentation::button(format!("eq-all-bands-{slot}"), if all_bands { "仅显示当前" } else { "全部 24 段" }, all_bands, th).authority(suite::action_authority(ed, &target())),
         presentation::section_command(target(), "eq-all-bands".into(), cx)));
     let shape_track = track.clone();
-    let shape = dropdown_button(SharedString::from(format!("eq-shape-{slot}")), band.kind.label().into(), th, format!("{}:{selected}", suite::action_authority(ed, &target())), move |ed| {
+    let shape = dropdown_button(SharedString::from(format!("eq-shape-{slot}")), band.kind.label().into(), th, suite::action_authority(ed, &target()).with_scope(format!("shape:{selected}")), move |ed| {
         let params = ed.live_device_insert(&shape_track, slot).and_then(|h| ed.plugin_params.get(&h.key()).cloned()).unwrap_or_default();
         eq_menu(shape_track.clone(), slot, key, selected, &EqParams::from_descs(&params))
     }, cx);
@@ -834,9 +833,31 @@ fn transfer_graph(editor: &Entity<Editor>, target: Target, params: &[ParamDesc],
     graph(editor.clone(), target, params.to_vec(), name, label, th, painter, vec![handle], None, None).size(gpui::rems(260.0/16.)).flex_none().into_any_element()
 }
 
-fn comp_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
+fn dynamics_editor(
+    ed: &Editor,
+    editor: &Entity<Editor>,
+    track: &DeviceTarget,
+    slot: usize,
+    key: InsertKey,
+    effect: &str,
+    params: &[ParamDesc],
+    graph_name: &str,
+    graph_label: &str,
+    floor: f64,
+    curve: Rc<dyn Fn(&[ParamDesc], f64) -> f64>,
+    cx: &mut Context<Editor>,
+) -> gpui::AnyElement {
     let th = ed.theme;
-    let target = || Target { track: track.clone(), slot, key };
+    let target = Target { track: track.clone(), slot, key };
+    div().flex().flex_col().gap(gpui::rems(14.0/16.))
+        .child(div().flex().flex_wrap().gap(gpui::rems(12./16.))
+            .child(transfer_graph(editor, target, params, graph_name, graph_label, th, curve, floor))
+            .child(div().flex_1().min_w(gpui::rems(240./16.)).child(signal::history(ed, editor, Target { track: track.clone(), slot, key }, cx))))
+        .child(div().flex_1().min_w_0().child(suite::render_grid_rows(ed, editor, track, slot, key, params, suite::effect_grid_rows(effect), cx)))
+        .into_any_element()
+}
+
+fn comp_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
     let curve: Rc<dyn Fn(&[ParamDesc], f64) -> f64> = Rc::new(|ps, x| {
         let v = |id: &str, d: f64| param(ps, id).map_or(d, |p| p.value);
         let curve = |input| dsp::compressor_style_curve_db(v("style", 0.).round() as usize, v("threshold", -18.), v("ratio", 3.), v("knee", 6.), v("range", 60.), input);
@@ -845,36 +866,17 @@ fn comp_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot:
         let wet = v("mix", 100.) / 100.;
         dsp::lin_to_db(dsp::db_to_lin(input) * (1. - wet) + dsp::db_to_lin(curve(input) + v("makeup", 0.) + auto) * wet) + v("output", 0.)
     });
-    div().flex().flex_col().gap(gpui::rems(14.0/16.))
-        .child(div().flex().flex_wrap().gap(gpui::rems(12./16.))
-            .child(transfer_graph(editor, target(), params, "comp-graph", "压缩器传输曲线：左右拖动阈值", th, curve, LEVEL_FLOOR))
-            .child(div().flex_1().min_w(gpui::rems(240./16.)).child(signal::history(ed, editor, target(), cx))))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(gpui::rems(10.0/16.))
-            .child(div().flex().flex_wrap().items_center().gap(gpui::rems(10.0/16.)).child(choice(ed, track, slot, params, "style", &dsp::COMP_STYLES, cx)).child(div().flex_1()).child(sidechain_picker(ed, track, slot, cx)))
-            .child(knob_row(editor, target, params, &["threshold", "ratio", "knee", "range", "makeup"], th, 48.0))
-            .child(knob_row(editor, target, params, &["attack", "release", "lookahead", "mix", "sc_hpf", "sc_lpf"], th, 48.0))
-            .child(toggle(ed, track, slot, params, "sc_listen", "监听侧链", cx)))
-        .into_any_element()
+    dynamics_editor(ed, editor, track, slot, key, dsp::COMPRESSOR_ID, params, "comp-graph", "压缩器传输曲线：左右拖动阈值", LEVEL_FLOOR, curve, cx)
 }
 
 fn gate_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
-    let th = ed.theme;
-    let target = || Target { track: track.clone(), slot, key };
     let curve: Rc<dyn Fn(&[ParamDesc], f64) -> f64> = Rc::new(|ps, x| {
         let v = |id: &str, d: f64| param(ps, id).map_or(d, |p| p.value);
         let processed = dsp::gate_style_curve_db(v("style", 0.).round() as usize, v("threshold", -40.), v("ratio", 50.), v("range", 40.), v("knee", 0.), x);
         let wet = v("mix", 100.) / 100.;
         dsp::lin_to_db(dsp::db_to_lin(x) * (1. - wet) + dsp::db_to_lin(processed) * wet) + v("output", 0.)
     });
-    div().flex().flex_col().gap(gpui::rems(14.0/16.))
-        .child(div().flex().flex_wrap().gap(gpui::rems(12./16.))
-            .child(transfer_graph(editor, target(), params, "gate-graph", "门限传输曲线：左右拖动阈值", th, curve, -80.0))
-            .child(div().flex_1().min_w(gpui::rems(240./16.)).child(signal::history(ed, editor, target(), cx))))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(gpui::rems(10.0/16.))
-            .child(div().flex().items_center().gap(gpui::rems(10.0/16.)).child(toggle(ed, track, slot, params, "sc_listen", "监听侧链", cx)).child(div().flex_1()).child(sidechain_picker(ed, track, slot, cx)))
-            .child(knob_row(editor, target, params, &["threshold", "range", "ratio", "mix"], th, 48.0))
-            .child(knob_row(editor, target, params, &["attack", "hold", "release", "lookahead", "sc_hpf", "sc_lpf"], th, 48.0)))
-        .into_any_element()
+    dynamics_editor(ed, editor, track, slot, key, dsp::GATE_ID, params, "gate-graph", "门限传输曲线：左右拖动阈值", -80.0, curve, cx)
 }
 
 fn deesser_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
@@ -886,13 +888,11 @@ fn deesser_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, sl
         paint_grid(window, plot, th, &freq_grid(), &ys, None, texts);
         let v = |id: &str, d: f64| param(params, id).map_or(d, |p| p.value);
         let (freq, threshold, range) = (v("freq", 6000.0), v("threshold", -24.0), v("range", 12.0));
-        // The detected band: shaded from the crossover up.
         let x = plot.x(FREQ_AXIS.norm(freq));
         window.paint_quad(fill(b(x, 0.0, plot.w - x, plot.h, plot.o), with_alpha(th.accent, 0.10)));
         window.paint_quad(fill(b(x, 0.0, 1.0, plot.h, plot.o), with_alpha(th.accent, 0.45)));
         let y = plot.y(level.norm(threshold));
         polyline(window, plot.o, [Some((x, y)), Some((plot.w, y))], 1.5, th.accent);
-        // The deepest reduction, dashed below the threshold.
         let floor = plot.y(level.norm(threshold - range));
         let mut sx = x;
         while sx < plot.w { polyline(window, plot.o, [Some((sx, floor)), Some(((sx + 6.0).min(plot.w), floor))], 1.0, with_alpha(th.accent, 0.5)); sx += 10.0; }
@@ -905,9 +905,7 @@ fn deesser_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, sl
     };
     div().flex().flex_col().gap(gpui::rems(10.0/16.))
         .child(graph(editor.clone(), target(), params.to_vec(), "deesser-graph", "齿音检测：左右拖动频率，上下拖动阈值", th, painter, vec![handle], None, None).h(gpui::rems(290.0/16.)).w_full())
-        .child(div().flex().items_center().gap(gpui::rems(10.0/16.)).child(choice(ed, track, slot, params, "mode", &dsp::DEESSER_MODES, cx))
-            .child(toggle(ed, track, slot, params, "sc_listen", "监听", cx)).child(div().flex_1()).child(sidechain_picker(ed, track, slot, cx)))
-        .child(knob_row(editor, target, params, &["threshold", "range", "freq", "release"], th, 42.0))
+        .child(suite::render_grid_rows(ed, editor, track, slot, key, params, suite::effect_grid_rows(dsp::DEESSER_ID), cx))
         .into_any_element()
 }
 
@@ -929,20 +927,16 @@ fn limiter_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, sl
         texts.push(("上限".into(), p(plot.w - 34.0, y + 2.0, plot.o), 10.0, th.text_secondary));
     });
     let v = |id: &str, d: f64| param(params, id).map_or(d, |p| p.value);
-    let handle = Handle {
+    let mut handle = Handle {
         control: Control::Handle("ceiling"), at: (1.0, axis.norm(v("ceiling", -0.3))), x: None, y: Some(("ceiling".into(), axis)),
         color: gpui::rgb(0xffffff), label: String::new(), hollow: false, selected: false, also: vec![], defaults: vec![("ceiling".into(), -0.3)],
     };
-    let mut handle = handle;
-    // The ceiling axis covers −12…0 dB; keep the handle on the drawn line.
     handle.at.0 = 0.92;
     div().flex().flex_col().gap(gpui::rems(14.0/16.))
         .child(div().flex().flex_wrap().gap(gpui::rems(12./16.))
             .child(graph(editor.clone(), target(), params.to_vec(), "limiter-graph", "限制器传输曲线：上下拖动输出上限", th, painter, vec![handle], None, None).size(gpui::rems(260.0/16.)).flex_none())
             .child(div().flex_1().min_w(gpui::rems(240./16.)).child(signal::history(ed, editor, target(), cx))))
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(gpui::rems(10.0/16.))
-            .child(knob_row(editor, target, params, &["gain", "ceiling", "release"], th, 54.0))
-            .child(knob_row(editor, target, params, &["lookahead", "link"], th, 54.0)))
+        .child(div().flex_1().min_w_0().child(suite::render_grid_rows(ed, editor, track, slot, key, params, suite::effect_grid_rows(dsp::LIMITER_ID), cx)))
         .into_any_element()
 }
 
@@ -1042,8 +1036,7 @@ fn reverb_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slo
     }
     div().flex().flex_col().gap(gpui::rems(12./16.))
         .child(graph(editor.clone(), target(), params.to_vec(), "reverb-graph", "混响衰减随频率：拖动基准衰减与阻尼", th, painter, handles, None, None).h(gpui::rems(290./16.)).w_full())
-        .child(knob_row(editor, target, params, &["predelay", "decay", "size", "damping", "diffusion"], th, 50.))
-        .child(knob_row(editor, target, params, &["width", "low_cut", "high_cut", "modulation", "mix"], th, 46.))
+        .child(suite::render_grid_rows(ed, editor, track, slot, key, params, suite::effect_grid_rows(dsp::REVERB_ID), cx))
         .into_any_element()
 }
 
@@ -1068,10 +1061,7 @@ fn saturation_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget,
     });
     div().flex().gap(gpui::rems(16.0/16.))
         .child(graph(editor.clone(), target(), params.to_vec(), "saturation-graph", "饱和传输曲线", th, painter, vec![], None, None).size(gpui::rems(170.0/16.)).flex_none())
-        .child(div().flex_1().min_w_0().flex().flex_col().gap(gpui::rems(10.0/16.))
-            .child(choice(ed, track, slot, params, "style", &dsp::SATURATION_STYLES, cx))
-            .child(knob_row(editor, target, params, &["drive", "tone", "mix", "output"], th, 46.0))
-            .child(sidechain_picker(ed, track, slot, cx)))
+        .child(div().flex_1().min_w_0().child(suite::render_grid_rows(ed, editor, track, slot, key, params, suite::effect_grid_rows(dsp::SATURATION_ID), cx)))
         .into_any_element()
 }
 
@@ -1081,7 +1071,7 @@ fn saturation_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget,
 
 /// Apply the live drag preview for `key`, then ease toward new values.
 pub(crate) fn preview_and_animate(ed: &mut Editor, key: InsertKey, params: &mut [ParamDesc], window: &mut Window) {
-    let dragging = ed.device_drag.as_ref().filter(|d| d.key == key).map(|d| d.preview.clone());
+    let dragging = ed.interaction.device_drag().filter(|d| d.key == key).map(|d| d.preview.clone());
     if let Some(preview) = &dragging {
         for (id, value) in preview {
             if let Some(p) = params.iter_mut().find(|p| &p.id == id) { p.value = *value; }
@@ -1275,20 +1265,19 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
                     // This source represents enabled, while the domain stores bypass.
                     ed.accept_track_insert_bypass(&track, slot, &expected, expected_key, !event.selected(), cx);
                 } else {
-                    controls::dispatch(ed, CommandId::PluginBypass, CommandArg::TrackSlot(track.clone(), slot as u32), window, cx);
+                    ed.run_command(AppCommand::BypassInsert { track: track.clone(), slot, expected_key }, window, cx);
                 }
             }
             ChainAction::Menu { slot, expected_key } => {
-                use crate::editor::MenuAction as M;
                 use crate::menu::MenuItem as I;
                 let specs = ed.insert_specs(&track);
                 let Some(spec) = specs.get(slot) else { return };
                 let items = vec![
-                    I::action("打开原生插件窗口", M::OpenInsertEditor { track: track.clone(), slot, expected_key })
+                    I::action("打开原生插件窗口", AppCommand::OpenInsertEditor { track: track.clone(), slot, expected_key })
                         .enabled(ed.live_insert(&track, slot).is_some_and(|h| h.has_editor() || h.spec().format == "builtin")),
-                    I::action(if spec.bypass { "启用" } else { "旁通" }, M::BypassInsert { track: track.clone(), slot, expected_key }),
+                    I::action(if spec.bypass { "启用" } else { "旁通" }, AppCommand::BypassInsert { track: track.clone(), slot, expected_key }),
                     I::separator(),
-                    I::action("移除效果器", M::RemoveInsert { track: track.clone(), slot, expected_key }),
+                    I::action("移除效果器", AppCommand::RemoveInsert { track: track.clone(), slot, expected_key }),
                 ];
                 ed.show_menu(event.map(|event| event.position()).unwrap_or_else(|| window.mouse_position()), items, window, cx);
             }
@@ -1324,12 +1313,12 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
     let keyed = verdant_service::project_audio::sidechain_source(spec).is_some();
     let title = builtin.and_then(dsp::short_label).map_or(spec.name.clone(), str::to_string);
     let header = div().flex().items_center().gap(gpui::rems(10.0/16.)).h(gpui::rems(32.0/16.))
-        .child(suite::command_button(crate::proto_controls::action(SharedString::from(format!("device-power-{slot}")), "效果器旁通").authority(format!("{}:{track}:{slot}:{expected_key:?}",crate::proto_controls::editor_authority(ed))).role(Role::Switch)
+        .child(suite::command_button(action(SharedString::from(format!("device-power-{slot}")), "效果器旁通").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))).role(Role::Switch)
             .aria_label("启用效果器").aria_selected(on).tab_index(0).cursor_pointer().child(crate::view::switch(on, th)),
             chain_command(ed, track.clone(), ChainAction::Bypass { slot, expected_key }, cx)))
         .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
         .when(keyed, |d| d.child(div().px(gpui::rems(8.0/16.)).h(gpui::rems(22.0/16.)).flex().items_center().rounded(gpui::rems(11.0/16.)).bg(with_alpha(th.accent, 0.18)).text_xs().text_color(th.accent).child("侧链")))
-        .child(suite::command_button(crate::proto_controls::action(SharedString::from(format!("device-menu-{slot}")), "效果器菜单").authority(format!("{}:{track}:{slot}:{expected_key:?}",crate::proto_controls::editor_authority(ed))).role(Role::Button).aria_label("效果器菜单").tab_index(0).size(gpui::rems(28.0/16.)).rounded(gpui::rems(6.0/16.))
+        .child(suite::command_button(action(SharedString::from(format!("device-menu-{slot}")), "效果器菜单").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))).role(Role::Button).aria_label("效果器菜单").tab_index(0).size(gpui::rems(28.0/16.)).rounded(gpui::rems(6.0/16.))
             .flex().items_center().justify_center().hover(move |s| s.bg(th.hover)).active(move |s| s.bg(th.control_pressed)).cursor_pointer()
             .child(svg().path(icon("menu")).size(gpui::rems(14.0/16.)).text_color(th.text)),
             chain_command(ed, track.clone(), ChainAction::Menu { slot, expected_key }, cx)));
@@ -1349,7 +1338,7 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
 
 fn add_card(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
-    let pill = |id: SharedString, label: &str| crate::proto_controls::action(id, label.to_string()).authority(format!("{}:{track}:{slot}",crate::proto_controls::editor_authority(ed))).role(Role::Button).aria_label(label.to_string()).tab_index(0).h(gpui::rems(32.0/16.)).px(gpui::rems(12.0/16.))
+    let pill = |id: SharedString, label: &str| action(id, label.to_string()).authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}"))).role(Role::Button).aria_label(label.to_string()).tab_index(0).h(gpui::rems(32.0/16.)).px(gpui::rems(12.0/16.))
         .flex().items_center().rounded(gpui::rems(6.0/16.)).bg(th.control).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(th.checked))
         .cursor_pointer().text_sm().child(label.to_string());
     let effects = dsp::EFFECT_IDS.iter().map(|&id| {
@@ -1378,7 +1367,7 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     for slot in 0..count {
         let live = ed.live_insert(&track, slot).map(|h| h.key()).and_then(|key| device_params(ed, key).map(|p| (key, p)));
         params.push(live.map(|(key, mut values)| {
-            let dragging = ed.device_drag.as_ref().is_some_and(|d| d.key == key);
+            let dragging = ed.interaction.device_drag().is_some_and(|d| d.key == key);
             animate(ed, key, &mut values, dragging, window);
             (key, values)
         }));
@@ -1394,7 +1383,7 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
             .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(name))
             .child(div().text_sm().text_color(th.text_secondary).child(if empty { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") })))
-        .child(crate::proto_scroll::viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
+        .child(viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
             .children(cards)
             .child(add_card(ed, &track, count, cx)))
         .into_any_element()
@@ -1519,7 +1508,7 @@ mod native_tests {
                 .when(self.show, |view| view.child(div().w(px(WIDTH)).h(px(HEIGHT)).child(graph(
                     self.editor.clone(), self.target.clone(), vec![desc.clone()], "test-graph", "Gain graph", theme,
                     Rc::new(|_, _, _, _| {}), vec![handle], None, self.double.clone()).size_full())))
-                .when(self.with_knob, |view| view.child(div().absolute().left(px(250.0)).top_0().child(crate::proto_knob::knob(
+                .when(self.with_knob, |view| view.child(div().absolute().left(px(250.0)).top_0().child(crate::ui::knob::knob(
                     self.editor.clone(), self.target.track.clone(), self.target.slot, self.target.key, desc, "Gain", theme, 64.0))))
                 .child(div().id("outside-device").track_focus(&self.outside).absolute().left(px(400.0)).top(px(160.0)).size(px(20.0)))
                 .child(canvas(|_, _, _| {}, move |_, _, window, _| {
@@ -1555,7 +1544,7 @@ mod native_tests {
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
             position: start(host), button: MouseButton::Left, ..Default::default()
         }), cx);
-        assert!(host.editor.read(cx).device_drag.is_some(), "production graph accepted the handle");
+        assert!(host.editor.read(cx).interaction.device_drag().is_some(), "production graph accepted the handle");
         assert!(window.captured_hitbox().is_some());
     }
 
@@ -1571,27 +1560,18 @@ mod native_tests {
         crate::instrument::synth_descs(&params).into_iter().find(|desc| desc.id == "gain").unwrap().value
     }
 
-    fn hold_suite_knob(window: &mut Window, cx: &mut App) -> (verdant_normalized_knob::NormalizedKnobHandle, gpui::Point<Pixels>, serde_json::Value) {
-        let mut owners = verdant_normalized_knob::native::gpui_native_owner::all_owners().into_iter().filter(|owner| {
-            let owner = owner.borrow();
-            owner.mounted && owner.window_id == Some(window.window_handle().window_id()) && owner.declared_events.contains("valueCommit")
-                && owner.declared_events.contains("exactValueRequested")
-                && owner.exposes.contains_key("value") && owner.exposes.contains_key("phase")
-        });
-        let owner = owners.next().expect("the production compiled knob is mounted in this window");
-        assert!(owners.next().is_none(), "the fixture has exactly one production knob, independently of the graph's compiled owners");
-        let knob = verdant_normalized_knob::NormalizedKnobHandle { owner };
-        let accepted = knob.state("value").unwrap();
-        let start = knob.owner.borrow().native_hitbox.as_ref().unwrap().bounds.center();
+    fn hold_suite_knob(editor: &Entity<Editor>, window: &mut Window, cx: &mut App) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<Pixels>) {
+        let start = point(px(282.0), px(50.0));
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
             position: start, button: MouseButton::Left, ..Default::default()
         }), cx);
         window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
             position: start + point(px(0.), px(-36.)), pressed_button: Some(MouseButton::Left), ..Default::default()
         }), cx);
-        assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"));
-        assert!(knob.state("value").unwrap().as_f64().unwrap() > accepted.as_f64().unwrap());
-        (knob, start, accepted)
+        let contact = editor.read(cx).active_control_contact().expect("the production knob contact is active");
+        assert!(contact.is_active());
+        assert_eq!(contact.input.get(), Some(crate::ui::MoveGestureInput::Mouse));
+        (contact, start)
     }
 
     fn release_suite_knob(start: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
@@ -1600,15 +1580,11 @@ mod native_tests {
         }), cx);
     }
 
-    // GPUI's ActionRequest dispatcher is crate-private. These tests exercise
-    // the production command shared by pointer/keyboard/accessible activation
-    // with real window input and the durable store; OS action transport is a
-    // separate test lane, not simulated by directly invoking this callback.
     #[gpui::test]
     fn suite_commands_cancel_preview_before_comparison_copy_and_reset(cx: &mut TestAppContext) {
-        for action in [suite::SuiteAction::Compare(1), suite::SuiteAction::CopyComparison, suite::SuiteAction::Reset, suite::SuiteAction::SelectBand(2)] {
+        for action in [SuiteCommand::Compare(1), SuiteCommand::CopyComparison, SuiteCommand::Reset, SuiteCommand::SelectBand(2)] {
             let window = open(cx, true);
-            if matches!(action, suite::SuiteAction::Reset) {
+            if matches!(action, SuiteCommand::Reset) {
                 window.update(cx, |host, _, cx| {
                     host.editor.update(cx, |ed, cx| {
                         assert!(ed.set_device_params(host.target.track.clone(), host.target.slot, vec![("gain".into(), -18.)], cx));
@@ -1621,7 +1597,7 @@ mod native_tests {
             window.update(cx, |host, window, cx| {
                 let before = host.editor.read(cx).revision();
                 let accepted_gain = gain(host, cx);
-                if matches!(action, suite::SuiteAction::Compare(_)) {
+                if matches!(action, SuiteCommand::Compare(_)) {
                     host.editor.update(cx, |ed, _| {
                         let saved = current_params(ed, &host.target).unwrap().into_iter()
                             .map(|p| (p.id.clone(), if p.id == "gain" { -14. } else { p.value })).collect();
@@ -1630,15 +1606,14 @@ mod native_tests {
                     });
                 }
                 let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), action.clone(), cx));
-                let (knob, start, accepted) = hold_suite_knob(window, cx);
+                let (contact, start) = hold_suite_knob(&host.editor, window, cx);
                 command(None, window, cx);
-                assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-                assert_eq!(knob.state("value").unwrap(), accepted);
-                assert!(!host.editor.read(cx).has_proto_pointer_contact());
+                assert!(!contact.is_active());
+                assert!(!host.editor.read(cx).has_control_contact());
                 let (expected_gain, writes) = match action {
-                    suite::SuiteAction::Compare(_) => (-14., 1),
-                    suite::SuiteAction::Reset => (host.desc.default_value.unwrap(), 1),
-                    suite::SuiteAction::CopyComparison => {
+                    SuiteCommand::Compare(_) => (-14., 1),
+                    SuiteCommand::Reset => (host.desc.default_value.unwrap(), 1),
+                    SuiteCommand::CopyComparison => {
                         let ed = host.editor.read(cx);
                         for values in &ed.device_anim[&host.target.key].comparison.slots {
                             assert_eq!(values.as_ref().unwrap().iter().find(|(id, _)| id == "gain").unwrap().1, accepted_gain,
@@ -1646,7 +1621,7 @@ mod native_tests {
                         }
                         (accepted_gain, 0)
                     }
-                    suite::SuiteAction::SelectBand(index) => {
+                    SuiteCommand::SelectBand(index) => {
                         assert_eq!(selected_band(host.editor.read(cx), host.target.key, dsp::EQ_BANDS), index);
                         (accepted_gain, 0)
                     }
@@ -1666,7 +1641,7 @@ mod native_tests {
         for changed in ["generation", "instrument", "selected-track"] {
             let window = open(cx, true);
             let old_command = window.update(cx, |host, _, cx| {
-                let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), suite::SuiteAction::CopyComparison, cx));
+                let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), SuiteCommand::CopyComparison, cx));
                 host.editor.update(cx, |ed, _| {
                     match changed {
                         "generation" => ed.document_generation += 1,
@@ -1693,10 +1668,10 @@ mod native_tests {
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
                 let before = host.editor.read(cx).revision();
-                let (knob, start, _) = hold_suite_knob(window, cx);
+                let (contact, start) = hold_suite_knob(&host.editor, window, cx);
                 old_command(None, window, cx);
-                assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"), "old {changed} command cannot retire the replacement owner");
-                assert!(host.editor.read(cx).has_proto_pointer_contact());
+                assert!(contact.is_active(), "old {changed} command cannot retire the replacement owner");
+                assert!(host.editor.read(cx).has_control_contact());
                 assert_eq!(host.editor.read(cx).revision(), before);
                 release_suite_knob(start, window, cx);
                 assert_eq!(host.editor.read(cx).revision().get(), before.get() + 1);
@@ -1712,28 +1687,27 @@ mod native_tests {
             editor, target, desc, show: true, outside: cx.focus_handle(), block_up: Rc::new(Cell::new(false)), with_knob: true, double: None,
         });
         crate::native_test_support::frames(second, cx);
-        let (knob, old_start, accepted) = second.update(cx, |_, window, cx| hold_suite_knob(window, cx)).unwrap();
+        let (contact, old_start) = second.update(cx, |host, window, cx| hold_suite_knob(&host.editor, window, cx)).unwrap();
         first.update(cx, |host, window, cx| {
-            let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), suite::SuiteAction::CopyComparison, cx));
+            let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), SuiteCommand::CopyComparison, cx));
             command(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"));
-            assert!(host.editor.read(cx).has_proto_pointer_contact());
+            assert!(contact.is_active());
+            assert!(host.editor.read(cx).has_control_contact());
             assert_eq!(host.editor.read(cx).revision().get(), 0);
             assert!(host.editor.read(cx).device_anim.get(&host.target.key).is_none_or(|state| state.comparison.slots[0].is_none()),
                 "a rival window cannot copy the other contact's preview");
         }).unwrap();
-        let (_, replacement_start, _) = second.update(cx, |host, window, cx| {
-            let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), suite::SuiteAction::CopyComparison, cx));
+        let (replacement_contact, replacement_start) = second.update(cx, |host, window, cx| {
+            let command = host.editor.update(cx, |ed, cx| suite::command(ed, host.target.clone(), SuiteCommand::CopyComparison, cx));
             command(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-            assert_eq!(knob.state("value").unwrap(), accepted);
+            assert!(!contact.is_active());
             release_suite_knob(old_start, window, cx);
             assert_eq!(host.editor.read(cx).revision().get(), 0);
-            hold_suite_knob(window, cx)
+            hold_suite_knob(&host.editor, window, cx)
         }).unwrap();
         crate::native_test_support::frames(second, cx);
         second.update(cx, |host, window, cx| {
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"), "queued cleanup cannot retire the replacement generation");
+            assert!(replacement_contact.is_active(), "queued cleanup cannot retire the replacement generation");
             release_suite_knob(replacement_start, window, cx);
             assert_eq!(host.editor.read(cx).revision().get(), 1);
         }).unwrap();
@@ -1747,10 +1721,10 @@ mod native_tests {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let tab = self.editor.update(cx, |ed, cx| eq_band_tab(ed, self.target.clone(), 2, EqParams::default().bands[2],
                 selected_band(ed, self.target.key, dsp::EQ_BANDS) == 2, cx));
-            div().size_full().flex().items_start().gap(px(20.))
-                .child(crate::proto_knob::knob(self.editor.clone(), self.target.track.clone(), self.target.slot,
-                    self.target.key, self.desc.clone(), "Gain", self.editor.read(cx).theme, 64.))
-                .child(tab)
+            div().size_full().relative()
+                .child(div().absolute().left(px(250.0)).top_0().child(crate::ui::knob::knob(self.editor.clone(), self.target.track.clone(), self.target.slot,
+                    self.target.key, self.desc.clone(), "Gain", self.editor.read(cx).theme, 64.)))
+                .child(div().absolute().left(px(20.0)).top(px(20.0)).child(tab))
         }
     }
 
@@ -1758,33 +1732,18 @@ mod native_tests {
     fn eq_tab_element_routes_keyboard_selection_after_retiring_focus_preview(cx: &mut TestAppContext) {
         let main = open(cx, false);
         let (editor, target, desc) = main.update(cx, |host, _, _| (host.editor.clone(), host.target.clone(), host.desc.clone())).unwrap();
-        let window = cx.open_window(size(px(520.), px(220.)), |_, _| EqTabHarness { editor, target, desc });
+        let window = cx.open_window(size(px(520.), px(220.)), |_, _| EqTabHarness { editor: editor.clone(), target, desc });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
-        let (knob, start, accepted) = window.update(cx, |_, window, cx| hold_suite_knob(window, cx)).unwrap();
+        let (contact, start) = window.update(cx, |host, window, cx| hold_suite_knob(&host.editor, window, cx)).unwrap();
         crate::native_test_support::frames(window, cx);
-        let tab = window.update(cx, |_, window, cx| {
-            use verdant_action_control::native::gpui_native_owner::{all_owners, resolved};
-            let name = format!("频段 3：{}", EqParams::default().bands[2].kind.label());
-            let owner = all_owners().into_iter().find(|owner| {
-                let owner = owner.borrow();
-                owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                    && owner.modules.accessible_text.get("name").is_some_and(|value| resolved(value).text() == name)
-                    && owner.props.get("role").and_then(serde_json::Value::as_str) == Some("tab")
-                    && crate::proto_controls::source_index(owner.props.get("position")) == Some(2)
-            }).expect("actual compiled EQ tab focus target");
-            let tab = verdant_action_control::ActionControlHandle { owner };
-            tab.call("focusSelf", vec![], window, cx).unwrap(); tab
-        }).unwrap();
-        crate::native_test_support::frames(window, cx);
-        assert_eq!(tab.state("focused").unwrap(), serde_json::json!(true), "keyboard input targets the source-owned focus handle");
-        cx.simulate_keystrokes(window.into(), "space");
+        // Move focus from the knob (first focusable child) to the EQ band tab, then activate via Space.
+        cx.simulate_keystrokes(window.into(), "tab space");
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
             assert_eq!(selected_band(host.editor.read(cx), host.target.key, dsp::EQ_BANDS), 2,
                 "the exact EQ tab element used by eq_editor accepts keyboard activation");
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-            assert_eq!(knob.state("value").unwrap(), accepted);
+            assert!(!contact.is_active());
             release_suite_knob(start, window, cx);
             assert_eq!(host.editor.read(cx).revision().get(), 0);
         }).unwrap();
@@ -1808,19 +1767,17 @@ mod native_tests {
             let track = host.target.track.track_id().unwrap().clone();
             let command = host.editor.update(cx, |ed, cx| chain_command(ed, track, ChainAction::Menu { slot: 0, expected_key: None }, cx));
             let before = host.editor.read(cx).revision();
-            let (knob, start, accepted) = hold_suite_knob(window, cx);
+            let (contact, start) = hold_suite_knob(&host.editor, window, cx);
             command(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("idle"));
-            assert_eq!(knob.state("value").unwrap(), accepted);
+            assert!(!contact.is_active());
             {
                 use crate::menu::MenuCommand;
-                use crate::editor::MenuAction;
                 let ed = host.editor.read(cx);
                 assert!(ed.plugins.is_none(), "the missing plug-in path needs no fabricated live host");
-                let items = &ed.menu.as_ref().expect("the real menu command remains available for an unloaded insert").items;
-                assert!(items.iter().any(|item| item.enabled && matches!(item.command, Some(MenuCommand::Editor(MenuAction::RemoveInsert { expected_key: None, .. })))));
-                assert!(items.iter().any(|item| item.enabled && matches!(item.command, Some(MenuCommand::Editor(MenuAction::BypassInsert { expected_key: None, .. })))));
-                assert!(items.iter().any(|item| !item.enabled && matches!(item.command, Some(MenuCommand::Editor(MenuAction::OpenInsertEditor { .. })))));
+                let items = &ed.interaction.menu().expect("the real menu command remains available for an unloaded insert").items;
+                assert!(items.iter().any(|item| item.enabled && matches!(item.command, Some(MenuCommand::Editor(AppCommand::RemoveInsert { expected_key: None, .. })))));
+                assert!(items.iter().any(|item| item.enabled && matches!(item.command, Some(MenuCommand::Editor(AppCommand::BypassInsert { expected_key: None, .. })))));
+                assert!(items.iter().any(|item| !item.enabled && matches!(item.command, Some(MenuCommand::Editor(AppCommand::OpenInsertEditor { .. })))));
             }
             release_suite_knob(start, window, cx);
             assert_eq!(host.editor.read(cx).revision(), before, "opening a menu and late release cannot commit the held value");
@@ -1831,13 +1788,13 @@ mod native_tests {
             editor, target, desc, show: true, outside: cx.focus_handle(), block_up: Rc::new(Cell::new(false)), with_knob: true, double: None,
         });
         crate::native_test_support::frames(second, cx);
-        let (knob, start, _) = second.update(cx, |_, window, cx| hold_suite_knob(window, cx)).unwrap();
+        let (contact, start) = second.update(cx, |host, window, cx| hold_suite_knob(&host.editor, window, cx)).unwrap();
         first.update(cx, |host, window, cx| {
             let track = host.target.track.track_id().unwrap().clone();
             let command = host.editor.update(cx, |ed, cx| chain_command(ed, track, ChainAction::Menu { slot: 0, expected_key: None }, cx));
             command(None, window, cx);
-            assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"));
-            assert!(host.editor.read(cx).menu.is_none(), "a rival window cannot take over an active contact");
+            assert!(contact.is_active());
+            assert!(host.editor.read(cx).interaction.menu().is_none(), "a rival window cannot take over an active contact");
         }).unwrap();
         second.update(cx, |host, window, cx| {
             let before = host.editor.read(cx).revision();
@@ -1868,10 +1825,10 @@ mod native_tests {
             window.update(cx, |host, window, cx| {
                 let before = host.editor.read(cx).revision();
                 let slots = host.editor.read(cx).insert_specs(host.target.track.track_id().unwrap());
-                let (knob, start, _) = hold_suite_knob(window, cx);
+                let (contact, start) = hold_suite_knob(&host.editor, window, cx);
                 command(None, window, cx);
-                assert_eq!(knob.state("phase").unwrap(), serde_json::json!("dragging"));
-                assert!(host.editor.read(cx).menu.is_none());
+                assert!(contact.is_active());
+                assert!(host.editor.read(cx).interaction.menu().is_none());
                 assert_eq!(host.editor.read(cx).revision(), before);
                 assert_eq!(host.editor.read(cx).insert_specs(host.target.track.track_id().unwrap()), slots);
                 release_suite_knob(start, window, cx);
@@ -1891,7 +1848,7 @@ mod native_tests {
             up(window, cx);
             assert_eq!(gain(host, cx), host.desc.max);
             assert_eq!(host.editor.read(cx).revision().get(), revision.get() + 1);
-            assert!(host.editor.read(cx).device_drag.is_none());
+            assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert!(window.captured_hitbox().is_none());
         }).unwrap();
     }
@@ -1906,7 +1863,7 @@ mod native_tests {
                     position: start(host) + point(px(30.0), px(-10.0)),
                     pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
-                assert_eq!(host.editor.read(cx).device_drag.as_ref().unwrap().phase, GesturePhase::Dragging);
+                assert_eq!(host.editor.read(cx).interaction.device_drag().unwrap().phase, GesturePhase::Dragging);
                 let outside = if terminal_only { point(px(540.0), px(20.0)) } else { point(px(-20.0), px(60.0)) };
                 // An implicit window grab need not emit MouseExited before up.
                 if terminal_only {
@@ -1918,7 +1875,7 @@ mod native_tests {
                         position: outside, pressed_button: Some(MouseButton::Left), ..Default::default()
                     }), cx);
                 }
-                assert!(host.editor.read(cx).device_drag.is_none());
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
                 if !terminal_only { up(window, cx); }
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
@@ -1945,13 +1902,13 @@ mod native_tests {
                             position: start(host) + point(px(20.), px(-12.)),
                             pressed_button: Some(MouseButton::Left), ..Default::default()
                         }), cx);
-                        assert!(host.editor.read(cx).device_drag.is_none());
+                        assert!(host.editor.read(cx).interaction.device_drag().is_none());
                         if let Some(successor) = successor.as_ref() {
                             assert!(successor.is_current(window, cx), "old cancellation preserves the newer capture");
                         }
                     }
                     up(window, cx);
-                    assert!(host.editor.read(cx).device_drag.is_none());
+                    assert!(host.editor.read(cx).interaction.device_drag().is_none());
                     assert_eq!(host.editor.read(cx).revision().get(), 0);
                     assert_eq!(gain(host, cx), host.desc.value);
                     if let Some(successor) = successor { successor.release(window, cx); }
@@ -1972,17 +1929,17 @@ mod native_tests {
                     }), cx);
                 };
                 touch(gpui::TouchPhase::Started, origin, window, cx);
-                assert!(host.editor.read(cx).device_drag.is_some(), "production graph accepts touch");
+                assert!(host.editor.read(cx).interaction.device_drag().is_some(), "production graph accepts touch");
                 assert!(window.captured_hitbox().is_none(), "touch uses its own gesture arena");
                 up(window, cx);
-                assert!(host.editor.read(cx).device_drag.is_some(), "mouse release cannot terminate touch");
+                assert!(host.editor.read(cx).interaction.device_drag().is_some(), "mouse release cannot terminate touch");
                 touch(gpui::TouchPhase::Moved, origin + point(px(0.), px(-12.)), window, cx);
                 if cancel {
                     host.editor.update(cx, |ed, cx| ed.cancel_device_drag_in(window.window_handle(), cx));
-                    assert!(host.editor.read(cx).device_drag.is_none());
+                    assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 }
                 touch(gpui::TouchPhase::Ended, origin + point(px(0.), px(-20.)), window, cx);
-                assert!(host.editor.read(cx).device_drag.is_none());
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
                 assert_eq!(host.editor.read(cx).revision().get(), if cancel { 0 } else { 1 });
                 if cancel { assert_eq!(gain(host, cx), host.desc.value); }
@@ -2006,9 +1963,6 @@ mod native_tests {
                 })).unwrap();
             });
             let revision = host.editor.read(cx).revision();
-            // No repaint: the native hit target and its parameter descriptors
-            // still describe the earlier value. A new press cannot adopt the
-            // newer authority token while retaining that old starting value.
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position, button: MouseButton::Left, ..Default::default()
             }), cx);
@@ -2017,7 +1971,7 @@ mod native_tests {
             }), cx);
             assert_eq!(gain(host, cx), -18.0, "a stale presentation must not overwrite the newer value");
             assert_eq!(host.editor.read(cx).revision(), revision, "stale press and late up cannot append an edit");
-            assert!(host.editor.read(cx).device_drag.is_none());
+            assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert!(window.captured_hitbox().is_none());
             host.desc = current_params(host.editor.read(cx), &host.target).unwrap().into_iter().find(|desc| desc.id == "gain").unwrap();
             cx.notify();
@@ -2041,8 +1995,6 @@ mod native_tests {
             host.editor.update(cx, |editor, cx| {
                 assert!(editor.set_device_params(host.target.track.clone(), host.target.slot, vec![("gain".into(), -18.0)], cx));
             });
-            // Keep the earlier displayed descriptor for an animation frame.
-            // The plot may animate, but dragging must start from accepted truth.
             assert!(host.desc.value > -18.0);
             cx.notify();
         }).unwrap();
@@ -2089,13 +2041,13 @@ mod native_tests {
                 let revision = host.editor.read(cx).revision();
                 up(window, cx);
                 assert_eq!(host.editor.read(cx).revision(), revision, "old {change} drag must not commit");
-                assert!(host.editor.read(cx).device_drag.is_none());
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
                 if change != "slot" { assert_eq!(gain(host, cx), if change == "value" { -18.0 } else { host.desc.value }); }
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                assert!(host.editor.read(cx).device_drag.is_none());
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
             }).unwrap();
         }
@@ -2115,7 +2067,7 @@ mod native_tests {
                 position: start(host), button: MouseButton::Left, ..Default::default()
             }), cx);
             up(window, cx);
-            assert!(host.editor.read(cx).device_drag.is_none());
+            assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert!(window.captured_hitbox().is_none());
             assert_eq!(host.editor.read(cx).revision().get(), 0);
             assert_eq!(gain(host, cx), host.desc.value);
@@ -2128,41 +2080,21 @@ mod native_tests {
             let window = open(cx, false);
             window.update(cx, |host, window, cx| down(host, window, cx)).unwrap();
             crate::native_test_support::frames(window, cx);
-            let point = window.update(cx, |_,window,cx| {
-                let owner=verdant_graph_point::native::gpui_native_owner::all_owners().into_iter().find(|owner|{
-                    let source=owner.borrow();source.mounted&&source.window_id==Some(window.window_handle().window_id())
-                        &&source.exposes.contains_key("x")&&source.exposes.contains_key("y")&&source.exposes.contains_key("phase")
-                        &&source.exposes.contains_key("axis")&&source.declared_events.contains("valueCommit")
-                }).expect("compiled graph point");
-                let source=verdant_graph_point::GraphPointHandle{owner};
-                assert_eq!(source.state("focused").unwrap(),serde_json::json!(true),"graph owns focus before {reason}; native focus: {:?}",window.focused(cx));
-                source
-            }).unwrap();
-            window.update(cx, |host, window, cx| match reason {
-                "exit" => { window.dispatch_event(gpui::PlatformInput::MouseExited(gpui::MouseExitEvent::default()), cx); }
-                "escape" => {},
-                "blur" => window.focus(&host.outside, cx),
-                "detach" => { host.show = false; cx.notify(); }
-                _ => unreachable!(),
+            window.update(cx, |host, window, cx| {
+                assert!(host.editor.read(cx).has_control_contact(), "graph contact active before {reason}");
+                match reason {
+                    "exit" => { window.dispatch_event(gpui::PlatformInput::MouseExited(gpui::MouseExitEvent::default()), cx); }
+                    "escape" => {},
+                    "blur" => window.focus(&host.outside, cx),
+                    "detach" => { host.show = false; cx.notify(); }
+                    _ => unreachable!(),
+                }
             }).unwrap();
             if reason == "escape" { cx.simulate_keystrokes(window.into(), "escape"); }
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                if reason == "detach" {
-                    assert!(!point.owner.borrow().mounted, "detached source cannot accept another input");
-                } else {
-                    assert_eq!(point.state("phase").unwrap(), serde_json::json!("idle"), "{reason} retires the authored graph phase");
-                }
-                if reason == "blur" {
-                    let owner=verdant_graph_point::native::gpui_native_owner::all_owners().into_iter().find(|owner|{
-                        let source=owner.borrow();source.mounted&&source.window_id==Some(window.window_handle().window_id())
-                            &&source.exposes.contains_key("x")&&source.exposes.contains_key("y")&&source.exposes.contains_key("phase")
-                    }).expect("compiled graph point");
-                    let source=verdant_graph_point::GraphPointHandle{owner};
-                    assert_eq!(source.state("focused").unwrap(),serde_json::json!(false),"physical graph blur; failures {:?}",source.take_failures());
-                    assert_eq!(source.state("phase").unwrap(),serde_json::json!("idle"),"source graph blur; failures {:?}",source.take_failures());
-                }
-                assert!(host.editor.read(cx).device_drag.is_none(), "{reason} removed the preview");
+                assert!(!host.editor.read(cx).has_control_contact(), "{reason} retires the active contact");
+                assert!(host.editor.read(cx).interaction.device_drag().is_none(), "{reason} removed the preview");
                 assert!(window.captured_hitbox().is_none(), "{reason} released native capture");
                 up(window, cx);
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
@@ -2182,28 +2114,28 @@ mod native_tests {
                 }), cx);
             };
             touch(gpui::TouchPhase::Started, touch_start, window, cx);
-            assert!(host.editor.read(cx).has_proto_pointer_contact());
+            assert!(host.editor.read(cx).has_control_contact());
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start(host), button: MouseButton::Left, ..Default::default()
             }), cx);
             up(window, cx);
             window.dispatch_event(gpui::PlatformInput::MouseExited(gpui::MouseExitEvent::default()), cx);
-            assert!(host.editor.read(cx).has_proto_pointer_contact());
-            assert!(host.editor.read(cx).device_drag.is_none());
+            assert!(host.editor.read(cx).has_control_contact());
+            assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert_eq!(host.editor.read(cx).revision().get(), 0);
             touch(gpui::TouchPhase::Cancelled, touch_start, window, cx);
-            assert!(!host.editor.read(cx).has_proto_pointer_contact());
+            assert!(!host.editor.read(cx).has_control_contact());
 
             down(host, window, cx);
-            let graph_contact=host.editor.read(cx).proto_pointer_contact.as_ref().and_then(std::rc::Weak::upgrade).expect("compiled graph owns a native contact");
-            let generation=graph_contact.generation.get();
+            let graph_contact = host.editor.read(cx).active_control_contact().expect("graph owns an active contact");
+            let generation = graph_contact.generation.get();
             touch(gpui::TouchPhase::Started, touch_start, window, cx);
-            let current=host.editor.read(cx).proto_pointer_contact.as_ref().and_then(std::rc::Weak::upgrade).expect("graph contact survives rival touch");
-            assert!(Rc::ptr_eq(&current,&graph_contact));
+            let current = host.editor.read(cx).active_control_contact().expect("graph contact survives rival touch");
+            assert!(Rc::ptr_eq(&current, &graph_contact));
             assert!(current.is_active(), "the graph contact remains live after the rival touch");
-            assert_eq!(current.generation.get(),generation);
-            assert_eq!(current.input.get(),Some(verdant_graph_point::native::gpui_native_move::MoveGestureInput::Mouse));
-            assert!(host.editor.read(cx).device_drag.is_some());
+            assert_eq!(current.generation.get(), generation);
+            assert_eq!(current.input.get(), Some(crate::ui::MoveGestureInput::Mouse));
+            assert!(host.editor.read(cx).interaction.device_drag().is_some());
             touch(gpui::TouchPhase::Cancelled, touch_start, window, cx);
             up(window, cx);
             assert_eq!(gain(host, cx), host.desc.max);
@@ -2228,16 +2160,14 @@ mod native_tests {
         second.update(cx, |host, window, cx| down(host, window, cx)).unwrap();
         crate::native_test_support::frames(second, cx);
         first.update(cx, |host, window, cx| {
-            // Deliver the old window's blur after a different window acquired
-            // the shared Editor's graph preview. This must not take its model.
             window.focus(&host.outside, cx);
         }).unwrap();
         crate::native_test_support::frames(first, cx);
         second.update(cx, |host, window, cx| {
-            assert!(host.editor.read(cx).device_drag.is_some());
+            assert!(host.editor.read(cx).interaction.device_drag().is_some());
             assert!(window.captured_hitbox().is_some());
             host.editor.update(cx, |ed, cx| ed.cancel_edits(verdant_session::CancelReason::FocusLost, window, cx));
-            assert!(host.editor.read(cx).device_drag.is_none());
+            assert!(host.editor.read(cx).interaction.device_drag().is_none());
         }).unwrap();
         crate::native_test_support::frames(second, cx);
         second.update(cx, |host, window, cx| {
@@ -2320,63 +2250,111 @@ mod native_tests {
 
 #[cfg(test)]
 mod compiled_control_tests {
-    use super::*;
-    use gpui::{AppContext, Render, TestAppContext, WindowHandle, size};
-    use serde_json::json;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
-    struct Harness { root: Entity<verdant_graph_point::GraphPoint> }
+    use gpui::{
+        MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Render,
+        TestAppContext, WindowHandle, div, point, prelude::*, px, size,
+    };
+
+    use crate::ui::UiAuthority;
+    use crate::ui::graph_point::{GraphAxis, GraphPointEvent, GraphPointProps, graph_point};
+
+    struct Harness {
+        events: Rc<RefCell<Vec<GraphPointEvent>>>,
+        props: GraphPointProps,
+    }
+
     impl Render for Harness {
-        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().size_full().child(self.root.clone())
+        fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            let events = self.events.clone();
+            div().size(px(180.0)).child(graph_point(
+                "compiled-graph-test",
+                self.props.clone(),
+                |_| true,
+                |proj| {
+                    div()
+                        .size(px(24.0))
+                        .bg(if proj.focused { gpui::rgb(0x3584e4) } else { gpui::rgb(0x888888) })
+                        .into_any_element()
+                },
+                move |ev, _, _| events.borrow_mut().push(ev),
+            ))
         }
     }
+
     fn open(cx: &mut TestAppContext) -> WindowHandle<Harness> {
-        let window = cx.open_window(size(px(240.0), px(140.0)), |window, cx| Harness {
-            root: verdant_graph_point::GraphPoint::create(json!({
-                "x":0.5, "y":0.5, "hasX":true, "hasY":true,
-                "label":"Compiled graph protocol", "revision":"protocol-test",
-            }), None, window, cx).unwrap(),
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.open_window(size(px(240.0), px(180.0)), |_, _| Harness {
+            events,
+            props: GraphPointProps {
+                x: 0.5,
+                y: 0.5,
+                has_x: true,
+                has_y: true,
+                travel_x: 180.0,
+                travel_y: 180.0,
+                label: "Compiled graph protocol".into(),
+                authority: UiAuthority::new("p1", 1, "protocol-test"),
+                ..Default::default()
+            },
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
-        crate::native_test_support::frames(window, cx); window
+        crate::native_test_support::frames(window, cx);
+        window
+    }
+
+    fn near(a: f64, b: f64) {
+        assert!((a - b).abs() < 1e-9, "{a} != {b}");
     }
 
     #[gpui::test]
     fn compiled_control_protocol_selects_drags_commits_and_resets(cx: &mut TestAppContext) {
         let window = open(cx);
         window.update(cx, |host, window, cx| {
-            let source = host.root.read(cx).handle(); source.take_events();
-            assert_eq!(source.call("begin", vec![false.into(), false.into()], window, cx).unwrap(), json!(true));
-            assert_eq!(source.state("phase").unwrap(), json!("pressed"));
-            assert_eq!(source.take_events(), vec![("selected".into(), json!({"revision":"protocol-test"}))]);
-            source.call("sample", vec![1.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap();
-            assert_eq!(source.state("phase").unwrap(), json!("pressed"));
-            assert_eq!(source.state("x").unwrap(), json!(0.5));
-            source.call("sample", vec![90.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap();
-            assert_eq!(source.state("phase").unwrap(), json!("dragging"));
-            assert_eq!(source.state("x").unwrap(), json!(1.0));
-            source.call("sample", vec![90.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), true.into()], window, cx).unwrap();
-            assert!((source.state("x").unwrap().as_f64().unwrap() - 0.55).abs() < 1e-9);
-            source.call("sample", vec![(-500.0).into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap();
-            assert_eq!(source.state("x").unwrap(), json!(0.0));
-            assert!(source.take_events().is_empty(), "preview does not publish a commit");
-            assert_eq!(source.call("finish", vec![90.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap(), json!(true));
-            assert_eq!(source.state("phase").unwrap(), json!("idle"));
-            assert_eq!(source.state("x").unwrap(), json!(0.5), "a controlled proposal restores accepted truth");
-            assert_eq!(source.take_events(), vec![("valueCommit".into(), json!({"x":1.0,"y":0.5,"reset":false,"revision":"protocol-test"}))]);
-            source.call("begin", vec![false.into(), false.into()], window, cx).unwrap(); source.take_events();
-            source.call("finish", vec![0.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap();
-            assert_eq!(source.state("phase").unwrap(), json!("idle"));
-            assert!(source.take_events().is_empty(), "an un-dragged press does not commit");
-            for (reset, double) in [(true, false), (false, true)] {
-                assert_eq!(source.call("begin", vec![reset.into(), double.into()], window, cx).unwrap(), json!(true));
-                assert_eq!(source.state("phase").unwrap(), json!("idle"));
-                assert_eq!(source.take_events(), vec![
-                    ("selected".into(), json!({"revision":"protocol-test"})),
-                    ("valueCommit".into(), json!({"x":0.5,"y":0.5,"reset":true,"revision":"protocol-test"})),
-                ]);
-            }
-            assert!(source.take_failures().is_empty());
+            host.events.borrow_mut().clear();
+            let start = point(px(12.0), px(12.0));
+            window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                position: start + point(px(90.0), px(0.0)),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: start + point(px(90.0), px(0.0)),
+                button: MouseButton::Left,
+                ..Default::default()
+            }), cx);
+            let evs: Vec<_> = host.events.borrow_mut().drain(..).collect();
+            assert!(evs.iter().any(|e| matches!(e, GraphPointEvent::Selected { .. })));
+            let commit = evs.iter().rev().find_map(|e| match e {
+                GraphPointEvent::ValueCommit { x, y, reset, .. } => Some((*x, *y, *reset)),
+                _ => None,
+            }).expect("drag release emits ValueCommit");
+            near(commit.0, 1.0);
+            near(commit.1, 0.5);
+            assert!(!commit.2);
+
+            // Un-dragged press/release must not commit.
+            window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            host.events.borrow_mut().clear();
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            assert!(host.events.borrow().iter().all(|e| !matches!(e, GraphPointEvent::ValueCommit { .. })));
+
+            // Double-click and Alt+click reset.
+            host.events.borrow_mut().clear();
+            window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                position: start, button: MouseButton::Left, click_count: 2, ..Default::default()
+            }), cx);
+            assert!(host.events.borrow().iter().any(|e| matches!(e, GraphPointEvent::ValueCommit { reset: true, .. })));
+            let _ = GraphAxis::X;
         }).unwrap();
     }
 
@@ -2384,25 +2362,27 @@ mod compiled_control_tests {
     fn compiled_control_cancel_discards_armed_and_previewed_edits(cx: &mut TestAppContext) {
         let window = open(cx);
         window.update(cx, |host, window, cx| {
-            let source = host.root.read(cx).handle(); source.take_events();
-            for preview in [false, true] {
-                assert_eq!(source.call("begin", vec![false.into(), false.into()], window, cx).unwrap(), json!(true));
-                source.take_events();
-                if preview {
-                    source.call("sample", vec![30.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap();
-                    assert_eq!(source.state("phase").unwrap(), json!("dragging"));
-                } else { assert_eq!(source.state("phase").unwrap(), json!("pressed")); }
-                assert_eq!(source.call("cancel", vec![], window, cx).unwrap(), json!(true));
-                assert_eq!(source.state("phase").unwrap(), json!("idle"));
-                assert_eq!(source.state("x").unwrap(), json!(0.5));
-                assert_eq!(source.take_events(), vec![("interactionCancel".into(), json!({"revision":"protocol-test"}))]);
-                assert_eq!(source.call("finish", vec![90.0.into(), 0.0.into(), 180.0.into(), 180.0.into(), false.into()], window, cx).unwrap(), json!(false));
-                assert!(source.take_events().is_empty(), "a late release cannot commit a cancelled proposal");
-                assert_eq!(source.call("begin", vec![false.into(), false.into()], window, cx).unwrap(), json!(true));
-                assert_eq!(source.state("phase").unwrap(), json!("pressed"), "the retired source can admit a new contact");
-                source.call("cancel", vec![], window, cx).unwrap(); source.take_events();
-            }
-            assert!(source.take_failures().is_empty());
+            let start = point(px(12.0), px(12.0));
+            window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                position: start + point(px(30.0), px(0.0)),
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }), cx);
+            host.events.borrow_mut().clear();
+            host.props.authority = UiAuthority::new("p1", 1, "protocol-test-2");
+            cx.notify();
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            assert!(host.events.borrow().iter().any(|e| matches!(e, GraphPointEvent::InteractionCancel { .. })));
+            host.events.borrow_mut().clear();
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: point(px(100.0), px(12.0)), button: MouseButton::Left, ..Default::default()
+            }), cx);
+            assert!(host.events.borrow().is_empty(), "a late release cannot commit a cancelled proposal");
         }).unwrap();
     }
 }

@@ -1,12 +1,11 @@
-//! Explicit domain/session bindings for the authored Proto UI planner.
-//! The compiled source chooses guards, transitions and ordered effects;
+//! Explicit domain/session bindings for the exhaustive gesture planner.
+//! `NoteGesturePlanner` chooses guards, transitions and ordered effects;
 //! this file implements only the named operations over immutable input and
 //! the real EditorSession/ProjectStore command boundary.
 
-use verdant_ui_protocol::{
+use crate::gesture::{
     GestureEvent, GesturePhase as NoteGesturePhase, NoteEffect as Op,
-    NoteGuards as GuardFacts, NoteMachine as Machine, NotePlan as NoteGesturePlan,
-    PlannerError, plan_note,
+    NoteGesturePlanner, NoteGuards as GuardFacts, NoteMachine as Machine,
 };
 
 use crate::session::{DRAG_THRESHOLD_PX, TOUCH_DRAG_THRESHOLD_PX};
@@ -81,17 +80,6 @@ fn guard_facts(session: &EditorSession, project: &Project, revision: Revision, e
     facts
 }
 
-fn plan(machine: Machine, phase: NoteGesturePhase, event: &InputEvent, facts: &GuardFacts) -> Result<NoteGesturePlan, PlannerError> {
-    let event = match event {
-        InputEvent::PointerDown { .. } => GestureEvent::Down,
-        InputEvent::PointerMove { .. } => GestureEvent::Move,
-        InputEvent::PointerUp => GestureEvent::Up,
-        InputEvent::PointerUpAt { .. } => unreachable!("terminal sample is normalized by EditorSession"),
-        InputEvent::Cancel(_) => GestureEvent::Cancel,
-    };
-    plan_note(machine, phase, event, facts)
-}
-
 pub(crate) fn dispatch(session: &mut EditorSession, project: &Project, revision: Revision, event: &InputEvent, pointer: PointerId) -> Vec<Effect> {
     let active = active_machine(session);
     let idle = [Machine::Resize, Machine::Duplicate, Machine::Move, Machine::Marquee];
@@ -101,22 +89,18 @@ pub(crate) fn dispatch(session: &mut EditorSession, project: &Project, revision:
     // Source-selected SelectOnly / Extend / Toggle operations may change
     // selection before Begin, so retain the pre-effect click semantics.
     let click_only = facts.hit_selected_note && !facts.toggle_modifier && !facts.extend_modifier && session.selection.len() > 1;
+    let gesture_event = match event {
+        InputEvent::PointerDown { .. } => GestureEvent::Down,
+        InputEvent::PointerMove { .. } => GestureEvent::Move,
+        InputEvent::PointerUp => GestureEvent::Up,
+        InputEvent::PointerUpAt { .. } => unreachable!("terminal sample is normalized by EditorSession"),
+        InputEvent::Cancel(_) => GestureEvent::Cancel,
+    };
     let mut out = Vec::new();
     for &machine in candidates {
-        let decision = match plan(machine, phase, event, &facts) {
-            Ok(decision) => decision,
-            Err(error) => {
-                // An incompatible generated protocol cancels the preview before
-                // any decoded effect is applied, and reports the real failure.
-                session.gesture = None;
-                session.autoscroll_active = false;
-                session.release_pointer(&mut out);
-                out.push(Effect::Notice(format!("交互协议失败，已取消拖拽：{error}")));
-                return out;
-            }
-        };
+        let decision = NoteGesturePlanner::plan(machine, phase, gesture_event, &facts);
         if decision.effects.is_empty() {
-            assert_eq!(decision.next_phase, phase, "compiled note gesture planner changed phase without effects");
+            assert_eq!(decision.next_phase, phase, "note gesture planner changed phase without effects");
         } else {
             for op in decision.effects {
                 apply(op, session, project, revision, event, pointer, click_only, &mut out);
@@ -125,7 +109,7 @@ pub(crate) fn dispatch(session: &mut EditorSession, project: &Project, revision:
                 NoteGesturePhase::Idle => session.gesture = None,
                 NoteGesturePhase::Armed | NoteGesturePhase::Dragging => {
                     let phase = if decision.next_phase == NoteGesturePhase::Armed { Phase::Armed } else { Phase::Dragging };
-                    session.gesture.as_mut().expect("compiled note gesture planner retained an active phase without a gesture").phase = phase;
+                    session.gesture.as_mut().expect("note gesture planner retained an active phase without a gesture").phase = phase;
                 }
             }
         }

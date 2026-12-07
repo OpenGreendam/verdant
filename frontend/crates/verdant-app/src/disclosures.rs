@@ -113,6 +113,7 @@ pub fn open(cx: &mut App) {
 }
 
 /// Main editor consumer: language buttons update the live prefs before saving.
+#[allow(dead_code)]
 pub fn open_for_editor(editor: Entity<Editor>, cx: &mut App) {
     open_window(Some(editor.downgrade()), cx);
 }
@@ -163,14 +164,18 @@ impl Disclosures {
 }
 
 impl Render for Disclosures {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = i18n::current(cx); let semantics = Surface::Disclosures.semantics(locale);
-        let props = serde_json::json!({"label":semantics.label, "description":semantics.description, "role":"document", "autoFocus":true});
         let entity = cx.entity();
-        let draw = std::rc::Rc::new(move |_handle: &verdant_scroll_region::ScrollRegionHandle, focus: &FocusHandle, _engine: Option<crate::proto_scroll::EngineBinding>, window: &mut Window, cx: &mut App| {
-            entity.update(cx, |view, cx| { view.focus = focus.clone(); view.native_content(window, cx) })
+        let draw: crate::ui::scroll::Draw = std::rc::Rc::new(move |focus: &FocusHandle, engine: Option<crate::ui::scroll::EngineBinding>, window: &mut Window, cx: &mut App| {
+            let handle = engine.expect("scroll region engine").handle(cx);
+            entity.update(cx, |view, cx| {
+                view.focus = focus.clone();
+                div().id("disclosures-scroll").size_full().overflow_y_scroll().track_scroll(&handle)
+                    .child(view.native_content(window, cx)).into_any_element()
+            })
         });
-        crate::proto_scroll::region("compiled-disclosures-scroll", props, draw)
+        crate::ui::scroll::region("compiled-disclosures-scroll", semantics.label, draw)
     }
 }
 
@@ -197,7 +202,7 @@ impl Disclosures {
                     .child(body(locale.text(Key::LanguageHelp), th))
                     .child(div().flex().gap(px(8.0)).children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
                         let entity = cx.entity();
-                        crate::proto_controls::action(choice.code(), choice.native_name()).role(Role::RadioButton)
+                        crate::ui::controls::action(choice.code(), choice.native_name()).role(Role::RadioButton)
                             .navigation(index, Locale::ALL.len(), move |index, _, cx| {
                                 if let Some(choice) = Locale::ALL.get(index) { entity.update(cx, |view, cx| view.choose_locale(*choice, cx)); }
                             })

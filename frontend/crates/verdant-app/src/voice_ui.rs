@@ -103,27 +103,30 @@ impl Editor {
     }
 
     pub fn voice_import_details(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let prompt = self.text_prompt.as_ref()?;
+        let prompt = self.interaction.text_prompt()?;
         let PromptPurpose::Integration(integrations::IntegrationPrompt::InstallVoice(draft)) =
             &prompt.purpose else { return None; };
         let th = self.theme;
         let accepted = draft.evidence.rights_attested;
         let instance = prompt.instance.clone();
-        let basis = crate::proto_controls::editor_authority(self);
-        let authority = format!("{basis}:{instance}:{:?}:{:?}:{:?}", draft.assets.voice_package, draft.evidence.token, draft.evidence.model);
+        let basis = crate::ui::UiAuthority::for_editor(self);
+        let authority = basis.clone().with_scope(format!(
+            "{instance}:{:?}:{:?}:{:?}",
+            draft.assets.voice_package, draft.evidence.token, draft.evidence.model
+        ));
         let label = "我有权使用这些原始数据及其迁移声库";
         Some(div().flex().flex_col().gap(px(6.)).text_xs()
             .child(format!("声库：{}", draft.assets.voice_package.as_ref()?.display()))
             .child(format!("原始 TKN：{}", draft.evidence.token.display()))
             .child(format!("原始 BIN：{}", draft.evidence.model.display()))
             .child(div().text_color(th.text_secondary).child("安装会核对文件内容并保存来源记录。原始文件匹配与您的使用权声明分别记录。"))
-            .child(crate::proto_controls::action("voice-rights-attestation", label).role(Role::CheckBox)
+            .child(crate::ui::controls::action("voice-rights-attestation", label).role(Role::CheckBox)
                 .authority(authority)
                 .aria_selected(accepted).tab_index(0).p(px(8.)).rounded(px(5.)).bg(th.control)
                 .child(format!("{} {label}", if accepted { "☑" } else { "☐" }))
-                .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
-                    if crate::proto_controls::editor_authority(ed) != basis { return; }
-                    let Some(prompt) = &mut ed.text_prompt else { return; };
+                .on_click(cx.listener(move |ed, event: &crate::ui::Activation, _, cx| {
+                    if !basis.matches_editor(ed) { return; }
+                    let Some(prompt) = ed.interaction.text_prompt_mut() else { return; };
                     if prompt.instance != instance { return; }
                     if let PromptPurpose::Integration(integrations::IntegrationPrompt::InstallVoice(draft)) = &mut prompt.purpose {
                         if draft.evidence.rights_attested != accepted { return; }

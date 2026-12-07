@@ -1,5 +1,5 @@
 use super::{modulation_batch, modulation_parameter, vibrato_preset_batch};
-use crate::generated::controls::{self, CommandArg, NumericId as N};
+use crate::commands::{self, ArgKind, NumericId as N};
 use verdant_backend::f0::{ControlTrack, control_track};
 use verdant_domain::model::{NoteModulationParameter as P, VibratoPreset};
 use verdant_domain::{Command, CommandBatch, Note, Project, ProjectStore, TempoMap, Vibrato};
@@ -60,9 +60,9 @@ fn modulation_numeric_ranges_reject_without_mutation_or_history() {
         N::VibratoPhaseDegrees, N::PortamentoMs, N::PortamentoCurvePercent] {
         let parameter = modulation_parameter(numeric).unwrap();
         let (min, max) = parameter.range();
-        let spec = controls::numeric(numeric);
+        let spec = commands::numeric(numeric);
         assert_eq!((spec.min, spec.max), (min, max));
-        assert_eq!(spec.arg, CommandArg::None.kind());
+        assert_eq!(spec.arg, ArgKind::None);
         for value in [min - 0.01, max + 0.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
             let mut edited = note.clone();
             assert!(edited.set_modulation_value(parameter, value).is_err());

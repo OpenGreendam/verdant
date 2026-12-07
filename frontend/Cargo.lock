@@ -2137,126 +2137,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "generated-gpui-29cfcd7b8359945c50f15ffd20b14ff7"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-3c96e5538cf4708f4efe8d5a58b185be"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-51ee6ccecd229ec65f76891504d689af"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-a5767e6167b7ae5523cc27b3938c6863"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-b286d126da0c73bf3a1d84949b13c25a"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-b52ed869ec1a5a76be7b9293837850ec"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-b839ef9e9422255d8661581dfde3da43"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-bcb9600466028d97f55418619b08f828"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-cc8b462495c5a44b151afce36e1a7361"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-cde8247b3e173b0bec12326eb2e32684"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-d4689e3e1fc8f199cbb99d47cca12963"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "generated-gpui-ea1da5215512dd1041ef9decb464d3cc"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-native",
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4984,19 +4864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "proto-ui-gpui-native"
-version = "0.2.0"
-dependencies = [
- "accesskit_consumer",
- "data-url",
- "gpui",
- "image",
- "serde",
- "serde_json",
- "unicode-segmentation",
-]
-
-[[package]]
 name = "psm"
 version = "0.1.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6810,21 +6677,8 @@ dependencies = [
  "async-channel",
  "chrono",
  "env_logger",
- "generated-gpui-29cfcd7b8359945c50f15ffd20b14ff7",
- "generated-gpui-3c96e5538cf4708f4efe8d5a58b185be",
- "generated-gpui-51ee6ccecd229ec65f76891504d689af",
- "generated-gpui-a5767e6167b7ae5523cc27b3938c6863",
- "generated-gpui-b286d126da0c73bf3a1d84949b13c25a",
- "generated-gpui-b52ed869ec1a5a76be7b9293837850ec",
- "generated-gpui-b839ef9e9422255d8661581dfde3da43",
- "generated-gpui-bcb9600466028d97f55418619b08f828",
- "generated-gpui-cc8b462495c5a44b151afce36e1a7361",
- "generated-gpui-cde8247b3e173b0bec12326eb2e32684",
- "generated-gpui-d4689e3e1fc8f199cbb99d47cca12963",
- "generated-gpui-ea1da5215512dd1041ef9decb464d3cc",
  "gpui",
  "gpui_platform",
- "proto-ui-gpui-native",
  "raw-window-handle",
  "semver",
  "serde",
@@ -6834,13 +6688,11 @@ dependencies = [
  "verdant-backend",
  "verdant-domain",
  "verdant-exchange",
- "verdant-import",
  "verdant-media",
  "verdant-midi",
  "verdant-plugins",
  "verdant-service",
  "verdant-session",
- "verdant-ui-protocol",
  "windows-sys 0.60.2",
 ]
 
@@ -6896,10 +6748,6 @@ dependencies = [
  "verdant-voice",
  "zip 6.0.0",
 ]
-
-[[package]]
-name = "verdant-control-gesture-data"
-version = "0.1.0"
 
 [[package]]
 name = "verdant-domain"
@@ -6970,10 +6818,6 @@ dependencies = [
  "thiserror 2.0.21",
  "verdant-domain",
 ]
-
-[[package]]
-name = "verdant-note-gesture-data"
-version = "0.1.0"
 
 [[package]]
 name = "verdant-plughost"
@@ -7063,7 +6907,6 @@ dependencies = [
  "serde_json",
  "unicode-segmentation",
  "verdant-domain",
- "verdant-ui-protocol",
 ]
 
 [[package]]
@@ -7097,14 +6940,6 @@ version = "0.1.0"
 dependencies = [
  "clack-extensions",
  "clack-plugin",
-]
-
-[[package]]
-name = "verdant-ui-protocol"
-version = "0.1.0"
-dependencies = [
- "verdant-control-gesture-data",
- "verdant-note-gesture-data",
 ]
 
 [[package]]

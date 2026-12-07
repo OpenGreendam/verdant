@@ -177,6 +177,7 @@ pub(crate) struct StartupDocument {
     pub persistence: verdant_domain::ProjectPersistence,
     pub recovery: verdant_domain::RecoveryReport,
     pub project_path: Option<PathBuf>,
+    #[allow(dead_code)]
     pub new_demo: bool,
     pub import_report: Option<String>,
 }
@@ -392,7 +393,7 @@ pub fn export_score_dialog(ed:&mut Editor,format:verdant_exchange::Format,window
     let project=ed.store().snapshot();
     if format==verdant_exchange::Format::Ust&&project.tracks.len()>1{
         // UST carries one vocal lane, so the exported track is an explicit choice.
-        let items=project.tracks.iter().enumerate().map(|(index,track)|crate::menu::MenuItem::action(format!("{} · 第 {} 轨",track.name,index+1),crate::editor::MenuAction::Workflow(crate::editor::WorkflowAction::Integration(crate::editor::integrations::IntegrationAction::ExportScoreTrack(format,index))))).collect::<Vec<_>>();
+        let items=project.tracks.iter().enumerate().map(|(index,track)|crate::menu::MenuItem::action(format!("{} · 第 {} 轨",track.name,index+1),crate::commands::AppCommand::Integration(crate::editor::integrations::IntegrationAction::ExportScoreTrack(format,index)))).collect::<Vec<_>>();
         ed.show_menu(window.mouse_position(),items,window,cx);return;
     }
     export_score_with(ed,format,None,window,cx);
@@ -518,13 +519,13 @@ fn resolve_score_options(format:verdant_exchange::Format,mut options:verdant_exc
 enum ScoreOptionControl{Utf8,Cp932,Ppq,Preserve,Track(Option<usize>),Cancel,Export}
 
 struct ScoreExportDialog {
-    overlay: Option<(verdant_overlay_control::native::gpui_native_owner::OwnerWeak, String)>,
+    overlay: Option<(crate::ui::overlay::OverlayHandle, crate::ui::UiAuthority)>,
     options_generation: u64,
     completed: bool,
     format: verdant_exchange::Format,
     options: verdant_exchange::ExportOptions,
     tracks: Vec<String>,
-    ppq: gpui::Entity<crate::proto_text::Field>,
+    ppq: gpui::Entity<crate::ui::text_field::Field>,
     controls: Vec<ScoreOptionControl>,
     send: async_channel::Sender<verdant_exchange::ExportOptions>,
     error: Option<String>,
@@ -533,7 +534,7 @@ struct ScoreExportDialog {
 impl ScoreExportDialog {
     fn new(format:verdant_exchange::Format, options:verdant_exchange::ExportOptions, tracks:Vec<String>, send:async_channel::Sender<verdant_exchange::ExportOptions>, window:&mut Window, cx:&mut Context<Self>) -> Self {
         use ScoreOptionControl::*;
-        use crate::proto_text::{Event, Field, Numeric, Options};
+        use crate::ui::text_field::{Event, Field, Numeric, Options};
         let mut options = options;
         if format == verdant_exchange::Format::Ust && options.track.is_none() && !tracks.is_empty() {
             options.track = Some(0);
@@ -561,8 +562,9 @@ impl ScoreExportDialog {
         Self { overlay: None, options_generation: 0, completed: false, format, options, tracks, ppq, controls, send, error:None }
     }
 
-    fn authority(&self, cx: &Context<Self>) -> String {
-        format!("score-export:{}:{}", cx.entity_id(), self.options_generation)
+    fn authority(&self, cx: &Context<Self>) -> crate::ui::UiAuthority {
+        crate::ui::UiAuthority::new("score-export", self.options_generation, cx.entity_id().to_string())
+            .with_scope("score-export")
     }
 
     fn complete(&mut self, window: &mut Window) {
@@ -574,8 +576,14 @@ impl ScoreExportDialog {
         window.remove_window();
     }
 
-    fn accept_selection(&mut self, index: usize, selected: bool, basis: &str, cx: &mut Context<Self>) {
-        if self.completed || self.authority(cx) != basis || self.ppq.read(cx).is_composing() { return; }
+    fn accept_selection(&mut self, index: usize, selected: bool, basis: &crate::ui::UiAuthority, cx: &mut Context<Self>) {
+        if self.completed
+            || self.overlay.as_ref().is_some_and(|(h, _)| h.is_retired())
+            || &self.authority(cx) != basis
+            || self.ppq.read(cx).is_composing()
+        {
+            return;
+        }
         if self.controls.get(index) != Some(&ScoreOptionControl::Preserve) || self.options.preserve_extensions == selected { return; }
         self.options.preserve_extensions = selected;
         self.options_generation += 1;
@@ -584,10 +592,11 @@ impl ScoreExportDialog {
 
     fn request_response(&self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.completed { return; }
-        if let Some((owner, revision)) = &self.overlay {
-            if let Some(owner) = owner.upgrade() {
-                let handle = verdant_overlay_control::OverlayControlHandle { owner };
-                crate::proto_overlay::request_response(&handle, name, revision, window, cx);
+        if let Some((handle, authority)) = &self.overlay {
+            if name == "Escape" {
+                handle.cancel(authority, window, cx);
+            } else {
+                handle.submit(authority, window, cx);
             }
         }
     }
@@ -604,7 +613,7 @@ impl ScoreExportDialog {
                 if matches!(self.options.ust_encoding, verdant_exchange::UstEncoding::Cp932) { return; }
                 self.options.ust_encoding = verdant_exchange::UstEncoding::Cp932; self.options_generation += 1;
             },
-            Ppq => { self.ppq.update(cx, |field, cx| { field.invoke("focusSelf", vec![], window, cx); }); },
+            Ppq => { self.ppq.update(cx, |field, cx| { window.focus(&field.focus, cx); }); },
             Preserve => return, // Controlled selection arrives with its source value.
             Track(track) => {
                 if self.options.track == track { return; }
@@ -619,41 +628,46 @@ impl ScoreExportDialog {
         cx.notify();
     }
 
-    fn control(&self, kind:ScoreOptionControl, label:String, selected:bool, handle:&verdant_overlay_control::OverlayControlHandle,
-        revision:&str, window:&Window) -> crate::proto_controls::Action {
+    fn control(&self, kind:ScoreOptionControl, label:String, selected:bool, handle:&crate::ui::overlay::OverlayHandle,
+        authority:&crate::ui::UiAuthority, window:&Window, cx:&Context<Self>) -> crate::ui::controls::Action {
         let index = self.controls.iter().position(|control|*control == kind).expect("dialog control");
         let th = crate::theme::Theme::for_appearance(window.appearance());
         let role = match kind { ScoreOptionControl::Preserve => gpui::Role::CheckBox,
             ScoreOptionControl::Utf8 | ScoreOptionControl::Cp932 | ScoreOptionControl::Track(_) => gpui::Role::RadioButton, _ => gpui::Role::Button };
-        let source = handle.clone(); let basis = revision.to_string();
-        let mut control = crate::proto_controls::action(gpui::SharedString::from(format!("score-option-{index}")), label.clone()).role(role)
-            .authority(format!("{revision}:{index}"))
+        let source = handle.clone(); let basis = authority.clone();
+        let entity = cx.entity().downgrade();
+        let mut control = crate::ui::controls::action(gpui::SharedString::from(format!("score-option-{index}")), label.clone()).role(role)
+            .authority(authority.clone().with_scope(format!("score-option-{index}")))
             .when(matches!(role, gpui::Role::CheckBox | gpui::Role::RadioButton), |control| control.aria_selected(selected))
             .p(px(8.)).rounded(px(4.)).border_1().border_color(th.control)
             .focus(move |style| style.border_color(th.accent))
             .bg(if selected { th.selection } else { th.control }).text_sm().text_color(th.text).child(label)
             .on_click(move |event, window, cx| {
-                if kind == ScoreOptionControl::Preserve { crate::proto_overlay::choose_selection(&source, index, event.selected(), &basis, window, cx); }
-                else { crate::proto_overlay::choose(&source, index, &basis, window, cx); }
+                if kind == ScoreOptionControl::Preserve {
+                    let next = event.selected();
+                    let _ = entity.update(cx, |view, cx| view.accept_selection(index, next, &basis, cx));
+                } else {
+                    source.choose(index, &basis, window, cx);
+                }
             });
         let group = self.controls.iter().enumerate().filter_map(|(index, candidate)| match (kind, candidate) {
             (ScoreOptionControl::Utf8 | ScoreOptionControl::Cp932, ScoreOptionControl::Utf8 | ScoreOptionControl::Cp932)
                 | (ScoreOptionControl::Track(_), ScoreOptionControl::Track(_)) => Some(index), _ => None,
         }).collect::<Vec<_>>();
         if let Some(position) = group.iter().position(|candidate|*candidate == index) {
-            let source = handle.clone(); let basis = revision.to_string();
+            let source = handle.clone(); let basis = authority.clone();
             control = control.navigation(position, group.len(), move |position, window, cx| {
-                if let Some(index) = group.get(position) { crate::proto_overlay::choose(&source, *index, &basis, window, cx); }
+                if let Some(index) = group.get(position) { source.choose(*index, &basis, window, cx); }
             });
         }
         if kind != ScoreOptionControl::Cancel {
-            let source = handle.clone(); let basis = revision.to_string();
-            control = control.on_enter(move |window, cx| crate::proto_overlay::request_response(&source, "Enter", &basis, window, cx));
+            let source = handle.clone(); let basis = authority.clone();
+            control = control.on_enter(move |window, cx| source.submit(&basis, window, cx));
         }
         control
     }
 
-    fn native_content(&self, handle:&verdant_overlay_control::OverlayControlHandle, revision:&str, window:&mut Window, _cx:&mut Context<Self>) -> gpui::AnyElement {
+    fn native_content(&self, handle:&crate::ui::overlay::OverlayHandle, authority:&crate::ui::UiAuthority, window:&mut Window, cx:&mut Context<Self>) -> gpui::AnyElement {
         use ScoreOptionControl::*;
         let th = crate::theme::Theme::for_appearance(window.appearance());
         let mut form = div().w_full().flex().flex_col().gap(px(10.)).p(px(20.)).bg(th.surface).text_color(th.text)
@@ -661,55 +675,59 @@ impl ScoreExportDialog {
             .child(div().text_sm().text_color(th.text_secondary).child("导出后显示逐字段格式报告，并保存到“最近交换报告”。"));
         if self.format == verdant_exchange::Format::Ust {
             form = form.child("歌词编码").child(div().flex().gap(px(8.))
-                .child(self.control(Utf8, "UTF-8".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Utf8), handle, revision, window))
-                .child(self.control(Cp932, "CP932（日文 Windows）".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Cp932), handle, revision, window)));
+                .child(self.control(Utf8, "UTF-8".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Utf8), handle, authority, window, cx))
+                .child(self.control(Cp932, "CP932（日文 Windows）".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Cp932), handle, authority, window, cx)));
         }
         if self.format == verdant_exchange::Format::Midi {
             form = form.child("MIDI PPQ（每四分音符 tick 数，1–32767）").child(self.ppq.clone())
                 .child(div().text_xs().text_color(th.text_secondary).child("直接输入数字；↑↓ 微调，Delete 清空为自动。自动保留来源分辨率；来源超过 32767 时使用 960。"));
         }
-        form = form.child(self.control(Preserve, format!("{} 保留来源扩展", if self.options.preserve_extensions { "☑" } else { "☐" }), self.options.preserve_extensions, handle, revision, window))
+        form = form.child(self.control(Preserve, format!("{} 保留来源扩展", if self.options.preserve_extensions { "☑" } else { "☐" }), self.options.preserve_extensions, handle, authority, window, cx))
             .child(div().text_xs().text_color(th.text_secondary).child("仅兼容的来源字段可随文件保留；未支持、保留和量化字段均列入报告。"))
             .child(if self.format == verdant_exchange::Format::Ust { "导出轨道（UST 仅支持单轨）" } else { "导出轨道" });
-        if self.format != verdant_exchange::Format::Ust { form = form.child(self.control(Track(None), "全部轨道".into(), self.options.track.is_none(), handle, revision, window)); }
-        for (index,name) in self.tracks.iter().enumerate() { form = form.child(self.control(Track(Some(index)), format!("第 {} 轨 · {}",index+1,name), self.options.track==Some(index), handle, revision, window)); }
+        if self.format != verdant_exchange::Format::Ust { form = form.child(self.control(Track(None), "全部轨道".into(), self.options.track.is_none(), handle, authority, window, cx)); }
+        for (index,name) in self.tracks.iter().enumerate() { form = form.child(self.control(Track(Some(index)), format!("第 {} 轨 · {}",index+1,name), self.options.track==Some(index), handle, authority, window, cx)); }
         if let Some(error) = &self.error { form = form.child(div().text_sm().text_color(th.error).child(error.clone())); }
         form.child(div().text_xs().text_color(th.text_secondary).child("Tab 切换，空格选择，Enter 继续，Esc 取消。"))
             .child(div().flex().justify_end().gap(px(8.))
-                .child(self.control(Cancel, "取消 · Esc".into(), false, handle, revision, window))
-                .child(self.control(Export, "选择保存位置… · Enter".into(), false, handle, revision, window))).into_any_element()
+                .child(self.control(Cancel, "取消 · Esc".into(), false, handle, authority, window, cx))
+                .child(self.control(Export, "选择保存位置… · Enter".into(), false, handle, authority, window, cx))).into_any_element()
     }
 }
 
 impl Render for ScoreExportDialog {
     fn render(&mut self, _window:&mut Window, cx:&mut Context<Self>) -> impl IntoElement {
-        let revision = self.authority(cx);
-        let props = serde_json::json!({"label":"乐谱导出选项", "role":"dialog", "open":!self.completed, "revision":revision,
-            "choices":self.controls.len(), "defaultChoice":self.controls.iter().position(|c|*c==ScoreOptionControl::Export).unwrap(),
-            "cancelChoice":self.controls.iter().position(|c|*c==ScoreOptionControl::Cancel).unwrap()});
-        let entity = cx.entity(); let basis = revision.clone();
-        let draw = std::rc::Rc::new(move |handle:&verdant_overlay_control::OverlayControlHandle, _focus:&gpui::FocusHandle, _window:&mut Window, _cx:&mut gpui::App| {
-            let handle = handle.clone(); let revision = basis.clone(); let entity = entity.clone();
-            let content = std::rc::Rc::new(move |_scroll:&verdant_scroll_region::ScrollRegionHandle, _focus:&gpui::FocusHandle, _engine: Option<crate::proto_scroll::EngineBinding>, window:&mut Window, cx:&mut gpui::App| {
+        let authority = self.authority(cx);
+        let props = crate::ui::overlay::OverlayProps {
+            id: gpui::ElementId::Name("score-export-options".into()),
+            label: "乐谱导出选项".into(),
+            description: gpui::SharedString::default(),
+            role: gpui::Role::Dialog,
+            open: !self.completed,
+            default_choice: self.controls.iter().position(|c| *c == ScoreOptionControl::Export),
+            cancel_choice: self.controls.iter().position(|c| *c == ScoreOptionControl::Cancel).unwrap_or(0),
+            authority: authority.clone(),
+            ..Default::default()
+        };
+        let entity = cx.entity(); let basis = authority.clone();
+        let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle:&crate::ui::overlay::OverlayHandle, _focus:&gpui::FocusHandle, _window:&mut Window, _cx:&mut gpui::App| {
+            let handle = handle.clone(); let auth = basis.clone(); let entity = entity.clone();
+            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_focus:&gpui::FocusHandle, _engine: Option<crate::ui::scroll::EngineBinding>, window:&mut Window, cx:&mut gpui::App| {
                 entity.update(cx, |view,cx| {
-                    view.overlay = Some((std::rc::Rc::downgrade(&handle.owner), revision.clone()));
-                    view.native_content(&handle,&revision,window,cx)
+                    view.overlay = Some((handle.clone(), auth.clone()));
+                    view.native_content(&handle,&auth,window,cx)
                 })
             });
-            crate::proto_scroll::region("score-export-scroll", serde_json::json!({"label":"导出设置", "role":"group", "trapFocus":false,"tabStop":false}), content).into_any_element()
+            crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false).into_any_element()
         });
-        let entity = cx.entity().downgrade(); let basis = revision;
-        let response = std::rc::Rc::new(move |index:usize, window:&mut Window, cx:&mut gpui::App| {
+        let entity = cx.entity().downgrade(); let basis = authority;
+        let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index:usize, window:&mut Window, cx:&mut gpui::App| {
             let _ = entity.update(cx, |view,cx| {
                 if view.completed || view.authority(cx) != basis || view.ppq.read(cx).is_composing() { return; }
                 if let Some(control) = view.controls.get(index).copied() { view.activate(control,window,cx); }
             });
         });
-        let entity = cx.entity().downgrade();
-        let selection = std::rc::Rc::new(move |index:usize, selected:bool, basis:&str, _window:&mut Window, cx:&mut gpui::App| {
-            let _ = entity.update(cx, |view,cx| view.accept_selection(index,selected,basis,cx));
-        });
-        crate::proto_overlay::overlay("score-export-options", props, draw, response).on_selection(selection)
+        crate::ui::overlay::overlay(props, draw, response)
     }
 }
 

@@ -9,8 +9,11 @@ pub struct PhonemeTiming {
     pub weights: Vec<u32>,
     pub seconds: f64,
     pub minimum_segment_seconds: f64,
+    #[allow(dead_code)]
     pub initial_seconds: f64,
+    #[allow(dead_code)]
     pub durations: Vec<f64>,
+    #[allow(dead_code)]
     pub explicit: bool,
     pub editable: bool,
 }

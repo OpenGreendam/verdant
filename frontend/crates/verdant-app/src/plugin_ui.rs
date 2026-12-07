@@ -14,7 +14,8 @@ use super::*;
 use verdant_audio::engine::{ChainInput, MASTER_BUS};
 use verdant_plugins::{InsertHandle, InsertSlot, InsertSpec, InsertStatus, ParamDesc, PluginClient, PluginClientOpts};
 use gpui::{Bounds, IntoElement, Render, SharedString, WindowBounds, WindowOptions, canvas, div, fill, prelude::*, px, size};
-use crate::proto_text::{Field as TextField, Options as TextOptions, Event as TextEvent};
+use crate::ui::text_field::{Event as TextEvent, Field as TextField, Options as TextOptions};
+use crate::ui::UiAuthority;
 use crate::devices::DeviceTarget;
 
 #[derive(Clone)]
@@ -45,8 +46,8 @@ struct PluginBrowserWindow {
     search: gpui::Entity<TextField>,
     scanning: bool,
     selected: usize,
-    collection: Option<verdant_collection_control::CollectionControlHandle>,
-    collection_engine: Option<crate::proto_scroll::EngineBinding>,
+    collection: Option<crate::ui::collection::CollectionHandle>,
+    collection_engine: Option<crate::ui::scroll::EngineBinding>,
     message: String,
 }
 
@@ -60,7 +61,7 @@ impl Editor {
     }
 
     fn insert_parameter_row(&self, owner: InsertOwner, slot: usize, param: ParamDesc, busy: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::proto_scalar::{Actions, EventKind, Sample, Spec, scalar};
+        use crate::ui::scalar::{Actions, EventKind, Sample, Spec, scalar};
         let th = self.theme;
         let valid = verdant_plugins::insert::parameter_editor_value(&param, param.value).is_ok();
         let mut row = div().id(SharedString::from(format!("parameter-{}", param.id)))
@@ -115,13 +116,13 @@ impl Editor {
             .child(div().h(px(20.)).w_full().child(control))
             .child(div().flex().items_center().gap(px(7.))
                 .child(browser_button("decrease", "−", false, th).disabled(busy).aria_label(format!("减小 {}", param.name))
-                    .on_click(move |event,window,cx| { if let Some(source)=down.borrow().clone() { source.invoke("adjust",vec![(-1.).into(),event.modifiers().shift.into()],window,cx); } }))
+                    .on_click(move |event,window,cx| { if let Some(source)=down.borrow().clone() { source.adjust(-1.0, event.modifiers().shift, window, cx); } }))
                 .child(div().flex_1().text_xs().text_color(th.text_secondary).child("拖拽滑块调节 · 双击滑块复位"))
                 .child(browser_button("increase", "+", false, th).disabled(busy).aria_label(format!("增大 {}", param.name))
-                    .on_click(move |event,window,cx| { if let Some(source)=up.borrow().clone() { source.invoke("adjust",vec![1.0.into(),event.modifiers().shift.into()],window,cx); } })));
+                    .on_click(move |event,window,cx| { if let Some(source)=up.borrow().clone() { source.adjust(1.0, event.modifiers().shift, window, cx); } })));
         if let Some(default)=default {
             row=row.child(browser_button("reset-default",format!("恢复默认值 {default}"),false,th).disabled(busy)
-                .on_click(move |_,window,cx| { if let Some(source)=actions.borrow().clone() { source.invoke("reset",vec![],window,cx); } }));
+                .on_click(move |_,window,cx| { if let Some(source)=actions.borrow().clone() { source.reset(window, cx); } }));
         }
         row.into_any_element()
     }
@@ -146,8 +147,7 @@ impl Editor {
                             let field = view.search.read(cx);
                             if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
                             if let Some(source) = view.collection.clone() {
-                                crate::proto_collection::call(&source, "filterKey", vec![key.clone().into(), (*shift).into(), (*command).into(),
-                                    false.into(), true.into(), view.catalog_revision().into(), false.into()], window, cx);
+                                source.filter_key_str(key, *shift, *command, false, &view.catalog_authority(), window, cx);
                             }
                         },
                         TextEvent::Failure(error) => { view.message = error.clone(); cx.notify(); },
@@ -184,9 +184,9 @@ impl PluginBrowserWindow {
     }
 }
 
-fn browser_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, selected: bool, th: Theme) -> crate::proto_controls::Action {
+fn browser_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, selected: bool, th: Theme) -> crate::ui::controls::Action {
     let label = label.into();
-    crate::proto_controls::action(id, label.clone())
+    crate::ui::controls::action(id, label.clone())
         .px(px(10.)).py(px(6.)).rounded(px(6.)).raised_states(th, selected)
         .text_sm().font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL }).child(label)
 }
@@ -195,6 +195,9 @@ impl PluginBrowserWindow {
     fn catalog_revision(&self) -> String {
         format!("{}:{}:{:?}:{:?}", self.generation, self.browser.query, self.browser.format,
             self.browser.entries().iter().map(|entry|(entry.format.tag(),entry.id.as_str())).collect::<Vec<_>>())
+    }
+    fn catalog_authority(&self) -> UiAuthority {
+        UiAuthority::new("plugin-browser", self.generation, self.catalog_revision())
     }
     fn insert_entry(&mut self,index:usize,window:&mut Window,cx:&mut Context<Self>) {
         let Some(entry)=self.browser.entries().get(index).copied().cloned() else {return};
@@ -205,21 +208,21 @@ impl PluginBrowserWindow {
             Err(_)=>{self.message="工程窗口已关闭".into();cx.notify();},
         }
     }
-    fn rows(&mut self,handle:&verdant_collection_control::CollectionControlHandle,basis:&str,engine:crate::proto_scroll::EngineBinding,window:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
+    fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,window:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
         self.collection=Some(handle.clone()); self.collection_engine=Some(engine.clone());
         let th=Theme::for_appearance(window.appearance()); let keyboard=handle.clone();
         let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(6.))
-            .on_scroll_wheel(move|_,window,cx|engine.notify_input(window,cx))
-            .on_key_down(move|event,window,cx|crate::proto_collection::key(&keyboard,event,window,cx));
+            .on_scroll(move|_,window,cx|engine.notify_input(window,cx))
+            .on_key_down(move|event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx));
         let entries=self.browser.entries(); let count=entries.len();
         for (index,desc) in entries.into_iter().enumerate() {
-            let choose=handle.clone();let choose_basis=basis.to_string();let select=handle.clone();let select_basis=basis.to_string();
+            let choose=handle.clone();let choose_basis=basis.clone();let select=handle.clone();let select_basis=basis.clone();
             rows=rows.child(div().id(SharedString::from(format!("plugin-row-{index}"))).role(gpui::Role::ListBoxOption)
                 .aria_label(desc.name.clone()).aria_selected(self.selected==index).flex_none().flex().items_center().gap(px(10.))
                 .p(px(10.)).rounded(px(5.)).bg(if self.selected==index{th.selection}else{th.control})
                 .on_click(move|_,window,cx| {
                     if window.default_prevented(){return;}
-                    crate::proto_collection::call(&select,"selectAndFocus",vec![index.into(),false.into(),select_basis.clone().into()],window,cx);
+                    select.select_and_focus(index, false, &select_basis, window, cx);
                     window.prevent_default();cx.stop_propagation();
                 })
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
@@ -227,13 +230,14 @@ impl PluginBrowserWindow {
                     .child(div().text_xs().text_color(th.text_secondary).child(format!("{} · {} · {}",desc.vendor,desc.format.tag().to_uppercase(),desc.version))))
                 .child(browser_button(SharedString::from(format!("plugin-insert-{index}")),"插入",false,th)
                     .aria_label(format!("插入 {}",desc.name))
-                    .on_click(move|_,window,cx|crate::proto_collection::call(&choose,"choose",vec![index.into(),false.into(),choose_basis.clone().into()],window,cx))));
+                    .on_click(move|_,window,cx|choose.choose(index, false, &choose_basis, window, cx))));
         }
         if count==0{rows=rows.child(div().text_sm().text_color(th.text_secondary).child("没有匹配的插件"));}
         for(path,reason)in self.client.blacklisted(){rows=rows.child(div().text_xs().text_color(th.warning).child(format!("无法载入 {}：{reason}",path.display())));}
         rows.into_any_element()
     }
     fn native_content(&mut self,window:&mut Window,cx:&mut Context<Self>)->gpui::AnyElement {
+        use crate::ui::collection::{CollectionEvent, CollectionMode, CollectionProps};
         let th=Theme::for_appearance(window.appearance());
         self.browser.query=self.search.read(cx).value().to_owned();
         let choices=[("全部",None),("CLAP",Some(verdant_plugins::PluginFormat::Clap)),("VST3",Some(verdant_plugins::PluginFormat::Vst3)),
@@ -246,30 +250,43 @@ impl PluginBrowserWindow {
                 .on_click(cx.listener(move|view,_,_,cx|{view.browser.format=format;view.selected=0;cx.notify();})));
         }
         let count=self.browser.entries().len(); self.selected=self.selected.min(count.saturating_sub(1));
-        let revision=self.catalog_revision();let basis=revision.clone();let view=cx.entity();
+        let authority=self.catalog_authority(); let basis=authority.clone(); let view=cx.entity();
         let viewport=window.use_keyed_state("plugin-catalog-viewport",cx,|_,_|gpui::ScrollHandle::new());
-        let draw:crate::proto_collection::Draw=std::rc::Rc::new(move|handle,_,engine,window,cx|view.update(cx,|view,cx|view.rows(handle,&basis,engine.expect("catalog viewport"),window,cx)));
+        let draw:crate::ui::collection::Draw=std::rc::Rc::new(move|handle,_,engine,window,cx|view.update(cx,|view,cx|view.rows(handle,&basis,engine.expect("catalog viewport"),window,cx)));
         let view=cx.entity().downgrade();
-        let sink:crate::proto_collection::Sink=std::rc::Rc::new(move|name,payload,window,cx|{let _=view.update(cx,|view,cx|{
-            if payload.get("revision").and_then(serde_json::Value::as_str)!=Some(view.catalog_revision().as_str()){return;}
-            if name=="close"{window.remove_window();return;}
-            if name=="command" {
-                match payload.get("key").and_then(serde_json::Value::as_str) {
-                    Some("focus-filter") => { view.search.update(cx, |field, cx| { field.invoke("focusSelf", vec![], window, cx); }); },
-                    Some("reveal") => {
-                        if let (Some(index),Some(source),Some(engine))=(crate::proto_controls::source_index(payload.get("index")),view.collection.clone(),view.collection_engine.clone()) {
-                            crate::proto_collection::reveal_item(source,index,view.catalog_revision(),engine,false,window);
+        let event_auth=authority.clone();
+        let sink:crate::ui::collection::Sink=std::rc::Rc::new(move|event,window,cx|{let _=view.update(cx,|view,cx|{
+            if view.catalog_authority()!=event_auth{return;}
+            match event {
+                CollectionEvent::Close => window.remove_window(),
+                CollectionEvent::Command { key, .. } => match key.as_ref() {
+                    "focus-filter" => view.search.update(cx, |field, cx| { window.focus(&field.focus, cx); }),
+                    "reveal" => {
+                        if let (Some(_source), Some(engine)) = (view.collection.clone(), view.collection_engine.clone()) {
+                            crate::ui::collection::reveal_item(_source.cursor(cx), engine, false, window);
                         }
-                    },
-                    _ => {},
+                    }
+                    _ => {}
+                },
+                CollectionEvent::Select { index, .. } => { view.selected = index; cx.notify(); }
+                CollectionEvent::Activate { index, .. } => view.insert_entry(index, window, cx),
+                CollectionEvent::Reveal { index } => {
+                    if let (Some(_source), Some(engine)) = (view.collection.clone(), view.collection_engine.clone()) {
+                        crate::ui::collection::reveal_item(index, engine, false, window);
+                    }
                 }
-                return;
+                CollectionEvent::Context { .. } | CollectionEvent::Selection { .. } | CollectionEvent::Expand { .. } => {}
             }
-            let Some(index)=crate::proto_controls::source_index(payload.get("index"))else{return};
-            match name{"select"=>{view.selected=index;cx.notify();},"activate"=>view.insert_entry(index,window,cx),_=>{}}
         });});
-        let collection=crate::proto_collection::collection("plugin-catalog",serde_json::json!({"mode":"filterlist","label":"插件目录","cursor":self.selected,"revision":revision}),vec![1;count],draw,sink)
-            .scroll_engine(crate::proto_scroll::Engine::Native(viewport));
+        let collection=crate::ui::collection::collection("plugin-catalog", CollectionProps {
+            mode: CollectionMode::FilterList,
+            label: "插件目录".into(),
+            cursor: self.selected,
+            count,
+            authority,
+            ..Default::default()
+        }, draw, sink)
+            .scroll_engine(crate::ui::scroll::Engine::Native(viewport));
         div().id("plugin-browser").size_full().p(px(18.)).bg(th.surface).text_color(th.text)
             .font_family(crate::theme::system_ui_font(&cx.text_system().all_font_names()))
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
@@ -283,9 +300,20 @@ impl PluginBrowserWindow {
 }
 impl Render for PluginBrowserWindow {
     fn render(&mut self,_:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
-        let view=cx.entity();let draw:crate::proto_overlay::Draw=std::rc::Rc::new(move|_,_,window,cx|view.update(cx,|view,cx|view.native_content(window,cx)));
-        let response:crate::proto_overlay::Response=std::rc::Rc::new(|_,window,_|window.remove_window());
-        crate::proto_overlay::overlay("plugin-browser-dialog",serde_json::json!({"label":"插入效果浏览器","role":"dialog","open":true,"choices":1,"defaultChoice":-1,"cancelChoice":0}),draw,response)
+        use crate::ui::overlay::{OverlayProps, overlay};
+        let view=cx.entity();
+        let draw:crate::ui::overlay::Draw=std::rc::Rc::new(move|_,_,window,cx|view.update(cx,|view,cx|view.native_content(window,cx)));
+        let response:crate::ui::overlay::Response=std::rc::Rc::new(|_,window,_|window.remove_window());
+        overlay(OverlayProps {
+            id: "plugin-browser-dialog".into(),
+            label: "插入效果浏览器".into(),
+            role: gpui::Role::Dialog,
+            open: true,
+            default_choice: None,
+            cancel_choice: 0,
+            authority: self.catalog_authority(),
+            ..Default::default()
+        }, draw, response)
     }
 }
 
@@ -972,6 +1000,7 @@ impl Editor {
         if let Some(hold) = &mut self.insert_runtime.hold { hold.position = frame; }
     }
 
+    #[allow(dead_code)]
     pub fn commit_inserts(&mut self, track: &TrackId, specs: Vec<InsertSpec>, label: &str, cx: &mut Context<Self>) {
         self.commit_owned_inserts(&InsertOwner::Track(track.clone()), specs, label, cx);
     }
@@ -1143,6 +1172,7 @@ impl Editor {
         self.toggle_owned_insert_bypass(target.into(), slot, cx);
     }
 
+    #[allow(dead_code)]
     pub(crate) fn show_device_params(&mut self, target: DeviceTarget, slot: usize, cx: &mut Context<Self>) {
         self.show_owned_insert_params(target.into(), slot, cx);
     }
@@ -1255,7 +1285,7 @@ impl Editor {
     }
 
     pub(crate) fn fetch_device_params(&mut self, target: &DeviceTarget, slot: usize, cx: &mut Context<Self>) {
-        if self.inserts_loading || self.device_drag.is_some() { return; }
+        if self.inserts_loading || self.interaction.device_drag().is_some() { return; }
         let Some(handle) = self.live_device_insert(target, slot) else { return };
         let key = handle.key();
         let state = self.device_insert_specs(target).get(slot).map(|s| s.state_b64.clone()).unwrap_or_default();
@@ -1419,19 +1449,28 @@ impl Editor {
                 self.master_insert_panel = None;
             }
         }
-        let expected_key = handle.key();
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { handle.open_editor(&handle.spec().name) }).await;
-            let _ = this.update(cx, |ed, cx| {
-                if let Err(e) = result {
-                    if ed.live_owned_insert(&owner, slot).is_some_and(|live| live.key() == expected_key) {
-                        ed.notice(format!("无法打开插件窗口：{e}；已显示可编辑参数"));
-                        ed.show_owned_insert_params(owner, slot, cx);
+        #[cfg(target_os = "android")]
+        {
+            self.notice("移动平台仅支持内置参数界面；已打开参数面板");
+            self.show_owned_insert_params(owner, slot, cx);
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let expected_key = handle.key();
+            cx.spawn(async move |this, cx| {
+                let result = cx.background_spawn(async move { handle.open_editor(&handle.spec().name) }).await;
+                let _ = this.update(cx, |ed, cx| {
+                    if let Err(e) = result {
+                        if ed.live_owned_insert(&owner, slot).is_some_and(|live| live.key() == expected_key) {
+                            ed.notice(format!("无法打开插件窗口：{e}；已显示可编辑参数"));
+                            ed.show_owned_insert_params(owner, slot, cx);
+                        }
                     }
-                }
-                cx.notify();
-            });
-        }).detach();
+                    cx.notify();
+                });
+            }).detach();
+        }
     }
 
     /// Capture every live host's opaque state in one journaled transaction.

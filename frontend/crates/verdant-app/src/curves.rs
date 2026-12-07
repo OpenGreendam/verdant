@@ -135,22 +135,21 @@ impl Editor {
         // The remaining native-only lane/mixer controls predate the owned
         // planner capture tokens. Limit their cleanup to an active editor
         // interaction and its currently captured hitbox.
-        let legacy_capture = (self.arrange_drag.is_some() || self.mixer_drag.is_some()
-            || self.master_drag.is_some() || self.numeric_preview.is_some()
-            || self.lane_stroke.as_ref().is_some_and(|stroke| !stroke.roll)
+        let legacy_capture = (self.interaction.arrange_drag().is_some()
+            || self.numeric_preview.is_some()
+            || self.interaction.lane_stroke().is_some_and(|stroke| !stroke.roll)
             || crate::ui_controls::has_numeric_scrub(cx.entity_id(), cx)
             || crate::roll::has_extra_drag(cx.entity_id(), cx))
             .then(|| window.captured_hitbox()).flatten();
         crate::ruler_navigation::cancel(cx.entity_id(), window, cx);
         let project = self.store().snapshot();
         let effects = self.session.handle_pointer(&project, self.revision(), PointerId::Mouse, InputEvent::Cancel(reason));
-        self.lane_stroke = None;
-        self.compiled_pitch_move.cancel(window, cx);
-        self.note_creation = None;
-        self.arrange_drag = None;
-        self.mixer_drag = None;
+        crate::ui::gesture_surface::cancel_from_editor(cx.entity_id(), window, cx);
         if matches!(reason, CancelReason::ProjectChanged) { self.cancel_control_drags(cx); }
         else { self.cancel_control_drags_in(window.window_handle(), cx); }
+        if !matches!(self.interaction, crate::editor::ActiveInteraction::DeviceDrag(_)) {
+            self.interaction.clear_drag();
+        }
         self.sync_mixer();
         self.release_roll_capture(window, cx);
         if legacy_capture.is_some() && window.captured_hitbox() == legacy_capture { window.release_pointer(); }
@@ -158,9 +157,8 @@ impl Editor {
     }
 
     pub fn begin_curve(&mut self, param: Param, pointer: PointerId, note: Option<NoteId>, point: Option<PointId>, roll: bool, tick: f64, value: f64, screen: (f64, f64), erase: bool, tool: LaneTool) -> bool {
-        if self.session.pointer_owner().is_some() || self.lane_stroke.is_some() || self.mixer_drag.is_some()
-            || self.device_drag.is_some() || self.note_creation.is_some() || self.has_proto_pointer_contact() { return false; }
-        self.lane_stroke = Some(LaneStroke {
+        if !self.allows_control_start() { return false; }
+        self.interaction = crate::editor::ActiveInteraction::LaneStroke(LaneStroke {
             param, pointer, note, point, roll, base: self.revision(), tool,
             origin_screen: screen, axis: None, samples: vec![(tick, value)], erase,
         });
@@ -172,7 +170,7 @@ impl Editor {
     pub fn roll_pitch_sample(&mut self, pointer: PointerId, mut tick: f64, mut pitch: f64, axis: &str) {
         if !tick.is_finite() || !pitch.is_finite() { return; }
         let vp = self.session.viewport;
-        let Some(stroke) = self.lane_stroke.as_mut().filter(|s| s.pointer == pointer && s.roll) else { return };
+        let Some(stroke) = self.interaction.lane_stroke_mut().filter(|s| s.pointer == pointer && s.roll) else { return };
         let origin = stroke.samples[0];
         stroke.axis = match axis { "x" => Some(true), "y" => Some(false), _ => None };
         match stroke.axis { Some(true) => pitch = origin.1, Some(false) => tick = origin.0, None => {} }
@@ -186,7 +184,7 @@ impl Editor {
     }
 
     pub fn commit_roll_pitch(&mut self, cx: &mut Context<Self>) {
-        let Some(stroke) = self.lane_stroke.take() else { return };
+        let Some(stroke) = self.interaction.take_lane_stroke() else { return };
         if stroke.roll && stroke.base == self.revision() {
             let batch = self.active_track().and_then(|track|
                 crate::curve_span::pitch_line_batch(track, &self.tempo(), &stroke.samples, false));
@@ -195,15 +193,15 @@ impl Editor {
         cx.notify();
     }
 
-    pub fn curve_sample(&mut self, pointer: PointerId, mut tick: f64, mut value: f64, intent: &crate::proto_editor_surface::MotionIntent) {
-        let Some(stroke) = self.lane_stroke.as_ref().filter(|s| s.pointer == pointer) else { return };
+    pub fn curve_sample(&mut self, pointer: PointerId, mut tick: f64, mut value: f64, intent: &crate::ui::gesture_surface::MotionIntent) {
+        let Some(stroke) = self.interaction.lane_stroke().filter(|s| s.pointer == pointer) else { return };
         if intent.snap { tick = self.session.snap.snap(tick) as f64; }
         if let Some(note) = stroke.note.as_ref().and_then(|id| self.active_track().and_then(|t| self.index.note(t, id))) {
             tick = tick.clamp(note.start_tick as f64, note.end_tick() as f64);
         }
-        let Some(stroke) = self.lane_stroke.as_mut() else { return };
+        let Some(stroke) = self.interaction.lane_stroke_mut() else { return };
         let origin = stroke.samples[0];
-        stroke.axis = match intent.axis.as_str() { "x" => Some(true), "y" => Some(false), _ => None };
+        stroke.axis = match intent.axis { "x" => Some(true), "y" => Some(false), _ => None };
         match stroke.axis { Some(true) => value = origin.1, Some(false) => tick = origin.0, None => {}, }
         value = match stroke.param {
             Param::Pit => value.clamp(-1200.0, 1200.0),
