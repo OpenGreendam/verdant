@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use serde_json::{Map, Value};
-use crate::controls::{self, BendPoint, CurveKind, NoteControl, PartCurve, Shape, SourceVibrato};
-use crate::{FieldDisposition as D, ImportError, ImportNotice, Result, Source, SourceMeter, SourceNote, SourceTempo, SourceTrack, array, checked_add, field, integer, micro_bpm, number, object, required, retain_except, text};
+use crate::ust_controls::{self, BendPoint, CurveKind, NoteControl, PartCurve, Shape, SourceVibrato};
+use crate::ust_import::{FieldDisposition as D, ImportError, ImportNotice, Result, Source, SourceMeter, SourceNote, SourceTempo, SourceTrack, array, checked_add, field, integer, micro_bpm, number, object, push_meter_from_bar, required, retain_except, text};
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
     let decoded = std::str::from_utf8(bytes).map_err(|_| ImportError::at("/encoding", "USTX must be valid UTF-8"))?;
@@ -49,7 +49,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
         let map = object(raw, &path)?;
         let name = map.get("track_name").map(|v| text(v, &path)).transpose()?.map(str::to_string).unwrap_or_else(|| format!("Track {}", index + 1));
         let gain_db = get_number(map, "volume", 0.0, &path)?;
-        controls::track_gain(gain_db, &path)?;
+        ust_controls::track_gain(gain_db, &path)?;
         let pan = get_number(map, "pan", 0.0, &path)?;
         if !(-100.0..=100.0).contains(&pan) { return Err(ImportError::at(&path, "source track pan must be -100..100 percent")); }
         let muted = get_bool(map, "mute", false, &path)?;
@@ -90,7 +90,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
             let compatible = descriptor.map_or(true, |d| d.get("type").and_then(Value::as_str) == Some("Curve")
                 && d.get("abbr").and_then(Value::as_str).is_none_or(|a| a == abbr));
             let admitted = kind.is_some() && compatible;
-            controls::record_control(&mut source.fields, &cp, raw_curve.clone(), admitted,
+            ust_controls::record_control(&mut source.fields, &cp, raw_curve.clone(), admitted,
                 if kind == Some(CurveKind::Pitch) { "note.curves.pitch_millicent_points" } else { "note.curves.gain_millidecibel_points" });
             retain_except(curve, &["abbr", "xs", "ys"], &cp, &mut source.fields);
             if admitted && !xs.is_empty() && ys.iter().any(|y| *y != 0.0) {
@@ -109,7 +109,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
             let mut control = NoteControl::default();
             if let Some(tuning) = n.get("tuning") {
                 control.tuning_cents = integer(tuning, i64::MIN, &np)? as f64;
-                controls::record_control(&mut source.fields, &format!("{np}/tuning"), tuning.clone(), true, "note.curves.pitch_millicent_points");
+                ust_controls::record_control(&mut source.fields, &format!("{np}/tuning"), tuning.clone(), true, "note.curves.pitch_millicent_points");
             }
             if let Some(pitch) = n.get("pitch") {
                 let pp = format!("{np}/pitch");
@@ -130,7 +130,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
                     retain_except(p, &["x", "y", "shape"], &point_path, &mut source.fields);
                 }
                 if supported && !points.is_empty() { control.pitch = Some(points); }
-                controls::record_control(&mut source.fields, &pp, pitch.clone(), supported, "note.curves.pitch_millicent_points");
+                ust_controls::record_control(&mut source.fields, &pp, pitch.clone(), supported, "note.curves.pitch_millicent_points");
                 retain_except(pitch_map, &["data", "snap_first"], &pp, &mut source.fields);
             }
             if let Some(raw_vibrato) = n.get("vibrato") {
@@ -139,7 +139,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
                 control.vibrato = Some(SourceVibrato { length: get_number(v, "length", 0.0, &vp)?, period_ms: get_number(v, "period", 175.0, &vp)?,
                     depth_cents: get_number(v, "depth", 25.0, &vp)?, fade_in: get_number(v, "in", 10.0, &vp)?, fade_out: get_number(v, "out", 10.0, &vp)?,
                     shift: get_number(v, "shift", 0.0, &vp)?, drift: get_number(v, "drift", 0.0, &vp)?, volume_link: get_number(v, "vol_link", 0.0, &vp)? }.validate(&vp)?);
-                controls::record_control(&mut source.fields, &vp, raw_vibrato.clone(), true, "note.curves.pitch_millicent_points + gain_millidecibel_points");
+                ust_controls::record_control(&mut source.fields, &vp, raw_vibrato.clone(), true, "note.curves.pitch_millicent_points + gain_millidecibel_points");
                 retain_except(v, &["length", "period", "depth", "in", "out", "shift", "drift", "vol_link"], &vp, &mut source.fields);
             }
             retain_except(n, &["position", "duration", "tone", "lyric", "tuning", "pitch", "vibrato"], &np, &mut source.fields);
@@ -148,8 +148,8 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Source> {
             let has_alias = n.get("phoneme_overrides").and_then(Value::as_array).is_some_and(|overrides|
                 overrides.iter().any(|o| o.get("phoneme").and_then(Value::as_str).is_some_and(|p| !p.is_empty())));
             let source_reading = if has_alias || lyric.starts_with('?') || (lyric.contains('[') && lyric.contains(']')) {
-                crate::SourceReadingEvidence::VoicebankPhonemeAlias
-            } else { crate::SourceReadingEvidence::LyricOnly };
+                crate::ust_import::SourceReadingEvidence::VoicebankPhonemeAlias
+            } else { crate::ust_import::SourceReadingEvidence::LyricOnly };
             track.notes.push(SourceNote { part: pi, index: ni, start, duration, midi: midi as i32, lyric, source_reading, control });
         }
     }
@@ -182,14 +182,14 @@ fn parse_meters(root: &Map<String, Value>, ppq: i64) -> Result<Vec<SourceMeter>>
     let mut meters = Vec::with_capacity(raw.len().max(1));
     let mut previous_bar = 0;
     if raw.is_empty() {
-        crate::push_meter_from_bar(&mut meters, &mut previous_bar, ppq, 0,
+        push_meter_from_bar(&mut meters, &mut previous_bar, ppq, 0,
             get_int(root, "beat_per_bar", 4, 1, "/beat_per_bar")?,
             get_int(root, "beat_unit", 4, 1, "/beat_unit")?, "/time_signatures")?;
     } else {
         for (i, item) in raw.iter().enumerate() {
             let path = format!("/time_signatures/{i}");
             let map = object(item, &path)?;
-            crate::push_meter_from_bar(&mut meters, &mut previous_bar, ppq,
+            push_meter_from_bar(&mut meters, &mut previous_bar, ppq,
                 integer(required(map, "bar_position", &path)?, 0, &path)?,
                 integer(required(map, "beat_per_bar", &path)?, 1, &path)?,
                 integer(required(map, "beat_unit", &path)?, 1, &path)?, &path)?;

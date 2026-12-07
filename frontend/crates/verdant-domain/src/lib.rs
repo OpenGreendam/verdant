@@ -15,6 +15,7 @@ pub mod pronunciation;
 pub mod store;
 pub mod synthesis;
 pub mod timing;
+pub mod voice_format;
 
 pub use command::{Command, CommandBatch, Edge};
 pub use ids::{NoteId, PointId, Revision, TrackId};
@@ -23,7 +24,7 @@ pub use model::{Note, PPQ, Project, Pronunciation, PronunciationSource, TRACK_CO
 pub use persistence::{PersistenceError, ProjectPersistence, RecoveryReport};
 pub use pronunciation::{HANZI_PINYIN_PROFILE, hanzi_readings, hanzi_primary_reading, pronunciation_for_lyric, parse_phonetic_lyric, pronunciation_display};
 pub use store::{Commit, CommitKind, DomainError, ProjectStore};
-pub use synthesis::{ConsonantDynamicsSettings, ModelDynamicsSettings, PhonemeTimingSettings, PhoneticCorrectionSettings, SynthesisSettings, VocalTractSettings, VocoderHighbandSettings, WidebandSettings};
+pub use synthesis::{ConsonantDynamicsSettings, ModelDynamicsSettings, PhonemeTimingSettings, PhoneticCorrectionSettings, SynthesisOptions, SynthesisSettings, VocalTractSettings, VocoderHighbandSettings, WidebandSettings};
 pub use synthesis::OutputTransientsSettings;
 pub use timing::{MeterMap, MusicalPosition, TempoMap};
 pub mod automation;

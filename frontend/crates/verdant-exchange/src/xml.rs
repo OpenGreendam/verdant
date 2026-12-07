@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use verdant_domain::{Note, Project};
+use verdant_domain::Project;
 use verdant_domain::model::TempoPoint;
 use crate::{Disposition as D, ExchangeError as E, ExchangeReport, ExportOptions, ImportOptions, Result, VocaloidVoice};
 use crate::common::*;

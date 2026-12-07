@@ -1,8 +1,171 @@
 //! Persisted synthesis choices. Missing settings retain an older project's
 //! original sound; the app explicitly selects `native_v10` for new projects.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+
+/// Canonical option keys for the 7 legacy synthesis and research settings
+/// folded into [`SynthesisOptions`].
+pub const SYNTHESIS_OPTION_KEYS: [&str; 7] = [
+    "synthesis",
+    "vocoder_highband",
+    "vocal_tract",
+    "model_dynamics",
+    "phoneme_timing",
+    "consonant_dynamics",
+    "output_transients",
+];
+
+/// Unified extensible synthesis options stored inside [`crate::model::RenderPreferences`].
+///
+/// Retains typed fields for Wave 1 workspace compatibility and 100% `.verp`
+/// JSON round-trip fidelity, while providing uniform key-based access,
+/// validation, and `BTreeMap<String, Value>` conversion.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SynthesisOptions {
+    /// Explicit sound settings; absence preserves legacy rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synthesis: Option<SynthesisSettings>,
+    /// Independent post-vocoder protection. Does not opt a legacy project
+    /// into Native synthesis settings or change its implicit vocoder seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocoder_highband: Option<VocoderHighbandSettings>,
+    /// Independent envelope transform; never changes the authored note pitch
+    /// or opts a legacy document into explicit synthesis settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vocal_tract: Option<VocalTractSettings>,
+    /// Opt-in vowel dynamics; absence preserves the existing sound and seed policy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_dynamics: Option<ModelDynamicsSettings>,
+    /// Optional vowel-onset anchoring; older projects retain their exact timing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phoneme_timing: Option<PhonemeTimingSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consonant_dynamics: Option<ConsonantDynamicsSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_transients: Option<OutputTransientsSettings>,
+    #[serde(flatten)]
+    pub unknown: Map<String, Value>,
+}
+
+impl SynthesisOptions {
+    /// Validate all populated typed synthesis options.
+    pub fn validate(&self) -> Result<(), String> {
+        for result in [
+            self.synthesis.as_ref().map(SynthesisSettings::validate),
+            self.vocoder_highband.as_ref().map(VocoderHighbandSettings::validate),
+            self.vocal_tract.as_ref().map(VocalTractSettings::validate),
+            self.model_dynamics.as_ref().map(ModelDynamicsSettings::validate),
+            self.phoneme_timing.as_ref().map(PhonemeTimingSettings::validate),
+            self.consonant_dynamics.as_ref().map(ConsonantDynamicsSettings::validate),
+            self.output_transients.as_ref().map(OutputTransientsSettings::validate),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            result?;
+        }
+        Ok(())
+    }
+
+    /// Read any known or extension option by key as JSON.
+    pub fn get(&self, key: &str) -> Option<Value> {
+        match key {
+            "synthesis" => self.synthesis.as_ref().map(|v| serde_json::to_value(v).expect("synthesis serializes")),
+            "vocoder_highband" => self.vocoder_highband.as_ref().map(|v| serde_json::to_value(v).expect("vocoder_highband serializes")),
+            "vocal_tract" => self.vocal_tract.as_ref().map(|v| serde_json::to_value(v).expect("vocal_tract serializes")),
+            "model_dynamics" => self.model_dynamics.as_ref().map(|v| serde_json::to_value(v).expect("model_dynamics serializes")),
+            "phoneme_timing" => self.phoneme_timing.as_ref().map(|v| serde_json::to_value(v).expect("phoneme_timing serializes")),
+            "consonant_dynamics" => self.consonant_dynamics.as_ref().map(|v| serde_json::to_value(v).expect("consonant_dynamics serializes")),
+            "output_transients" => self.output_transients.as_ref().map(|v| serde_json::to_value(v).expect("output_transients serializes")),
+            _ => self.unknown.get(key).cloned(),
+        }
+    }
+
+    /// Set or clear any known or extension option by key, validating typed options.
+    pub fn set(&mut self, key: &str, value: Option<Value>) -> Result<(), String> {
+        if key.is_empty() || matches!(key, "protocol" | "route" | "native_seed") {
+            return Err(format!("invalid synthesis option key {key:?}"));
+        }
+        fn decode_and_validate<T: for<'de> Deserialize<'de>>(
+            value: Option<Value>,
+            validate: impl FnOnce(&T) -> Result<(), String>,
+        ) -> Result<Option<T>, String> {
+            match value {
+                None => Ok(None),
+                Some(raw) => {
+                    let parsed: T = serde_json::from_value(raw).map_err(|e| e.to_string())?;
+                    validate(&parsed)?;
+                    Ok(Some(parsed))
+                }
+            }
+        }
+        match key {
+            "synthesis" => self.synthesis = decode_and_validate(value, SynthesisSettings::validate)?,
+            "vocoder_highband" => self.vocoder_highband = decode_and_validate(value, VocoderHighbandSettings::validate)?,
+            "vocal_tract" => self.vocal_tract = decode_and_validate(value, VocalTractSettings::validate)?,
+            "model_dynamics" => self.model_dynamics = decode_and_validate(value, ModelDynamicsSettings::validate)?,
+            "phoneme_timing" => self.phoneme_timing = decode_and_validate(value, PhonemeTimingSettings::validate)?,
+            "consonant_dynamics" => self.consonant_dynamics = decode_and_validate(value, ConsonantDynamicsSettings::validate)?,
+            "output_transients" => self.output_transients = decode_and_validate(value, OutputTransientsSettings::validate)?,
+            _ => match value {
+                Some(v) => { self.unknown.insert(key.to_string(), v); }
+                None => { self.unknown.remove(key); }
+            },
+        }
+        Ok(())
+    }
+
+    /// Snapshot all active known and extension options as an ordered map.
+    pub fn to_map(&self) -> BTreeMap<String, Value> {
+        let mut out = BTreeMap::new();
+        for key in SYNTHESIS_OPTION_KEYS {
+            if let Some(value) = self.get(key) {
+                out.insert(key.to_string(), value);
+            }
+        }
+        for (key, value) in &self.unknown {
+            out.insert(key.clone(), value.clone());
+        }
+        out
+    }
+
+    /// Append JSON-pointer paths of preserved unknown keys inside `render_preferences`
+    /// and all active option sub-objects.
+    pub(crate) fn collect_unknown_keys(&self, out: &mut Vec<String>) {
+        push_pointers(out, "/render_preferences", self.unknown.keys());
+        if let Some(settings) = &self.synthesis {
+            push_pointers(out, "/render_preferences/synthesis", settings.unknown.keys());
+            if let Some(wideband) = &settings.wideband {
+                push_pointers(out, "/render_preferences/synthesis/wideband", wideband.unknown.keys());
+            }
+            if let Some(correction) = &settings.phonetic_correction {
+                push_pointers(out, "/render_preferences/synthesis/phonetic_correction", correction.unknown.keys());
+            }
+        }
+        for (path, unknown) in [
+            ("/render_preferences/vocoder_highband", self.vocoder_highband.as_ref().map(|s| &s.unknown)),
+            ("/render_preferences/vocal_tract", self.vocal_tract.as_ref().map(|s| &s.unknown)),
+            ("/render_preferences/model_dynamics", self.model_dynamics.as_ref().map(|s| &s.unknown)),
+            ("/render_preferences/phoneme_timing", self.phoneme_timing.as_ref().map(|s| &s.unknown)),
+            ("/render_preferences/consonant_dynamics", self.consonant_dynamics.as_ref().map(|s| &s.unknown)),
+            ("/render_preferences/output_transients", self.output_transients.as_ref().map(|s| &s.unknown)),
+        ] {
+            if let Some(keys) = unknown {
+                push_pointers(out, path, keys.keys());
+            }
+        }
+    }
+}
+
+fn push_pointers<'a>(out: &mut Vec<String>, base: &str, keys: impl IntoIterator<Item = &'a String>) {
+    out.extend(keys.into_iter().map(|key| {
+        let key = key.replace('~', "~0").replace('/', "~1");
+        format!("{base}/{key}")
+    }));
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SynthesisSettings {
@@ -80,25 +243,6 @@ pub struct ConsonantDynamicsSettings {
     pub unknown: Map<String, Value>,
 }
 
-impl ConsonantDynamicsSettings {
-    pub fn unvoiced_model_envelope_v1() -> Self {
-        Self { method: "unvoiced-model-envelope-v1".into(), strength: 0.25, max_attenuation_db: 6.0, unknown: Map::new() }
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if self.method != "unvoiced-model-envelope-v1" {
-            return Err(format!("unsupported consonant-dynamics method {:?}", self.method));
-        }
-        if !self.strength.is_finite() || !(0.0..=1.0).contains(&self.strength) {
-            return Err("consonant-dynamics strength must be finite and in 0..=1".into());
-        }
-        if !self.max_attenuation_db.is_finite() || !(0.0..=12.0).contains(&self.max_attenuation_db) {
-            return Err("consonant-dynamics max_attenuation_db must be finite and in 0..=12".into());
-        }
-        Ok(())
-    }
-}
-
 /// Final reconstructed-waveform obstruent protection, independent of source energy.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OutputTransientsSettings {
@@ -109,10 +253,45 @@ pub struct OutputTransientsSettings {
     pub unknown: Map<String, Value>,
 }
 
+fn validate_unit_strength(label: &str, method: &str, expected_method: &str, strength: f64) -> Result<(), String> {
+    if method != expected_method {
+        return Err(format!("unsupported {label} method {method:?}"));
+    }
+    if !strength.is_finite() || !(0.0..=1.0).contains(&strength) {
+        return Err(format!("{label} strength must be finite and in 0..=1"));
+    }
+    Ok(())
+}
+
+fn validate_envelope(
+    label: &str,
+    method: &str,
+    expected_method: &str,
+    strength: f64,
+    max_attenuation_db: f64,
+) -> Result<(), String> {
+    validate_unit_strength(label, method, expected_method, strength)?;
+    if !max_attenuation_db.is_finite() || !(0.0..=12.0).contains(&max_attenuation_db) {
+        return Err(format!("{label} max_attenuation_db must be finite and in 0..=12"));
+    }
+    Ok(())
+}
+
+impl ConsonantDynamicsSettings {
+    pub fn unvoiced_model_envelope_v1() -> Self {
+        Self { method: "unvoiced-model-envelope-v1".into(), strength: 0.25, max_attenuation_db: 6.0, unknown: Map::new() }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        validate_envelope("consonant-dynamics", &self.method, "unvoiced-model-envelope-v1", self.strength, self.max_attenuation_db)
+    }
+}
+
 impl OutputTransientsSettings {
     pub fn phoneme_output_envelope_v1() -> Self {
         Self { method: "phoneme-output-envelope-v1".into(), strength: 1., max_attenuation_db: 6., unknown: Map::new() }
     }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.method != "phoneme-output-envelope-v1" || !self.strength.is_finite()
             || !(0.0..=1.0).contains(&self.strength) || !self.max_attenuation_db.is_finite()
@@ -143,16 +322,7 @@ impl ModelDynamicsSettings {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.method != "voiced-envelope-v1" {
-            return Err(format!("unsupported model-dynamics method {:?}", self.method));
-        }
-        if !self.strength.is_finite() || !(0.0..=1.0).contains(&self.strength) {
-            return Err("model-dynamics strength must be finite and in 0..=1".into());
-        }
-        if !self.max_attenuation_db.is_finite() || !(0.0..=12.0).contains(&self.max_attenuation_db) {
-            return Err("model-dynamics max_attenuation_db must be finite and in 0..=12".into());
-        }
-        Ok(())
+        validate_envelope("model-dynamics", &self.method, "voiced-envelope-v1", self.strength, self.max_attenuation_db)
     }
 }
 
@@ -190,13 +360,7 @@ impl VocoderHighbandSettings {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.method != "source-coherent-v1" {
-            return Err(format!("unsupported vocoder high-band method {:?}", self.method));
-        }
-        if !self.strength.is_finite() || !(0.0..=1.0).contains(&self.strength) {
-            return Err("vocoder high-band strength must be finite and in 0..=1".into());
-        }
-        Ok(())
+        validate_unit_strength("vocoder high-band", &self.method, "source-coherent-v1", self.strength)
     }
 }
 
@@ -206,13 +370,7 @@ impl PhoneticCorrectionSettings {
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        if self.method != "articulatory-v1" {
-            return Err(format!("unsupported phonetic correction method {:?}", self.method));
-        }
-        if !self.strength.is_finite() || !(0.0..=1.0).contains(&self.strength) {
-            return Err("phonetic correction strength must be finite and in 0..=1".into());
-        }
-        Ok(())
+        validate_unit_strength("phonetic correction", &self.method, "articulatory-v1", self.strength)
     }
 }
 

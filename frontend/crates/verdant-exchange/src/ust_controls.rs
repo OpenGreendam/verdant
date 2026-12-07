@@ -1,12 +1,12 @@
 //! Source expression units are based on OpenUtau's UCurve, UstNote,
-//! UVibrato and RenderPhrase contracts; links and sampling limits are in README.
+//! UVibrato and RenderPhrase contracts.
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
 use serde_json::Value;
 use verdant_domain::{Note, PointId, TempoMap, PPQ};
 use verdant_domain::model::{GainPoint, PitchPoint};
-use crate::{FieldDisposition as D, ImportError, ImportNotice, ImportReport, Result, field};
+use crate::ust_import::{FieldDisposition as D, FieldReport, ImportError, ImportNotice, ImportReport, Result, field};
 
 pub(crate) const SAMPLE_TICKS: i64 = 5;
 #[derive(Default)]
@@ -193,7 +193,7 @@ fn push_gain(points: &mut Vec<GainPoint>, point: GainPoint) {
     points.push(point);
 }
 
-pub(crate) fn record_control(fields: &mut Vec<crate::FieldReport>, path: &str, raw: Value, translated: bool, target: &str) {
+pub(crate) fn record_control(fields: &mut Vec<FieldReport>, path: &str, raw: Value, translated: bool, target: &str) {
     field(fields, path, raw, if translated { D::Translated } else { D::RetainedUnsupported },
         translated.then_some(target), if translated { "Source expression retained and translated to domain controls; see expression_sampling notice for quantization." }
         else { "Unsupported expression semantics retained exactly, without substitution." });

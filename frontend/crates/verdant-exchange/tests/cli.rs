@@ -87,3 +87,38 @@ fn cli_rejects_complete_foreign_native_shape_and_unsupported_major_version() {
         assert_eq!(fs::read(source).unwrap(), bytes);
     }
 }
+
+#[test]
+fn cli_imports_ust_and_ustx_via_unified_exchange_binary() {
+    let scratch = Scratch::new();
+    let binary = env!("CARGO_BIN_EXE_verdant-exchange");
+
+    let ust_source = scratch.0.join("song.ust");
+    let ust_out = scratch.0.join("song.verp");
+    let ust_report = scratch.0.join("song.exchange.json");
+    fs::write(&ust_source, b"[#SETTING]\nTempo=183\n[#0000]\nLength=480\nLyric=ma\nNoteNum=60\n[#TRACKEND]\n").unwrap();
+    let result = Command::new(binary)
+        .arg("import").arg(&ust_source).arg("--output").arg(&ust_out).arg("--report").arg(&ust_report)
+        .output().unwrap();
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let project: verdant_domain::Project = serde_json::from_slice(&fs::read(&ust_out).unwrap()).unwrap();
+    assert_eq!(project.tempo_map[0].micro_bpm, 183_000_000);
+    let report: verdant_exchange::ExchangeReport = serde_json::from_slice(&fs::read(&ust_report).unwrap()).unwrap();
+    assert_eq!(report.format, verdant_exchange::Format::Ust);
+    assert_eq!(report.source_ppq, 480);
+
+    let ustx_source = scratch.0.join("song.ustx");
+    let ustx_out = scratch.0.join("auditions/ustx_song.verp");
+    let ustx_report = scratch.0.join("auditions/ustx_song.import.json");
+    let catalog = scratch.0.join("auditions/manifest.json");
+    fs::write(&ustx_source, b"ustx_version: '0.7'\nresolution: 480\nbpm: 120\ntracks: [{track_name: vocal}]\nvoice_parts:\n- track_no: 0\n  position: 0\n  notes:\n  - {position: 0, duration: 480, tone: 60, lyric: ma}\n").unwrap();
+    let ustx_result = Command::new(binary)
+        .arg("import").arg(&ustx_source).arg("--output").arg(&ustx_out)
+        .arg("--report").arg(&ustx_report).arg("--catalog").arg(&catalog).arg("--pinyin")
+        .output().unwrap();
+    assert!(ustx_result.status.success(), "{}", String::from_utf8_lossy(&ustx_result.stderr));
+    let ustx_project: verdant_domain::Project = serde_json::from_slice(&fs::read(&ustx_out).unwrap()).unwrap();
+    assert_eq!(ustx_project.tracks[0].notes[0].pronunciation.pinyin, "ma");
+    let manifest: verdant_exchange::ust_import::AuditionCatalog = serde_json::from_slice(&fs::read(&catalog).unwrap()).unwrap();
+    assert_eq!(manifest.projects[0].path, "ustx_song.verp");
+}

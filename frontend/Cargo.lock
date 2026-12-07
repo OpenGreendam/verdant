@@ -6904,8 +6904,10 @@ version = "0.1.0"
 name = "verdant-domain"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "hex",
  "pinyin",
+ "semver",
  "serde",
  "serde_json",
  "sha2",
@@ -6928,7 +6930,6 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "verdant-domain",
- "verdant-import",
  "zip 6.0.0",
 ]
 
@@ -6937,13 +6938,9 @@ name = "verdant-import"
 version = "0.1.0"
 dependencies = [
  "encoding_rs",
- "hex",
- "serde",
  "serde_json",
- "serde_yaml",
- "sha2",
- "thiserror 2.0.21",
  "verdant-domain",
+ "verdant-exchange",
 ]
 
 [[package]]
@@ -7153,12 +7150,7 @@ dependencies = [
 name = "verdant-voice-format"
 version = "0.1.0"
 dependencies = [
- "anyhow",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "sha2",
+ "verdant-domain",
 ]
 
 [[package]]

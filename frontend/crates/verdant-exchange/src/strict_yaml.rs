@@ -1,12 +1,12 @@
-//! Deserialize before conversion to a JSON object: Value loaders can overwrite
-//! repeated YAML mapping entries before an importer ever sees them.
+//! Deserialize YAML before conversion to a JSON object: Value loaders can
+//! overwrite repeated YAML mapping entries before an importer ever sees them.
 use std::fmt;
 
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Number, Value};
 
-use crate::{ImportError, Result};
+use crate::ust_import::{ImportError, Result};
 
 struct Unique(Value);
 struct StringKey(String);
@@ -65,12 +65,5 @@ pub(crate) fn parse(text: &str) -> Result<Value> {
     let document = documents.next().ok_or_else(|| ImportError::at("/", "empty USTX document"))?;
     let value = Unique::deserialize(document).map_err(ImportError::Yaml)?.0;
     if documents.next().is_some() { return Err(ImportError::at("/", "multiple YAML documents are unsupported")); }
-    Ok(value)
-}
-
-pub(crate) fn parse_json(bytes: &[u8]) -> Result<Value> {
-    let mut deserializer = serde_json::Deserializer::from_slice(bytes);
-    let value = Unique::deserialize(&mut deserializer)?.0;
-    deserializer.end()?;
     Ok(value)
 }

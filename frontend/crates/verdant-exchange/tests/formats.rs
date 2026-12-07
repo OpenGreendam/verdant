@@ -239,13 +239,35 @@ fn archive_paths_sizes_and_duplicate_json_are_admitted_before_score_projection()
 }
 #[test]
 fn ust_track_selection_encoding_tempo_gaps_and_mode2_are_consumed_by_real_importer(){
+    use verdant_exchange::ust_import;
     let mut p=project();p.tracks[0].notes[0].lyric="か".into();p.tracks[0].notes[0].curves.pitch_millicent_points=vec![PitchPoint{id:PointId::generate(),tick:0,millicents:0,unknown:BTreeMap::new()},PitchPoint{id:PointId::generate(),tick:480,millicents:50000,unknown:BTreeMap::new()}];let mut other=Track::new("other","teal");other.voice_ref=None;other.notes=vec![Note::new(0,480,65)];p.tracks.push(other);
-    assert!(exchange::export(Format::Ust,&p,&ExportOptions::default()).unwrap_err().to_string().contains("select a track"));let out=exchange::export(Format::Ust,&p,&ExportOptions{track:Some(0),ust_encoding:UstEncoding::Cp932,..Default::default()}).unwrap();let imported=verdant_import::import(verdant_import::ImportFormat::Ust,&out.bytes,&verdant_import::ImportOptions{ust_encoding:verdant_import::UstEncoding::Cp932,..Default::default()}).unwrap();let n=&imported.project.tracks[0].notes[0];assert_eq!((n.start_tick,n.duration_tick,n.midi_note),(240,480,60));assert_eq!(n.lyric,"か");assert!(!n.curves.pitch_millicent_points.is_empty());
+    assert!(exchange::export(Format::Ust,&p,&ExportOptions::default()).unwrap_err().to_string().contains("select a track"));let out=exchange::export(Format::Ust,&p,&ExportOptions{track:Some(0),ust_encoding:UstEncoding::Cp932,..Default::default()}).unwrap();let imported=ust_import::import(ust_import::ImportFormat::Ust,&out.bytes,&ust_import::ImportOptions{ust_encoding:ust_import::UstEncoding::Cp932,..Default::default()}).unwrap();let n=&imported.project.tracks[0].notes[0];assert_eq!((n.start_tick,n.duration_tick,n.midi_note),(240,480,60));assert_eq!(n.lyric,"か");assert!(!n.curves.pitch_millicent_points.is_empty());
     p.tracks[0].notes[0].lyric="😀".into();assert!(exchange::export(Format::Ust,&p,&ExportOptions{track:Some(0),ust_encoding:UstEncoding::Cp932,..Default::default()}).is_err());
     p.tempo_map.push(TempoPoint{tick:480,micro_bpm:90000000,unknown:BTreeMap::new()});assert!(exchange::export(Format::Ust,&p,&ExportOptions{track:Some(0),..Default::default()}).unwrap_err().to_string().contains("inside a sounding note"));
 }
 #[test]
 fn ustx_preserves_multiple_tracks_maps_parts_and_authored_pitch_in_real_importer(){
+    use verdant_exchange::ust_import;
     let mut p=project();p.tracks[0].notes[0].detune_millicents=25000;p.tempo_map.push(TempoPoint{tick:480,micro_bpm:90000000,unknown:BTreeMap::new()});let mut second=Track::new("second","teal");second.voice_ref=None;let mut n=Note::new(960,960,67);n.lyric="other".into();second.notes.push(n);p.tracks.push(second);
-    let out=exchange::export(Format::Ustx,&p,&ExportOptions::default()).unwrap();let value:Value=serde_yaml::from_slice(&out.bytes).unwrap();assert_eq!(value["voice_parts"].as_array().unwrap().len(),2);assert_eq!(value["tracks"].as_array().unwrap().len(),2);let imported=verdant_import::import(verdant_import::ImportFormat::Ustx,&out.bytes,&verdant_import::ImportOptions::default()).unwrap();assert_eq!(imported.project.tempo_map,p.tempo_map);assert_eq!(imported.project.tracks[0].notes[0].start_tick,240);assert_eq!(imported.project.tracks[1].notes[0].midi_note,67);assert!(imported.project.tracks[0].notes[0].curves.pitch_millicent_points.iter().all(|p|p.millicents==25000));
+    let out=exchange::export(Format::Ustx,&p,&ExportOptions::default()).unwrap();let value:Value=serde_yaml::from_slice(&out.bytes).unwrap();assert_eq!(value["voice_parts"].as_array().unwrap().len(),2);assert_eq!(value["tracks"].as_array().unwrap().len(),2);let imported=ust_import::import(ust_import::ImportFormat::Ustx,&out.bytes,&ust_import::ImportOptions::default()).unwrap();assert_eq!(imported.project.tempo_map,p.tempo_map);assert_eq!(imported.project.tracks[0].notes[0].start_tick,240);assert_eq!(imported.project.tracks[1].notes[0].midi_note,67);assert!(imported.project.tracks[0].notes[0].curves.pitch_millicent_points.iter().all(|p|p.millicents==25000));
+}
+#[test]
+fn unified_exchange_import_handles_ust_and_ustx_with_loss_reports(){
+    let ust_bytes = b"[#SETTING]\nTempo=120\n[#0000]\nLength=480\nLyric=ma\nNoteNum=60\nFlags=g-5\n[#TRACKEND]\n";
+    let imported = exchange::import(Format::Ust, ust_bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.report.format, Format::Ust);
+    assert_eq!(imported.report.source_ppq, 480);
+    assert!(imported.report.has_losses());
+    assert!(imported.report.issues.iter().any(|i| i.path.ends_with("/Flags") && i.disposition == Disposition::RetainedUnsupported));
+    assert!(imported.project.extensions.contains_key("score_import"));
+    assert!(imported.project.extensions.contains_key("exchange_report"));
+
+    let no_ext = exchange::import(Format::Ust, ust_bytes, &ImportOptions { preserve_extensions: false, ..Default::default() }).unwrap();
+    assert!(!no_ext.project.extensions.contains_key("score_import"));
+    assert!(no_ext.report.issues.iter().any(|i| i.path.ends_with("/Flags") && i.disposition == Disposition::Unsupported));
+
+    let ustx_bytes = b"ustx_version: '0.7'\nresolution: 480\nbpm: 120\ntracks: [{track_name: vocal}]\nvoice_parts:\n- track_no: 0\n  position: 0\n  notes:\n  - {position: 0, duration: 480, tone: 60, lyric: ma}\n";
+    let imported_ustx = exchange::import(Format::Ustx, ustx_bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(imported_ustx.report.format, Format::Ustx);
+    assert_eq!(imported_ustx.project.tracks[0].notes[0].duration_tick, 960);
 }
