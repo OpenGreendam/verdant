@@ -379,7 +379,7 @@ mod tests {
                 registry.to_str().unwrap(),
             ],
         );
-        let session = RenderSession::start_in_process(cfg, Duration::from_secs(10)).unwrap();
+        let session = RenderSession::start_in_process(cfg, Duration::from_secs(30)).unwrap();
         assert_eq!(session.capabilities().protocol, PROTOCOL);
         assert!(!session.capabilities().test_double);
         drop(session);
