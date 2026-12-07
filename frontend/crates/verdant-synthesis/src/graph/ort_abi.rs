@@ -1,13 +1,14 @@
-//! Minimal Rust ownership layer over the pinned ONNX Runtime C API.
+//! Minimal Rust ownership layer over the pinned ONNX Runtime 1.23.2 (API v23) C ABI.
 //!
-//! build.rs derives declarations, enum values and table layout from the vendored
-//! headers and compiles matching C layout assertions for the selected target.
+//! All `OrtApiBase`, `OrtApi` function pointer slots (0..=100 up to
+//! `ReleaseSessionOptions`), and enum constants are statically defined with
+//! compile-time `size_of!` and `offset_of!` layout assertions.
 #![allow(non_snake_case)]
 
 use std::{
     ffi::{c_char, c_int, c_void, CStr, CString},
     marker::PhantomData,
-    mem::{align_of, size_of, size_of_val},
+    mem::{align_of, offset_of, size_of, size_of_val},
     path::Path,
     ptr::{self, NonNull},
 };
@@ -15,7 +16,162 @@ use std::{
 use anyhow::{bail, ensure, Context, Result};
 use libloading::Library;
 
-include!(concat!(env!("OUT_DIR"), "/native_abi.rs"));
+type OrtFn = unsafe extern "system" fn();
+
+#[repr(C)]
+pub(super) struct OrtEnv { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtStatus { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtSessionOptions { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtSession { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtRunOptions { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtValue { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtMemoryInfo { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtAllocator { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtTypeInfo { _private: [u8; 0] }
+#[repr(C)]
+pub(super) struct OrtTensorTypeAndShapeInfo { _private: [u8; 0] }
+
+#[repr(C)]
+pub(super) struct OrtApiBase {
+    pub GetApi: unsafe extern "system" fn(u32) -> *const OrtApi,
+    pub GetVersionString: unsafe extern "system" fn() -> *const c_char,
+}
+
+#[repr(C)]
+pub(super) struct OrtApi {
+    _pad0: [OrtFn; 2], // 0..2: CreateStatus, GetErrorCode
+    pub GetErrorMessage: unsafe extern "system" fn(*const OrtStatus) -> *const c_char, // 2
+    pub CreateEnv: unsafe extern "system" fn(c_int, *const c_char, *mut *mut OrtEnv) -> *mut OrtStatus, // 3
+    _pad1: [OrtFn; 4], // 4..8: CreateEnvWithCustomLogger..CreateSession
+    pub CreateSessionFromArray: unsafe extern "system" fn(*const OrtEnv, *const c_void, usize, *const OrtSessionOptions, *mut *mut OrtSession) -> *mut OrtStatus, // 8
+    pub Run: unsafe extern "system" fn(*mut OrtSession, *const OrtRunOptions, *const *const c_char, *const *const OrtValue, usize, *const *const c_char, usize, *mut *mut OrtValue) -> *mut OrtStatus, // 9
+    pub CreateSessionOptions: unsafe extern "system" fn(*mut *mut OrtSessionOptions) -> *mut OrtStatus, // 10
+    _pad2: [OrtFn; 2], // 11..13: SetOptimizedModelFilePath, CloneSessionOptions
+    pub SetSessionExecutionMode: unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> *mut OrtStatus, // 13
+    _pad3: [OrtFn; 3], // 14..17: EnableProfiling..EnableMemPattern
+    pub DisableMemPattern: unsafe extern "system" fn(*mut OrtSessionOptions) -> *mut OrtStatus, // 17
+    _pad4: OrtFn, // 18: EnableCpuMemArena
+    pub DisableCpuMemArena: unsafe extern "system" fn(*mut OrtSessionOptions) -> *mut OrtStatus, // 19
+    _pad5: [OrtFn; 3], // 20..23: SetSessionLogId..SetSessionLogSeverityLevel
+    pub SetSessionGraphOptimizationLevel: unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> *mut OrtStatus, // 23
+    pub SetIntraOpNumThreads: unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> *mut OrtStatus, // 24
+    pub SetInterOpNumThreads: unsafe extern "system" fn(*mut OrtSessionOptions, c_int) -> *mut OrtStatus, // 25
+    _pad6: [OrtFn; 4], // 26..30: CreateCustomOpDomain..RegisterCustomOpsLibrary
+    pub SessionGetInputCount: unsafe extern "system" fn(*const OrtSession, *mut usize) -> *mut OrtStatus, // 30
+    pub SessionGetOutputCount: unsafe extern "system" fn(*const OrtSession, *mut usize) -> *mut OrtStatus, // 31
+    _pad7: OrtFn, // 32: SessionGetOverridableInitializerCount
+    pub SessionGetInputTypeInfo: unsafe extern "system" fn(*const OrtSession, usize, *mut *mut OrtTypeInfo) -> *mut OrtStatus, // 33
+    pub SessionGetOutputTypeInfo: unsafe extern "system" fn(*const OrtSession, usize, *mut *mut OrtTypeInfo) -> *mut OrtStatus, // 34
+    _pad8: OrtFn, // 35: SessionGetOverridableInitializerTypeInfo
+    pub SessionGetInputName: unsafe extern "system" fn(*const OrtSession, usize, *mut OrtAllocator, *mut *mut c_char) -> *mut OrtStatus, // 36
+    pub SessionGetOutputName: unsafe extern "system" fn(*const OrtSession, usize, *mut OrtAllocator, *mut *mut c_char) -> *mut OrtStatus, // 37
+    _pad9: [OrtFn; 11], // 38..49: SessionGetOverridableInitializerName..CreateTensorAsOrtValue
+    pub CreateTensorWithDataAsOrtValue: unsafe extern "system" fn(*const OrtMemoryInfo, *mut c_void, usize, *const i64, usize, c_int, *mut *mut OrtValue) -> *mut OrtStatus, // 49
+    _pad10: OrtFn, // 50: IsTensor
+    pub GetTensorMutableData: unsafe extern "system" fn(*mut OrtValue, *mut *mut c_void) -> *mut OrtStatus, // 51
+    _pad11: [OrtFn; 3], // 52..55: FillStringTensor..GetStringTensorContent
+    pub CastTypeInfoToTensorInfo: unsafe extern "system" fn(*const OrtTypeInfo, *mut *const OrtTensorTypeAndShapeInfo) -> *mut OrtStatus, // 55
+    _pad12: [OrtFn; 4], // 56..60: GetOnnxTypeFromTypeInfo..SetDimensions
+    pub GetTensorElementType: unsafe extern "system" fn(*const OrtTensorTypeAndShapeInfo, *mut c_int) -> *mut OrtStatus, // 60
+    pub GetDimensionsCount: unsafe extern "system" fn(*const OrtTensorTypeAndShapeInfo, *mut usize) -> *mut OrtStatus, // 61
+    pub GetDimensions: unsafe extern "system" fn(*const OrtTensorTypeAndShapeInfo, *mut i64, usize) -> *mut OrtStatus, // 62
+    pub GetSymbolicDimensions: unsafe extern "system" fn(*const OrtTensorTypeAndShapeInfo, *mut *const c_char, usize) -> *mut OrtStatus, // 63
+    pub GetTensorShapeElementCount: unsafe extern "system" fn(*const OrtTensorTypeAndShapeInfo, *mut usize) -> *mut OrtStatus, // 64
+    pub GetTensorTypeAndShape: unsafe extern "system" fn(*const OrtValue, *mut *mut OrtTensorTypeAndShapeInfo) -> *mut OrtStatus, // 65
+    _pad13: [OrtFn; 3], // 66..69: GetTypeInfo..CreateMemoryInfo
+    pub CreateCpuMemoryInfo: unsafe extern "system" fn(c_int, c_int, *mut *mut OrtMemoryInfo) -> *mut OrtStatus, // 69
+    _pad14: [OrtFn; 6], // 70..76: CompareMemoryInfo..AllocatorAlloc
+    pub AllocatorFree: unsafe extern "system" fn(*mut OrtAllocator, *mut c_void) -> *mut OrtStatus, // 76
+    _pad15: OrtFn, // 77: AllocatorGetInfo
+    pub GetAllocatorWithDefaultOptions: unsafe extern "system" fn(*mut *mut OrtAllocator) -> *mut OrtStatus, // 78
+    _pad16: [OrtFn; 13], // 79..92: AddFreeDimensionOverride..KernelContext_GetOutput
+    pub ReleaseEnv: unsafe extern "system" fn(*mut OrtEnv), // 92
+    pub ReleaseStatus: unsafe extern "system" fn(*mut OrtStatus), // 93
+    pub ReleaseMemoryInfo: unsafe extern "system" fn(*mut OrtMemoryInfo), // 94
+    pub ReleaseSession: unsafe extern "system" fn(*mut OrtSession), // 95
+    pub ReleaseValue: unsafe extern "system" fn(*mut OrtValue), // 96
+    _pad17: OrtFn, // 97: ReleaseRunOptions
+    pub ReleaseTypeInfo: unsafe extern "system" fn(*mut OrtTypeInfo), // 98
+    pub ReleaseTensorTypeAndShapeInfo: unsafe extern "system" fn(*mut OrtTensorTypeAndShapeInfo), // 99
+    pub ReleaseSessionOptions: unsafe extern "system" fn(*mut OrtSessionOptions), // 100
+}
+
+const _: () = {
+    let slot = size_of::<OrtFn>();
+    assert!(size_of::<OrtApiBase>() == 2 * slot);
+    assert!(offset_of!(OrtApiBase, GetApi) == 0);
+    assert!(offset_of!(OrtApiBase, GetVersionString) == slot);
+
+    assert!(size_of::<OrtApi>() == 101 * slot);
+    assert!(offset_of!(OrtApi, GetErrorMessage) == 2 * slot);
+    assert!(offset_of!(OrtApi, CreateEnv) == 3 * slot);
+    assert!(offset_of!(OrtApi, CreateSessionFromArray) == 8 * slot);
+    assert!(offset_of!(OrtApi, Run) == 9 * slot);
+    assert!(offset_of!(OrtApi, CreateSessionOptions) == 10 * slot);
+    assert!(offset_of!(OrtApi, SetSessionExecutionMode) == 13 * slot);
+    assert!(offset_of!(OrtApi, DisableMemPattern) == 17 * slot);
+    assert!(offset_of!(OrtApi, DisableCpuMemArena) == 19 * slot);
+    assert!(offset_of!(OrtApi, SetSessionGraphOptimizationLevel) == 23 * slot);
+    assert!(offset_of!(OrtApi, SetIntraOpNumThreads) == 24 * slot);
+    assert!(offset_of!(OrtApi, SetInterOpNumThreads) == 25 * slot);
+    assert!(offset_of!(OrtApi, SessionGetInputCount) == 30 * slot);
+    assert!(offset_of!(OrtApi, SessionGetOutputCount) == 31 * slot);
+    assert!(offset_of!(OrtApi, SessionGetInputTypeInfo) == 33 * slot);
+    assert!(offset_of!(OrtApi, SessionGetOutputTypeInfo) == 34 * slot);
+    assert!(offset_of!(OrtApi, SessionGetInputName) == 36 * slot);
+    assert!(offset_of!(OrtApi, SessionGetOutputName) == 37 * slot);
+    assert!(offset_of!(OrtApi, CreateTensorWithDataAsOrtValue) == 49 * slot);
+    assert!(offset_of!(OrtApi, GetTensorMutableData) == 51 * slot);
+    assert!(offset_of!(OrtApi, CastTypeInfoToTensorInfo) == 55 * slot);
+    assert!(offset_of!(OrtApi, GetTensorElementType) == 60 * slot);
+    assert!(offset_of!(OrtApi, GetDimensionsCount) == 61 * slot);
+    assert!(offset_of!(OrtApi, GetDimensions) == 62 * slot);
+    assert!(offset_of!(OrtApi, GetSymbolicDimensions) == 63 * slot);
+    assert!(offset_of!(OrtApi, GetTensorShapeElementCount) == 64 * slot);
+    assert!(offset_of!(OrtApi, GetTensorTypeAndShape) == 65 * slot);
+    assert!(offset_of!(OrtApi, CreateCpuMemoryInfo) == 69 * slot);
+    assert!(offset_of!(OrtApi, AllocatorFree) == 76 * slot);
+    assert!(offset_of!(OrtApi, GetAllocatorWithDefaultOptions) == 78 * slot);
+    assert!(offset_of!(OrtApi, ReleaseEnv) == 92 * slot);
+    assert!(offset_of!(OrtApi, ReleaseStatus) == 93 * slot);
+    assert!(offset_of!(OrtApi, ReleaseMemoryInfo) == 94 * slot);
+    assert!(offset_of!(OrtApi, ReleaseSession) == 95 * slot);
+    assert!(offset_of!(OrtApi, ReleaseValue) == 96 * slot);
+    assert!(offset_of!(OrtApi, ReleaseTypeInfo) == 98 * slot);
+    assert!(offset_of!(OrtApi, ReleaseTensorTypeAndShapeInfo) == 99 * slot);
+    assert!(offset_of!(OrtApi, ReleaseSessionOptions) == 100 * slot);
+};
+
+pub(super) const API_VERSION: u32 = 23;
+// ONNXTensorElementDataType
+pub(super) const FLOAT: c_int = 1;
+pub(super) const INT64: c_int = 7;
+pub(super) const BOOL: c_int = 9;
+pub(super) const DOUBLE: c_int = 11;
+// OrtLoggingLevel, ExecutionMode, GraphOptimizationLevel, OrtAllocatorType, OrtMemType
+pub(super) const WARNING: c_int = 2;
+pub(super) const SEQUENTIAL: c_int = 0;
+pub(super) const ENABLE_ALL: c_int = 99;
+pub(super) const ARENA_ALLOCATOR: c_int = 1;
+pub(super) const MEM_TYPE_DEFAULT: c_int = 0;
+
+pub(super) fn library_available(path: &Path) -> bool {
+    let Ok(library) = (unsafe { Library::new(path) }) else { return false; };
+    let Ok(get_base) = (unsafe { library.get::<unsafe extern "system" fn() -> *const OrtApiBase>(b"OrtGetApiBase\0") }) else { return false; };
+    let Some(base) = (unsafe { get_base().as_ref() }) else { return false; };
+    let version = unsafe { (base.GetVersionString)() };
+    !version.is_null()
+        && unsafe { CStr::from_ptr(version) }.to_bytes() == b"1.23.2"
+        && !unsafe { (base.GetApi)(API_VERSION) }.is_null()
+}
 
 pub(super) const MAX_TENSORS: usize = 32;
 const MAX_RANK: usize = 8;

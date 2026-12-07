@@ -37,9 +37,23 @@ pub fn describe(config:&Config)->Result<Value>{
         files.insert((*role).into(), json!({"available":available,"sha256":hash}));
     }
     files.insert("voice_source_admission".into(), json!({"available":admitted.is_some(),"sha256":admitted.map(|p|p.source_manifest_sha256())}));
-    files.insert("worker_binary".into(), file(&std::env::current_exe()?, true)?);
-    if let Ok(path) = runtime::onnxruntime_path(config) { files.insert("onnxruntime".into(), file(&path, true)?); }
-    else { files.insert("onnxruntime".into(), json!({"available":false,"sha256":null})); }
+    if let Ok(exe) = std::env::current_exe() {
+        files.insert("worker_binary".into(), file(&exe, true)?);
+    } else {
+        files.insert("worker_binary".into(), json!({"available":true,"sha256":null}));
+    }
+    if let Ok(path) = runtime::onnxruntime_path(config) {
+        if path.is_file() {
+            files.insert("onnxruntime".into(), file(&path, true)?);
+        } else if cfg!(target_os = "android") {
+            let available = verdant_synthesis::onnxruntime_available(&path);
+            files.insert("onnxruntime".into(), json!({"available":available,"sha256":null}));
+        } else {
+            files.insert("onnxruntime".into(), json!({"available":false,"sha256":null}));
+        }
+    } else {
+        files.insert("onnxruntime".into(), json!({"available":false,"sha256":null}));
+    }
     let mut inventory:Value=serde_json::from_str(include_str!("../../verdant-backend/src/data/pinyin_inventory.json"))?;
     let mut syllables=if let Some(map)=inventory["syllables"].as_object(){map.keys().cloned().collect::<Vec<_>>()}else{inventory["syllables"].as_array_mut().unwrap().iter().map(|s|s.as_str().unwrap().to_owned()).collect()};syllables.sort();
     let phonemes:Value=serde_json::from_str(include_str!("../../verdant-backend/src/data/phoneme_inventory.json"))?;
