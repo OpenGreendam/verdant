@@ -212,6 +212,8 @@ pub struct LiveTelemetry {
     waveform: [[[std::sync::atomic::AtomicU32; 2]; WAVEFORM_POINTS]; 2],
     loudness: [std::sync::atomic::AtomicU64; 10],
     gain: [std::sync::atomic::AtomicU32; WAVEFORM_POINTS],
+    meter_reset_epoch: std::sync::atomic::AtomicU64,
+    published_reset_epoch: std::sync::atomic::AtomicU64,
 }
 impl Default for LiveTelemetry { fn default() -> Self { Self::new() } }
 impl LiveTelemetry {
@@ -225,13 +227,33 @@ impl LiveTelemetry {
             waveform: std::array::from_fn(|_| std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0)))),
             loudness: std::array::from_fn(|_| AtomicU64::new((-120.0f64).to_bits())),
             gain: std::array::from_fn(|_| AtomicU32::new(0)),
+            meter_reset_epoch: AtomicU64::new(0),
+            published_reset_epoch: AtomicU64::new(0),
         }
     }
+
+    /// Control-thread meter reset request. Lock-free and visible immediately
+    /// in `frame()` / `snapshot()` even when no audio blocks are running.
+    pub fn request_meter_reset(&self) {
+        self.meter_reset_epoch.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+
+    /// Read the latest requested reset epoch from the RT thread.
+    pub fn meter_reset_epoch(&self) -> u64 {
+        self.meter_reset_epoch.load(std::sync::atomic::Ordering::Acquire)
+    }
+
     /// Single audio-thread publisher. Preparing or replacing this object is
     /// control work; publication never resizes, formats, or frees storage.
     pub fn publish(&self, capture: &TelemetryCapture) {
+        let epoch = self.meter_reset_epoch.load(std::sync::atomic::Ordering::Acquire);
+        self.publish_at_epoch(capture, epoch);
+    }
+
+    pub fn publish_at_epoch(&self, capture: &TelemetryCapture, reset_epoch: u64) {
         use std::sync::atomic::Ordering::{AcqRel, Relaxed, Release};
         self.sequence.fetch_add(1, AcqRel);
+        self.published_reset_epoch.store(reset_epoch, Relaxed);
         self.sample_rate.store(capture.sample_rate.to_bits(), Relaxed);
         self.frames_total.store(capture.frames_total, Relaxed);
         self.window_frames.store(capture.count, Relaxed);
@@ -298,13 +320,26 @@ impl LiveTelemetry {
                 max: f32::from_bits(self.waveform[pair][i][1].load(Relaxed)),
             }).collect::<Vec<_>>();
             let waveform_input = waveform(0); let waveform_output = waveform(1);
+            let reset_pending = self.meter_reset_epoch.load(Acquire) != self.published_reset_epoch.load(Relaxed);
             let fields: [f64; 10] = std::array::from_fn(|i| f64::from_bits(self.loudness[i].load(Relaxed)));
-            let loudness = (frames_total > 0).then_some(LoudnessReading {
-                momentary_lufs: fields[0], short_term_lufs: fields[1], integrated_lufs: fields[2],
-                maximum_momentary_lufs: fields[3], maximum_short_term_lufs: fields[4],
-                true_peak_dbtp: [fields[5], fields[6]], maximum_true_peak_dbtp: [fields[7], fields[8]], loudness_range_lu: fields[9],
-            });
-            let gain_reduction_db = (0..gain_count).map(|i| f32::from_bits(self.gain[i].load(Relaxed))).collect();
+            let loudness = if frames_total > 0 {
+                Some(if reset_pending {
+                    LoudnessReading::default()
+                } else {
+                    LoudnessReading {
+                        momentary_lufs: fields[0], short_term_lufs: fields[1], integrated_lufs: fields[2],
+                        maximum_momentary_lufs: fields[3], maximum_short_term_lufs: fields[4],
+                        true_peak_dbtp: [fields[5], fields[6]], maximum_true_peak_dbtp: [fields[7], fields[8]], loudness_range_lu: fields[9],
+                    }
+                })
+            } else {
+                None
+            };
+            let gain_reduction_db = if reset_pending {
+                Vec::new()
+            } else {
+                (0..gain_count).map(|i| f32::from_bits(self.gain[i].load(Relaxed))).collect()
+            };
             std::sync::atomic::fence(Acquire);
             if before != self.sequence.load(Acquire) { continue; }
             return Some(TelemetryFrame { sample_rate, frames_total, window_frames: count,

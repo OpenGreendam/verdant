@@ -44,7 +44,7 @@ pub use multiband::*;
 pub use filter_fx::*;
 pub use filters::{db_to_lin, lin_to_db};
 
-use crate::proto::ParamDesc;
+use crate::params::ParamDesc;
 
 pub const EQ_ID: &str = "verdant.builtin.eq";
 pub const COMPRESSOR_ID: &str = "verdant.builtin.compressor";

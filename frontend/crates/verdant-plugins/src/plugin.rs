@@ -126,7 +126,7 @@ pub struct PluginClientOpts {
 
 /// The app's plugin host facade.
 pub struct PluginClient {
-    plughost: PathBuf,
+    plughost: Option<PathBuf>,
     opts: PluginClientOpts,
     /// catalog as of the last scan: `format/id` → desc.
     catalog: Mutex<BTreeMap<(String, String), PluginDesc>>,
@@ -144,27 +144,43 @@ impl PluginClient {
     /// The rate every hosted instance runs at.
     pub fn sample_rate(&self) -> f64 { self.opts.sample_rate }
 
-    /// Build a client. Fails when no `verdant-plughost` binary is resolvable;
-    /// `opts.cache_dir` needn't exist yet.
+    /// Build a client. On desktop, resolves `verdant-plughost` for external
+    /// CLAP/VST3/AU plugins; on Android, runs built-in DSP in-process only.
     pub fn new(opts: PluginClientOpts) -> Result<Arc<Self>> {
-        let plughost = crate::resolve_plughost(opts.plughost_path.as_deref()).ok_or_else(|| {
-            PluginError::PlughostUnavailable(
-                "verdant-plughost not found (set VERDANT_PLUGIN_HOST or install beside the app)"
-                    .into(),
-            )
-        })?;
-        Self::with_plughost(opts, plughost)
+        #[cfg(target_os = "android")]
+        {
+            return Self::builtin_only(opts);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let plughost = crate::resolve_plughost(opts.plughost_path.as_deref()).ok_or_else(|| {
+                PluginError::PlughostUnavailable(
+                    "verdant-plughost not found (set VERDANT_PLUGIN_HOST or install beside the app)"
+                        .into(),
+                )
+            })?;
+            Self::with_plughost(opts, plughost)
+        }
+    }
+
+    /// Build a client for built-in in-process DSP without an external `verdant-plughost` binary.
+    pub fn builtin_only(opts: PluginClientOpts) -> Result<Arc<Self>> {
+        Self::with_optional_plughost(opts, None)
     }
 
     /// For tests and tools that already know the binary path.
-    pub fn with_plughost(mut opts: PluginClientOpts, plughost: PathBuf) -> Result<Arc<Self>> {
+    pub fn with_plughost(opts: PluginClientOpts, plughost: PathBuf) -> Result<Arc<Self>> {
+        Self::with_optional_plughost(opts, Some(plughost))
+    }
+
+    fn with_optional_plughost(mut opts: PluginClientOpts, plughost: Option<PathBuf>) -> Result<Arc<Self>> {
         if opts.sample_rate != crate::SAMPLE_RATE {
             return Err(PluginError::Host("plugin processing requires 48 kHz".into()));
         }
         if opts.max_frames == 0 || opts.max_frames > crate::shm::MAX_BLOCK_FRAMES {
             return Err(PluginError::Host("plugin callbacks require a bound in 1..=8192 frames".into()));
         }
-        opts.plughost_path = Some(plughost.clone());
+        opts.plughost_path = plughost.clone();
         let (tx, rx) = channel();
         Ok(Arc::new(Self {
             plughost,
@@ -183,9 +199,9 @@ impl PluginClient {
         self.events_rx.lock().unwrap().try_recv().ok()
     }
 
-    /// The `verdant-plughost` binary in use.
+    /// The `verdant-plughost` binary in use, or an empty path when running built-in only.
     pub fn plughost_path(&self) -> &Path {
-        &self.plughost
+        self.plughost.as_deref().unwrap_or_else(|| Path::new(""))
     }
 
     /// All plugins in the catalog (from the last scan + the builtin).
@@ -210,8 +226,14 @@ impl PluginClient {
     /// Scan explicit directories (or plugin files). Probes run in
     /// subprocesses with timeouts; results merge into the catalog.
     pub fn scan(&self, dirs: &[PathBuf]) -> ScanSummary {
-        let summary = scan::scan_paths(&self.plughost, &self.opts.cache_dir, dirs);
-        self.merge_scan(&summary);
+        let summary = match &self.plughost {
+            Some(plughost) => {
+                let summary = scan::scan_paths(plughost, &self.opts.cache_dir, dirs);
+                self.merge_scan(&summary);
+                summary
+            }
+            None => ScanSummary::default(),
+        };
         let _ = self.events_tx.send(ClientEvent::ScanFinished);
         summary
     }
@@ -223,7 +245,12 @@ impl PluginClient {
 
     /// Re-probe a single path (e.g. after install/update of one plugin).
     pub fn scan_file(&self, path: &Path) -> Result<ScanReport> {
-        let rep = scan::run_scan_file(&self.plughost, path, scan::SCAN_TIMEOUT)?;
+        let plughost = self.plughost.as_deref().ok_or_else(|| {
+            PluginError::PlughostUnavailable(
+                "external plugin scanning requires verdant-plughost".into(),
+            )
+        })?;
+        let rep = scan::run_scan_file(plughost, path, scan::SCAN_TIMEOUT)?;
         let report = ScanReport {
             path: path.to_path_buf(),
             sha256: rep.sha256.clone(),
@@ -301,14 +328,23 @@ impl PluginClient {
     pub fn insert(self: &Arc<Self>, spec: InsertSpec) -> Result<Arc<InsertHandle>> {
         let key = InsertKey(self.next_key.fetch_add(1, Ordering::Relaxed));
         let desc = self.resolve_desc(&spec)?;
-        let handle = InsertHandle::spawn(
-            key,
-            spec,
-            desc,
-            &self.plughost,
-            self.opts.sample_rate,
-            self.events_tx.clone(),
-        )?;
+        let handle = if desc.format == PluginFormat::Builtin {
+            InsertHandle::new_builtin(key, spec, self.opts.sample_rate, false)?
+        } else {
+            let plughost = self.plughost.as_deref().ok_or_else(|| {
+                PluginError::PlughostUnavailable(
+                    "external plugins require verdant-plughost".into(),
+                )
+            })?;
+            InsertHandle::spawn(
+                key,
+                spec,
+                desc,
+                plughost,
+                self.opts.sample_rate,
+                self.events_tx.clone(),
+            )?
+        };
         let arc = Arc::new(handle);
         self.handles.lock().unwrap().insert(key, arc.clone());
         Ok(arc)
@@ -323,13 +359,22 @@ impl PluginClient {
 
     /// A fresh export-only host runs its DSP at the requested render rate.
     /// It cannot provide a live processor or enter the playback registry.
-    pub fn offline_insert_at_rate(&self,spec:InsertSpec,rate:f64)->Result<InsertHandle>{
-        if !crate::supported_sample_rate(rate){
+    pub fn offline_insert_at_rate(&self, spec: InsertSpec, rate: f64) -> Result<InsertHandle> {
+        if !crate::supported_sample_rate(rate) {
             return Err(PluginError::Host("unsupported offline sample rate".into()));
         }
-        let key=InsertKey(self.next_key.fetch_add(1,Ordering::Relaxed));
-        let desc=self.resolve_desc(&spec)?;
-        InsertHandle::spawn_offline(key,spec,desc,&self.plughost,rate,self.events_tx.clone())
+        let key = InsertKey(self.next_key.fetch_add(1, Ordering::Relaxed));
+        let desc = self.resolve_desc(&spec)?;
+        if desc.format == PluginFormat::Builtin {
+            InsertHandle::new_builtin(key, spec, rate, true)
+        } else {
+            let plughost = self.plughost.as_deref().ok_or_else(|| {
+                PluginError::PlughostUnavailable(
+                    "external plugins require verdant-plughost".into(),
+                )
+            })?;
+            InsertHandle::spawn_offline(key, spec, desc, plughost, rate, self.events_tx.clone())
+        }
     }
 
     /// Restore a saved insert: finds the plugin by (`format`, `id`) — `path`

@@ -222,12 +222,6 @@ impl Session {
                         for &(native_id, offset, value) in events {
                             if (instrument||p.accepts_native_midi()) && verdant_plugins::proto::valid_note_event(native_id,value) {continue;}
                             if p.accepts_native_midi()&&verdant_plugins::proto::decode_midi(native_id,value).is_some(){continue;}
-                            if p.uses_transport_tempo() && native_id == verdant_plugins::builtin_dsp::TRANSPORT_TEMPO_EVENT {
-                                if !value.is_finite() || !(20.0..=1000.0).contains(&value) {
-                                    return Err(AutomationError::ValueOutOfRange.into());
-                                }
-                                continue;
-                            }
                             let index = self.automation.binary_search_by_key(&native_id, |p| p.target.native_id())
                                 .map_err(|_| AutomationError::UnknownParameter)?;
                             self.automation[index].target.event(offset, value)?;

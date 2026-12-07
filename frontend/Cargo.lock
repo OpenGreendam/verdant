@@ -6847,8 +6847,12 @@ dependencies = [
 name = "verdant-audio"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "cpal",
  "rtrb 0.4.1",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

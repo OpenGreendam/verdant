@@ -28,12 +28,6 @@
 //! neither side ever copies a payload another side can mutate. A stale slot
 //! is discarded, never mistaken for the requested block after slot wrap.
 
-use crate::error::{PluginError, Result};
-use crate::proto::{validate_event_quanta, AutomationError, ParamEvent, MAX_PARAM_EVENTS};
-use std::io;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::time::{Duration, Instant};
-
 /// `"VRPL"` — sanity check when a child maps a descriptor it was handed.
 pub const MAGIC: u32 = 0x5652_504C;
 pub const RING_VERSION: u32 = 5;
@@ -56,6 +50,15 @@ pub const STATUS_STALE_RATE: u32 = 1;
 pub const STATUS_CRASHED: u32 = 2;
 /// Slot kept as a missing-plugin placeholder (never instantiated).
 pub const STATUS_MISSING: u32 = 3;
+
+#[cfg(not(target_os = "android"))]
+mod desktop {
+use super::*;
+use crate::error::{PluginError, Result};
+use crate::proto::{validate_event_quanta, AutomationError, ParamEvent, MAX_PARAM_EVENTS};
+use std::io;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 #[repr(C, align(64))]
 pub struct RingHeader {
@@ -1382,3 +1385,7 @@ mod tests {
         assert!(!ring.try_write_input_keyed(2, &l, &r, Some((&kl[..32], &kr)), &[], 0));
     }
 }
+}
+
+#[cfg(not(target_os = "android"))]
+pub use desktop::*;
