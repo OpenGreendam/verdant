@@ -17,7 +17,7 @@ pub fn is_family(name: &str) -> bool {
     FAMILIES.contains(&name) || crate::studio::FAMILIES.contains(&name)
 }
 
-fn operations() -> Vec<&'static str> {
+pub(crate) fn operations() -> Vec<&'static str> {
     let mut operations = OPERATIONS.to_vec();
     operations.extend_from_slice(crate::studio::OPERATIONS);
     operations.extend_from_slice(crate::skills::OPERATIONS);

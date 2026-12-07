@@ -5,7 +5,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use crate::{Args, files};
 
-pub(crate) use verdant_voice_format::PACKAGE_FILES as REQUIRED_ROLES;
+pub(crate) use verdant_domain::voice_format::PACKAGE_FILES as REQUIRED_ROLES;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -103,10 +103,10 @@ impl Policy {
         self.validate()?;
         let actual = files::walk(root)?;
         ensure!(actual.len() == self.files.len(), "voice bundle contains missing or undeclared files");
-        let (manifest, bytes) = verdant_voice_format::read_manifest(root)?;
+        let (manifest, bytes) = verdant_domain::voice_format::read_manifest(root)?;
         for file in &self.files {
             let (size, sha256) = if file.role == "verdant_voice_manifest" {
-                (bytes.len() as u64, verdant_voice_format::sha256(&bytes))
+                (bytes.len() as u64, verdant_domain::voice_format::sha256(&bytes))
             } else {
                 let path = files::input(root, &file.path)?;
                 files::hash_reader(&mut files::regular(&path)?)?
@@ -117,13 +117,13 @@ impl Policy {
     }
 
     pub(crate) fn runtime_manifest(&self, bytes: &[u8]) -> Result<()> {
-        ensure!(bytes.len() <= verdant_voice_format::MAX_MANIFEST_BYTES, "voice root manifest exceeds its size limit");
-        let manifest: verdant_voice_format::Manifest = serde_json::from_value(verdant_voice_format::parse_json(bytes)?)?;
+        ensure!(bytes.len() <= verdant_domain::voice_format::MAX_MANIFEST_BYTES, "voice root manifest exceeds its size limit");
+        let manifest: verdant_domain::voice_format::Manifest = serde_json::from_value(verdant_domain::voice_format::parse_json(bytes)?)?;
         manifest.validate()?;
         self.bind_manifest(&manifest)
     }
 
-    fn bind_manifest(&self, manifest: &verdant_voice_format::Manifest) -> Result<()> {
+    fn bind_manifest(&self, manifest: &verdant_domain::voice_format::Manifest) -> Result<()> {
         ensure!(manifest.name == self.name && manifest.version == self.version,
             "voice root manifest differs from the authorized package/version");
         for (role, artifact) in &manifest.artifacts {

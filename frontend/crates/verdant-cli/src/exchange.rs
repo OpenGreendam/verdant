@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use verdant_domain::{Project, ProjectPersistence, ProjectStore};
-use verdant_exchange::{ExportOptions, Format, ImportOptions, Limits};
+use verdant_exchange::{ExportOptions, Format, ImportOptions};
 
 use crate::CliError;
 use crate::project::{Choices, Params, copy_assets, native_output, persistence_error, read_store, require_fresh, stamp_creator, store_json};
@@ -118,19 +118,6 @@ fn import(mut params: Params) -> Result<Value, CliError> {
                 return Err(CliError::new("INVALID_ARGUMENT", "native import has no format options"));
             }
             native_import(&source, &choices)?
-        },
-        SourceFormat::Score(Format::Ust | Format::Ustx) => {
-            let mut options: verdant_import::ImportOptions = options.map(serde_json::from_value).transpose()
-                .map_err(|error| CliError::new("INVALID_ARGUMENT", format!("/options: {error}")))?.unwrap_or_default();
-            if options.source_name.is_none() { options.source_name = source_name(&source); }
-            let bytes = read_bounded(&source, Limits::default().max_file_bytes)?;
-            let format = match selected { SourceFormat::Score(Format::Ust) => verdant_import::ImportFormat::Ust,
-                _ => verdant_import::ImportFormat::Ustx };
-            let result = verdant_import::import(format, &bytes, &options)
-                .map_err(|error| CliError::new("INVALID_PROJECT", error.to_string()))?;
-            let has_losses = result.report.unsupported_fields().next().is_some() || !result.report.notices.is_empty();
-            let report = serde_json::to_value(&result.report).map_err(|error| CliError::new("INTERNAL_ERROR", error.to_string()))?;
-            (result.project, report, has_losses)
         },
         SourceFormat::Score(format) => {
             let mut options: ImportOptions = options.map(serde_json::from_value).transpose()

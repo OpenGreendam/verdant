@@ -33,6 +33,6 @@ pub use adapter::{
     sub_syllable_timing, track_route,
 };
 pub use cache::{ArtifactCache, CacheError};
-pub use process::{WorkerClient, WorkerConfig, WorkerMessage};
+pub use process::{InProcessFactory, InProcessSink, InProcessTransport, InProcessWorker, WorkerClient, WorkerConfig, WorkerMessage, register_in_process_factory};
 pub use scheduler::{Action, CacheEntry, F0Kind, F0Track, Job, JobState, RenderScheduler, SlotStatus, VerifiedAudio, VerifiedF0Track};
 pub use wire::{Capabilities, Request, Route, WorkerEvent};

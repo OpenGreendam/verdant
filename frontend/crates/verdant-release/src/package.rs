@@ -7,7 +7,7 @@ use crate::{Args, archive, files::{self, Entry}, policy, source, target::{ORT_VE
 
 pub(crate) const FORMAT: &str = "verdant-native-package/3";
 pub(crate) const PROGRAMS: &[(&str, &str)] = &[
-    ("verdant", "cli"), ("verdant-gui", "gpui"), ("verdant-launcher", "launcher"),
+    ("verdant", "cli"), ("verdant-gui", "gpui"),
     ("verdant-worker", "worker"), ("verdant-plughost", "plughost"),
     ("verdant-cli", "cli"), ("verdant-voice", "voice"), ("verdant-release", "release"),
 ];
@@ -278,16 +278,29 @@ pub(crate) fn run(mut args: Args) -> Result<Value> {
     }
     let skills_directory = format!("{}/skills", target.data_dir());
     let skills_root = stage.join(&skills_directory);
-    selected_copy(&mut source_blobs, &selected, "frontend/skills/manifest.json", &skills_root.join("manifest.json"))?;
+    fs::create_dir_all(&skills_root)?;
+    let cli_bin = stage.join(target.program_path("verdant"));
+    let shown_json = run_bounded(Command::new(&cli_bin).args(["skill", "show", "--all", "--json"]), Duration::from_secs(30))?;
+    let shown_resp: Value = files::parse_json(shown_json.as_bytes())?;
+    ensure!(shown_resp["ok"] == true, "verdant skill show --all failed during packaging");
+    let shown = &shown_resp["result"];
+    let mut manifest_skills = Vec::new();
+    for item in shown["skills"].as_array().context("dynamic skills missing array")? {
+        let sname = item["name"].as_str().context("skill name")?;
+        let sdesc = item["description"].as_str().context("skill description")?;
+        let content = item["content"].as_str().context("skill content")?;
+        let sfiles: Vec<verdant_agent_skills::SkillFile> = serde_json::from_value(item["files"].clone())?;
+        files::write_new(&skills_root.join(sname).join("SKILL.md"), content.as_bytes(), false)?;
+        manifest_skills.push(verdant_agent_skills::Skill { name: sname.into(), description: sdesc.into(), files: sfiles });
+    }
+    let dyn_manifest = verdant_agent_skills::Manifest {
+        schema: verdant_agent_skills::BUNDLE_SCHEMA.into(),
+        version: version.clone(),
+        skills: manifest_skills,
+    };
+    files::write_new_json(&skills_root.join("manifest.json"), &dyn_manifest)?;
     let skill_manifest = verdant_agent_skills::parse_manifest(&fs::read(skills_root.join("manifest.json"))?)?;
     ensure!(skill_manifest.version == version, "Agent Skills version differs from app version");
-    for skill in &skill_manifest.skills {
-        for file in &skill.files {
-            let relative = format!("{}/{}", skill.name, file.path);
-            selected_copy(&mut source_blobs, &selected, &format!("frontend/skills/{relative}"), &skills_root.join(&relative))?;
-            files::set_mode(&skills_root.join(relative), if file.executable { 0o755 } else { 0o644 })?;
-        }
-    }
     let verified_skills = verdant_agent_skills::Bundle::load(&skills_root)?;
     let agent_skills = AgentSkills { directory: skills_directory, version: version.clone(),
         manifest_sha256: verified_skills.manifest_sha256().to_owned(), skills: skill_manifest.skills.len() };
@@ -316,7 +329,7 @@ pub(crate) fn run(mut args: Args) -> Result<Value> {
     let mut programs = Vec::new();
     for (name, role) in PROGRAMS {
         let path = target.program_path(name);
-        let runtime_features = if matches!(*role, "gpui" | "worker" | "cli" | "launcher") { Some(probe(&stage.join(&path), role, &version)?) } else { None };
+        let runtime_features = if matches!(*role, "gpui" | "worker" | "cli") { Some(probe(&stage.join(&path), role, &version)?) } else { None };
         if *role == "worker" {
             let pin = runtime_features.as_ref().and_then(|features| features.get("bundled_voice_policy_sha256"));
             if let Some(policy) = &policy {

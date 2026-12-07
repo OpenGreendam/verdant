@@ -447,13 +447,169 @@ fn drive(s: &mut RenderScheduler, client: &WorkerClient, ws: &Path, m: WorkerMes
 }
 
 fn test_double(ws: &Path, extra: &[&str]) -> (WorkerClient, async_channel::Receiver<(u64, WorkerMessage)>) {
-    let binary = std::env::var_os("VERDANT_TEST_WORKER_BINARY").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::current_exe().unwrap().parent().unwrap().parent().unwrap()
-            .join(format!("verdant-test-worker{}", std::env::consts::EXE_SUFFIX))
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    let mut delay = Duration::from_millis(10);
+    let mut crash_after_accept = false;
+    let mut corrupt_artifact = false;
+    let mut idx = 0;
+    while idx < extra.len() {
+        match extra[idx] {
+            "--delay" => {
+                idx += 1;
+                delay = Duration::from_secs_f64(extra[idx].parse().unwrap());
+            }
+            "--crash-after-accept" => crash_after_accept = true,
+            "--corrupt-artifact" => corrupt_artifact = true,
+            other => panic!("unexpected test_double flag: {other}"),
+        }
+        idx += 1;
+    }
+
+    let ws_root = ws.to_path_buf();
+    let active_cancel: Arc<Mutex<Option<(String, Arc<AtomicBool>)>>> = Arc::new(Mutex::new(None));
+    let threads: Arc<Mutex<Vec<std::thread::JoinHandle<()>>>> = Arc::new(Mutex::new(Vec::new()));
+    let worker = verdant_backend::InProcessWorker::from_sink_fn(move |req, sink| {
+        let req_id = req.get("request_id").cloned();
+        match req.get("op").and_then(Value::as_str).unwrap_or_default() {
+            "capabilities" => {
+                let mut caps = fixture_capabilities();
+                caps.native_score.as_mut().unwrap().continuous_f0_control = true;
+                sink.emit(serde_json::json!({
+                    "protocol": "ogd-worker/1",
+                    "event": "capabilities",
+                    "request_id": req_id,
+                    "capabilities": caps,
+                }))?;
+            }
+            "render" => {
+                let job_id = req["job_id"].as_str().unwrap().to_string();
+                let revision = req["revision"].as_u64().unwrap();
+                let segs = req["payload"]["score"]["segments"].as_array().unwrap().clone();
+                let dur: f64 = segs.iter().map(|s| {
+                    s["duration_seconds"].as_f64().unwrap_or(0.25)
+                        + s.get("gap_after_seconds").and_then(Value::as_f64).unwrap_or(0.0)
+                }).sum();
+                let total_dur = dur.max(0.1);
+                sink.emit(serde_json::json!({
+                    "protocol": "ogd-worker/1",
+                    "event": "accepted",
+                    "request_id": req_id,
+                    "job_id": job_id,
+                    "revision": revision,
+                    "job_directory": format!("jobs/{job_id}"),
+                }))?;
+                if crash_after_accept {
+                    return Err("simulated worker crash after accept".into());
+                }
+                let cancel = Arc::new(AtomicBool::new(false));
+                *active_cancel.lock().unwrap() = Some((job_id.clone(), cancel.clone()));
+                let sink = sink.clone();
+                let ws_root = ws_root.clone();
+                let active_cancel = active_cancel.clone();
+                let handle = std::thread::spawn(move || {
+                    let _ = sink.emit(serde_json::json!({
+                        "protocol": "ogd-worker/1",
+                        "event": "progress",
+                        "job_id": job_id,
+                        "stage": "render",
+                        "phase": "process_started",
+                        "fraction": 0.1,
+                    }));
+                    let start = Instant::now();
+                    while start.elapsed() < delay {
+                        if cancel.load(Ordering::Acquire) {
+                            let _ = sink.emit(serde_json::json!({
+                                "protocol": "ogd-worker/1",
+                                "event": "cancelled",
+                                "job_id": job_id,
+                                "revision": revision,
+                                "partial_outputs_valid": false,
+                            }));
+                            let mut guard = active_cancel.lock().unwrap();
+                            if guard.as_ref().is_some_and(|(id, _)| id == &job_id) {
+                                *guard = None;
+                            }
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(15));
+                    }
+                    let job_dir = ws_root.join("jobs").join(&job_id);
+                    std::fs::create_dir_all(&job_dir).unwrap();
+                    let frames = ((total_dur * 48_000.0).round() as usize).max(480);
+                    let wav_bytes = synthetic_wav(48_000, frames);
+                    let f0_frames = (frames / 240).max(4);
+                    let times: Vec<f64> = (0..f0_frames).map(|i| i as f64 * 0.005).collect();
+                    let f0: Vec<f64> = (0..f0_frames).map(|_| 261.63).collect();
+                    let npz_bytes = synthetic_npz(&f0, &times, CompressionMethod::Deflated);
+                    let wav_rel = format!("jobs/{job_id}/verdant-voice.wav");
+                    let npz_rel = format!("jobs/{job_id}/native.npz");
+                    std::fs::write(ws_root.join(&wav_rel), &wav_bytes).unwrap();
+                    std::fs::write(ws_root.join(&npz_rel), &npz_bytes).unwrap();
+                    let mut wav_sha = sha256_hex(&wav_bytes);
+                    if corrupt_artifact {
+                        wav_sha = "0".repeat(64);
+                    }
+                    let _ = sink.emit(serde_json::json!({
+                        "protocol": "ogd-worker/1",
+                        "event": "completed",
+                        "job_id": job_id,
+                        "revision": revision,
+                        "artifacts": [
+                            {"path": wav_rel, "bytes": wav_bytes.len() as u64, "sha256": wav_sha},
+                            {"path": npz_rel, "bytes": npz_bytes.len() as u64, "sha256": sha256_hex(&npz_bytes)},
+                        ],
+                        "elapsed_seconds": 0.05,
+                    }));
+                    let mut guard = active_cancel.lock().unwrap();
+                    if guard.as_ref().is_some_and(|(id, _)| id == &job_id) {
+                        *guard = None;
+                    }
+                });
+                threads.lock().unwrap().push(handle);
+            }
+            "cancel" => {
+                let job_id = req["job_id"].as_str().unwrap().to_string();
+                let active_match = active_cancel
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|(id, flag)| {
+                        if id == &job_id {
+                            flag.store(true, Ordering::Release);
+                            true
+                        } else {
+                            false
+                        }
+                    });
+                sink.emit(serde_json::json!({
+                    "protocol": "ogd-worker/1",
+                    "event": "cancel_ack",
+                    "request_id": req_id,
+                    "job_id": job_id,
+                    "active_match": active_match,
+                    "previous_terminal": Value::Null,
+                }))?;
+            }
+            "shutdown" => {
+                for handle in threads.lock().unwrap().drain(..) {
+                    let _ = handle.join();
+                }
+                sink.emit(serde_json::json!({
+                    "protocol": "ogd-worker/1",
+                    "event": "shutdown",
+                    "request_id": req_id,
+                }))?;
+            }
+            _ => {}
+        }
+        Ok(())
     });
-    let mut cfg = WorkerConfig::native_worker(binary, ws, extra);
-    cfg.label = "explicit Rust protocol fixture".into();
-    WorkerClient::spawn(cfg, 7).unwrap()
+
+    let mut cfg = WorkerConfig::native_worker("in-process-test-double", ws, extra);
+    cfg.label = "in-process Rust protocol fixture".into();
+    WorkerClient::in_process(cfg, 7, worker).unwrap()
 }
 
 fn connect(s: &mut RenderScheduler, client: &WorkerClient, rx: &async_channel::Receiver<(u64, WorkerMessage)>, ws: &Path) {

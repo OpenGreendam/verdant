@@ -1,8 +1,8 @@
 use std::{env, path::{Path, PathBuf}};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use verdant_agent_skills::{Bundle, Error};
-use crate::{CliError, Outcome, invalid};
+use verdant_agent_skills::{Bundle, Error, GeneratedSkill};
+use crate::{CliError, Outcome, catalog, invalid};
 
 pub(crate) const OPERATIONS: &[&str] = &["skill.list", "skill.show", "skill.install", "skill.uninstall"];
 
@@ -21,21 +21,65 @@ struct Params {
 
 fn error(error: Error) -> CliError { CliError::new(error.code, error.message) }
 
-fn bundle_path(explicit: Option<&Path>) -> Result<PathBuf, CliError> {
-    if let Some(path) = explicit { return Ok(path.to_owned()); }
-    if let Some(path) = env::var_os("VERDANT_SKILLS_DIR") { return Ok(path.into()); }
-    let packaged = verdant_backend::platform::resource_dir().map(|root| root.join("skills"));
-    if let Some(root) = &packaged {
-        if root.join("manifest.json").is_file() { return Ok(root.clone()); }
+fn skill_name_for(op: &str) -> String {
+    format!("verdant-{}", op.replace(['.', '_'], "-"))
+}
+
+fn generate_live_bundle() -> Result<Bundle, CliError> {
+    let version = env!("CARGO_PKG_VERSION");
+    let ops = catalog::operations();
+    let mut skills = Vec::with_capacity(ops.len() + 1);
+    let root_desc = "Operate Verdant end-to-end using `verdant capabilities --json`, `verdant schema`, and `verdant worker --stdio`.";
+    let ops_summary = ops.iter().map(|op| format!("- `{op}` (`verdant schema --op {op} --json`)")).collect::<Vec<_>>().join("\n");
+    let root_md = format!(
+        "---\nname: verdant\ndescription: \"{root_desc}\"\n---\n\n# Verdant CLI & Workflow Worker\n\n\
+         Run `verdant capabilities --json` as the live source of truth, `verdant schema --op OP --json` for exact parameters, \
+         and `verdant request --json` or `verdant worker --stdio` for structured execution.\n\n## Operations\n\n{ops_summary}\n"
+    );
+    skills.push(GeneratedSkill {
+        name: "verdant".into(),
+        description: root_desc.into(),
+        files: vec![("SKILL.md".into(), root_md.into_bytes(), false)],
+    });
+
+    for op in ops {
+        let name = skill_name_for(op);
+        let schema = catalog::operation_schema(op);
+        let required: Vec<&str> = schema.pointer("/params/required")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let props: Vec<&str> = schema.pointer("/params/properties")
+            .and_then(Value::as_object)
+            .map(|m| m.keys().map(String::as_str).collect())
+            .unwrap_or_default();
+        let desc = format!("Run `{op}` via `verdant request --json` or `verdant worker --stdio`.");
+        let md = format!(
+            "---\nname: {name}\ndescription: \"{desc}\"\n---\n\n# {op}\n\n\
+             Inspect live schema with `verdant schema --op {op} --json`.\n\n\
+             - Required params: {}\n\
+             - All params: {}\n\n\
+             ```json\n{{\"protocol\":\"verdant-cli/1\",\"request_id\":\"req-1\",\"op\":\"{op}\",\"params\":{{}}}}\n```\n",
+            if required.is_empty() { "none".into() } else { required.join(", ") },
+            if props.is_empty() { "none".into() } else { props.join(", ") },
+        );
+        skills.push(GeneratedSkill {
+            name,
+            description: desc,
+            files: vec![("SKILL.md".into(), md.into_bytes(), false)],
+        });
     }
-    #[cfg(debug_assertions)] {
-        let development = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../skills");
-        if development.join("manifest.json").is_file() {
-            return development.canonicalize().map_err(|error| CliError::new("IO_ERROR", error.to_string()));
-        }
+    Bundle::from_generated(version, skills).map_err(error)
+}
+
+fn load_or_generate(explicit: Option<&Path>) -> Result<(Bundle, String), CliError> {
+    if let Some(path) = explicit {
+        return Ok((Bundle::load(path).map_err(error)?, path.display().to_string()));
     }
-    Err(CliError::new("SKILL_BUNDLE_UNAVAILABLE",
-        format!("offline skill bundle not found at {}; set VERDANT_SKILLS_DIR or use --bundle DIR", packaged.as_ref().map(|path| path.display().to_string()).unwrap_or_else(|| "share/verdant/skills".into()))))
+    if let Some(path) = env::var_os("VERDANT_SKILLS_DIR").map(PathBuf::from) {
+        return Ok((Bundle::load(&path).map_err(error)?, path.display().to_string()));
+    }
+    Ok((generate_live_bundle()?, "dynamic:capabilities".into()))
 }
 
 fn destination(params: &Params) -> Result<PathBuf, CliError> {
@@ -99,8 +143,7 @@ pub(crate) fn dispatch(op: &str, value: Value) -> Outcome {
         || params.project_root.is_some() || params.dry_run) {
         return Err(invalid("destination and dry-run options only apply to install/uninstall"));
     }
-    let source = bundle_path(params.bundle.as_deref())?;
-    let bundle = Bundle::load(&source).map_err(error)?;
+    let (bundle, source) = load_or_generate(params.bundle.as_deref())?;
     let selected = names(&params, &bundle, op != "skill.list")?;
     if op == "skill.install" {
         let destination = destination(&params)?;

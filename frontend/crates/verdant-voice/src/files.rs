@@ -1,5 +1,5 @@
 use std::{collections::BTreeMap, fs::{self, File, Metadata}, io::{Read, Write}, path::{Component, Path, PathBuf}};
-use sha2::{Digest, Sha256};
+use verdant_domain::voice_format;
 use crate::{Error, Result, platform, require};
 
 pub(crate) fn path_text(path: &Path) -> Result<&str> {
@@ -133,7 +133,8 @@ fn hash_and_size(path: &Path, limit: u64) -> Result<(String, u64)> {
     let mut file = open_regular(path)?;
     let before = file.metadata()?;
     require(before.len() <= limit, format!("voice package file exceeds its declared size: {}", path.display()))?;
-    let mut digest = Sha256::new();
+    let mut digest = sha2::Sha256::new();
+    use sha2::Digest;
     let mut buffer = [0_u8; 65_536];
     let mut reader = (&mut file).take(limit.saturating_add(1));
     let mut size = 0;
@@ -148,7 +149,13 @@ fn hash_and_size(path: &Path, limit: u64) -> Result<(String, u64)> {
     Ok((hex::encode(digest.finalize()), size))
 }
 
-pub(crate) fn digest(bytes: &[u8]) -> String { hex::encode(Sha256::digest(bytes)) }
+pub(crate) use voice_format::sha256 as digest;
+
+pub(crate) fn json_bytes(value: &serde_json::Value) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
 
 pub(crate) fn sync_directory(path: &Path) -> Result<()> {
     #[cfg(unix)] {
