@@ -15,7 +15,6 @@ name = "verdant-cli"
 path = "src/legacy.rs"
 
 [dependencies]
-verdant-launcher = { path = "../verdant-launcher" }
 verdant-agent-skills = { path = "../verdant-agent-skills" }
 serde.workspace = true
 serde_json.workspace = true
@@ -29,7 +28,6 @@ url = "2"
 verdant-backend = { path = "../verdant-backend" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-exchange = { path = "../verdant-exchange" }
-verdant-import = { path = "../verdant-import" }
 verdant-media = { path = "../verdant-media" }
 verdant-plugins = { path = "../verdant-plugins" }
 verdant-service = { path = "../verdant-service" }
@@ -37,4 +35,3 @@ verdant-voice = { path = "../verdant-voice" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
-rustix = { version = "1", features = ["fs"] }

@@ -172,9 +172,14 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
         .map_err(|e| CliError::new("MISSING_ASSET", e.to_string()))?;
     let media_pins = media_pins(&project, &policy)?;
     let effects = effect_pins(&project, options.effects)?;
-    let plughost = if options.effects { verdant_plugins::resolve_plughost(input.plughost.as_deref()) } else { None };
-    if !effects.is_empty() && plughost.is_none() {
-        return Err(CliError::new("UNSUPPORTED_CAPABILITY", "enabled effects require verdant-plughost; pass plughost or install the matching application package"));
+    let needs_plughost = effects.iter().any(|effect| effect["format"] != "builtin");
+    let plughost = if options.effects && needs_plughost {
+        verdant_plugins::resolve_plughost(input.plughost.as_deref())
+    } else {
+        None
+    };
+    if needs_plughost && plughost.is_none() {
+        return Err(CliError::new("UNSUPPORTED_CAPABILITY", "external effects require verdant-plughost; pass plughost or install the matching application package"));
     }
     let plughost_pin = plughost.as_deref().map(|path| artifact(path, "plughost")).transpose()?;
     let output_duration = if let Some((start,end))=range_ticks {
@@ -251,10 +256,19 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
             track: item.phrase.track, start_seconds: item.phrase.start_seconds, note_ids: item.phrase.note_ids,
             phoneme_timing: item.phrase.score.phoneme_timing.clone(), audio: item.audio, playback_key: None,
         }).collect();
-        let plugins = plughost.map(|binary| PluginClient::new(PluginClientOpts {
-            plughost_path: Some(binary), cache_dir: workspace.join("plugins"), sample_rate: verdant_plugins::SAMPLE_RATE,
-            max_frames: verdant_plugins::shm::DSP_QUANTUM_FRAMES,
-        })).transpose().map_err(|e| CliError::new("UNSUPPORTED_CAPABILITY", e.to_string()))?;
+        let plugins = if let Some(binary) = plughost {
+            Some(PluginClient::new(PluginClientOpts {
+                plughost_path: Some(binary), cache_dir: workspace.join("plugins"), sample_rate: verdant_plugins::SAMPLE_RATE,
+                max_frames: verdant_plugins::shm::DSP_QUANTUM_FRAMES,
+            }).map_err(|e| CliError::new("UNSUPPORTED_CAPABILITY", e.to_string()))?)
+        } else if !effects.is_empty() {
+            Some(PluginClient::builtin_only(PluginClientOpts {
+                plughost_path: None, cache_dir: workspace.join("plugins"), sample_rate: verdant_plugins::SAMPLE_RATE,
+                max_frames: verdant_plugins::shm::DSP_QUANTUM_FRAMES,
+            }).map_err(|e| CliError::new("UNSUPPORTED_CAPABILITY", e.to_string()))?)
+        } else {
+            None
+        };
         if effect_pins(&project, settings.options.effects)? != effects {
             return Err(CliError::new("REVISION_CONFLICT", "effect binaries changed before export"));
         }

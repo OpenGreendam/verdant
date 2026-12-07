@@ -4,12 +4,13 @@ mod args;
 mod files;
 mod installation;
 mod platform;
-mod strict_json;
 
 pub mod extract;
 
 use std::ffi::OsString;
 use serde_json::Value;
+
+pub use installation::install_voice_zip;
 
 pub const HELP: &str = include_str!("help.txt");
 

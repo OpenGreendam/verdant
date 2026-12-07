@@ -2,10 +2,11 @@ use std::{collections::HashSet, path::{Path, PathBuf}, thread, time::{Duration, 
 
 use serde_json::{Value, json};
 use verdant_backend::{
-    Action, ArtifactCache, Capabilities, Phrase, PhrasePlan, RenderScheduler, Request,
+    Action, ArtifactCache, Capabilities, InProcessWorker, Phrase, PhrasePlan, RenderScheduler, Request,
     Route, Severity, SlotStatus, VerifiedAudio, WorkerClient, WorkerConfig, WorkerEvent, WorkerMessage,
     adapter::{plan_all, plan_all_desktop},
     artifact::verify_and_decode_with_options,
+    register_in_process_factory,
     scheduler::CacheEntry,
     wire::PROTOCOL,
 };
@@ -45,10 +46,79 @@ pub struct RenderedPhrase {
     pub audio: VerifiedAudio,
 }
 
+fn worker_config_from_client(config: &WorkerConfig) -> Result<verdant_worker::Config, String> {
+    let mut cfg = verdant_worker::Config::from_env().unwrap_or_else(|_| {
+        verdant_worker::Config::new(config.workspace.clone(), config.workspace.clone())
+    });
+    cfg.workspace = config.workspace.clone();
+    let mut args = config.args.iter();
+    while let Some(arg) = args.next() {
+        let (key, inline) = arg.split_once('=').map_or((arg.as_str(), None), |(k, v)| (k, Some(v.to_owned())));
+        if key == "--trace" {
+            cfg.trace = inline.as_deref().is_none_or(|v| matches!(v, "true" | "1"));
+            continue;
+        }
+        let Some(val) = inline.or_else(|| args.next().cloned()) else {
+            continue;
+        };
+        match key {
+            "--workspace" => cfg.workspace = val.into(),
+            "--project-root" => cfg.project_root = val.into(),
+            "--voice-package" => cfg.voice_package = Some(val.into()),
+            "--voice-registry" => cfg.voice_registry = Some(val.into()),
+            "--onnxruntime-library" => cfg.onnxruntime_library = Some(val.into()),
+            _ => {}
+        }
+    }
+    Ok(cfg)
+}
+
+/// Construct an [`InProcessWorker`] backed by [`verdant_worker::InProcessEngine`].
+pub fn in_process_worker(config: &WorkerConfig) -> Result<InProcessWorker, String> {
+    let engine = verdant_worker::InProcessEngine::new(worker_config_from_client(config)?)
+        .map_err(|e| format!("{e:#}"))?;
+    Ok(InProcessWorker::from_fn(move |req, on_event| {
+        engine
+            .handle(req, &mut |ev| on_event(ev).map_err(std::io::Error::other).map_err(Into::into))
+            .map(|_| ())
+            .map_err(|e| format!("{e:#}"))
+    }))
+}
+
+/// Register [`in_process_worker`] as the default `WorkerClient::spawn` backend
+/// on Android (safe to call multiple times).
+pub fn register_in_process_worker() {
+    register_in_process_factory(in_process_worker);
+}
+
 impl RenderSession {
     pub fn start(config: WorkerConfig, timeout: Duration) -> Result<Self, RenderError> {
-        let (client, messages) = WorkerClient::spawn(config, 1)
+        #[cfg(target_os = "android")]
+        {
+            return Self::start_in_process(config, timeout);
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let (client, messages) = WorkerClient::spawn(config, 1)
+                .map_err(|error| RenderError::worker(error.to_string()))?;
+            Self::handshake(client, messages, timeout)
+        }
+    }
+
+    /// Start a render session using an in-process [`verdant_worker::InProcessEngine`]
+    /// on a background thread (no subprocess spawn).
+    pub fn start_in_process(config: WorkerConfig, timeout: Duration) -> Result<Self, RenderError> {
+        let worker = in_process_worker(&config).map_err(RenderError::worker)?;
+        let (client, messages) = WorkerClient::in_process(config, 1, worker)
             .map_err(|error| RenderError::worker(error.to_string()))?;
+        Self::handshake(client, messages, timeout)
+    }
+
+    fn handshake(
+        client: WorkerClient,
+        messages: async_channel::Receiver<(u64, WorkerMessage)>,
+        timeout: Duration,
+    ) -> Result<Self, RenderError> {
         let mut session = Self {
             client, messages, workspace: PathBuf::new(), scheduler: RenderScheduler::new(), exited: false,
         };
@@ -285,5 +355,34 @@ impl Drop for RenderSession {
             self.client.kill();
             let _ = self.await_exit(Instant::now() + EXIT_GRACE);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_process_render_session_completes_capabilities_handshake() {
+        let root = std::env::temp_dir().join(format!("verdant-service-inproc-{}", std::process::id()));
+        let ws = root.join("render");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&ws).unwrap();
+        let registry = root.join("voices.json");
+        let cfg = WorkerConfig::native_worker(
+            "in-process",
+            &ws,
+            &[
+                "--project-root",
+                root.to_str().unwrap(),
+                "--voice-registry",
+                registry.to_str().unwrap(),
+            ],
+        );
+        let session = RenderSession::start_in_process(cfg, Duration::from_secs(10)).unwrap();
+        assert_eq!(session.capabilities().protocol, PROTOCOL);
+        assert!(!session.capabilities().test_double);
+        drop(session);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

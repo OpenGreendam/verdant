@@ -264,8 +264,8 @@ fn bundle_policy_binds_canonical_paths_and_manifest_content() {
         let file = policy.files.iter().find(|file| file.role == *role).unwrap();
         (file.role.clone(), json!({"file":file.path,"bytes":file.bytes,"sha256":file.sha256}))
     }).collect();
-    let mut manifest = json!({"schema":verdant_voice_format::SCHEMA,"name":"verdant-voice","version":"0.1.0",
-        "strategy":verdant_voice_format::STRATEGY,"artifacts":artifacts,
+    let mut manifest = json!({"schema":verdant_domain::voice_format::SCHEMA,"name":"verdant-voice","version":"0.1.0",
+        "strategy":verdant_domain::voice_format::STRATEGY,"artifacts":artifacts,
         "records":{"notice":{"file":"NOTICE.txt","bytes":1,"sha256":"b".repeat(64)},
             "authorization":{"file":"AUTHORIZATION.json","bytes":1,"sha256":"b".repeat(64)}}});
     let bytes = serde_json::to_vec(&manifest).unwrap();

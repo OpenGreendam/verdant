@@ -267,7 +267,7 @@ fn catalog(mut params: Params) -> Outcome {
         .chain(verdant_plugins::builtin_dsp::EFFECT_IDS)
         .map(|id| json!({"format":"builtin","id":id,
             "name":verdant_plugins::builtin_dsp::display_name(id).unwrap_or("Verdant Gain"),
-            "requires_plughost":true,"native_editor":"gpui"})).collect::<Vec<_>>();
+            "requires_plughost":false,"native_editor":"gpui"})).collect::<Vec<_>>();
     let builtin_instruments = [verdant_plugins::builtin_dsp::SYNTH_ID, verdant_plugins::builtin_dsp::ONE_SYNTH_ID]
         .map(|id| json!({"format":"builtin","id":id,"name":verdant_plugins::builtin_dsp::instrument_name(id),
             "requires_plughost":false,"native_editor":"gpui"}));

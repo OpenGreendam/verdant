@@ -86,7 +86,7 @@ pub(crate) fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> 
             let policy = match (options.remove("artifact-policy"), options.remove("artifact-policy-sha256")) {
                 (Some(path), Some(sha256)) => {
                     let sha256 = sha256.into_string().map_err(|_| Error::Invalid("artifact policy digest must be UTF-8".into()))?;
-                    require(verdant_voice_format::valid_sha256(&sha256), "artifact policy digest must be lowercase SHA-256")?;
+                    require(verdant_domain::voice_format::valid_sha256(&sha256), "artifact policy digest must be lowercase SHA-256")?;
                     Some(ReviewedPolicy { path: path.into(), sha256 })
                 }
                 (None, None) => None,
