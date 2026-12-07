@@ -1,7 +1,10 @@
 use std::sync::{Arc, atomic::{AtomicU8, AtomicU64, Ordering}, mpsc::{self, Receiver, TryRecvError, TrySendError}};
 use std::time::Instant;
+#[cfg(not(target_os = "android"))]
 use midir::{Ignore, MidiInput, MidiInputConnection};
-use crate::{CapturedEvent, MidiError, parse_message};
+use crate::{CapturedEvent, MidiError};
+#[cfg(any(not(target_os = "android"), test))]
+use crate::parse_message;
 
 const RUNNING: u8 = 0;
 const STOPPED: u8 = 1;
@@ -42,10 +45,17 @@ pub struct MidiInputService;
 
 impl MidiInputService {
     pub fn ports() -> Result<Vec<MidiPort>, MidiError> {
-        let input = MidiInput::new("Verdant input discovery").map_err(|e| MidiError::Native(e.to_string()))?;
-        input.ports().into_iter().map(|port| {
-            Ok(MidiPort { id: port.id(), name: input.port_name(&port).map_err(|e| MidiError::Native(e.to_string()))? })
-        }).collect()
+        #[cfg(target_os = "android")]
+        {
+            Ok(Vec::new())
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let input = MidiInput::new("Verdant input discovery").map_err(|e| MidiError::Native(e.to_string()))?;
+            input.ports().into_iter().map(|port| {
+                Ok(MidiPort { id: port.id(), name: input.port_name(&port).map_err(|e| MidiError::Native(e.to_string()))? })
+            }).collect()
+        }
     }
 
     /// Open only `port.id`, using its stable native identity rather than its
@@ -71,23 +81,32 @@ impl MidiInputService {
     pub fn open_with_callback<F>(port: &MidiPort, channel: Option<u8>, deliver: F) -> Result<MidiConnection, MidiError>
     where F: FnMut(CapturedEvent) -> Result<(), CallbackRejection> + Send + 'static {
         if channel.is_some_and(|c| c > 15) { return Err(MidiError::InvalidChannel); }
-        let mut input = MidiInput::new("Verdant MIDI input").map_err(|e| MidiError::Native(e.to_string()))?;
-        input.ignore(Ignore::None);
-        let native_port = input.find_port_by_id(&port.id).ok_or(MidiError::PortUnavailable)?;
-        let started = Instant::now();
-        let state = Arc::new(AtomicU8::new(RUNNING));
-        let latest = Arc::new(AtomicU64::new(0));
-        let mut dispatch = Dispatch { deliver, state: state.clone(), latest: latest.clone(), started, channel, native_origin: None, last_native: None };
-        let native = input.connect(&native_port, "Verdant recording", move |timestamp, bytes, _| {
-            dispatch.message(timestamp, bytes);
-        }, ()).map_err(|e| MidiError::Native(e.to_string()))?;
-        Ok(MidiConnection { native: Some(native), state, latest, started })
+        #[cfg(target_os = "android")]
+        {
+            let _ = (port, deliver);
+            Err(MidiError::Native("desktop MIDI input is not available on Android".into()))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut input = MidiInput::new("Verdant MIDI input").map_err(|e| MidiError::Native(e.to_string()))?;
+            input.ignore(Ignore::None);
+            let native_port = input.find_port_by_id(&port.id).ok_or(MidiError::PortUnavailable)?;
+            let started = Instant::now();
+            let state = Arc::new(AtomicU8::new(RUNNING));
+            let latest = Arc::new(AtomicU64::new(0));
+            let mut dispatch = Dispatch { deliver, state: state.clone(), latest: latest.clone(), started, channel, native_origin: None, last_native: None };
+            let native = input.connect(&native_port, "Verdant recording", move |timestamp, bytes, _| {
+                dispatch.message(timestamp, bytes);
+            }, ()).map_err(|e| MidiError::Native(e.to_string()))?;
+            Ok(MidiConnection { native: Some(native), state, latest, started })
+        }
     }
 }
 
 /// Owns the real OS input connection. Drop also closes and joins it.
 /// A rejection remains observable after `stop`; it is never reset to success.
 pub struct MidiConnection {
+    #[cfg(not(target_os = "android"))]
     native: Option<MidiInputConnection<()>>,
     state: Arc<AtomicU8>,
     latest: Arc<AtomicU64>,
@@ -104,6 +123,7 @@ impl MidiConnection {
     }
     pub fn stop(&mut self) -> Result<(), MidiError> {
         let _ = self.state.compare_exchange(RUNNING, STOPPED, Ordering::AcqRel, Ordering::Acquire);
+        #[cfg(not(target_os = "android"))]
         if let Some(native) = self.native.take() { let _ = native.close(); }
         self.check()
     }
@@ -138,6 +158,7 @@ impl MidiCapture {
 
 fn micros(started: Instant) -> u64 { started.elapsed().as_micros().try_into().unwrap_or(u64::MAX) }
 
+#[cfg(any(not(target_os = "android"), test))]
 struct Dispatch<F> {
     deliver: F,
     state: Arc<AtomicU8>,
@@ -148,6 +169,7 @@ struct Dispatch<F> {
     last_native: Option<u64>,
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 impl<F: FnMut(CapturedEvent) -> Result<(), CallbackRejection>> Dispatch<F> {
     fn reject(&self, reason: CallbackRejection) {
         let _ = self.state.compare_exchange(RUNNING, reason as u8, Ordering::AcqRel, Ordering::Acquire);

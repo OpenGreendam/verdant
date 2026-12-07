@@ -7,7 +7,7 @@ use std::f64::consts::TAU;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use verdant_plugins::builtin_dsp::{self as dsp, TableEffect};
 use verdant_plugins::{InsertSpec, PluginClient, PluginClientOpts};
 
@@ -46,61 +46,46 @@ fn signal_capture_wraps_without_heap_operations() {
 }
 
 fn client() -> Arc<PluginClient> {
-    let host = std::path::PathBuf::from(std::env::var_os("VERDANT_PLUGIN_HOST")
-        .expect("VERDANT_PLUGIN_HOST must name the freshly built verdant-plughost"));
-    PluginClient::with_plughost(PluginClientOpts {
-        plughost_path: Some(host.clone()),
+    PluginClient::builtin_only(PluginClientOpts {
+        plughost_path: None,
         cache_dir: std::env::temp_dir().join(format!("verdant-signal-{}", uuid::Uuid::new_v4())),
-        sample_rate: 48_000.0, max_frames: 8192,
-    }, host).unwrap()
+        sample_rate: 48_000.0,
+        max_frames: 8192,
+    })
+    .unwrap()
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
-fn deliberate_host_retirement_is_silent_but_explicit_kill_reports_a_crash() {
+fn builtin_inserts_run_in_process_with_zero_transport_latency_and_zero_rt_allocations() {
     let client = client();
-    // Drop joins both observers, so after each retirement there can be no
-    // later event from that instance. Exercise live undo-style retirement
-    // and the independently owned hosts used by export.
-    for _ in 0..4 {
-        let live = client.insert(PluginClient::builtin_gain_spec()).unwrap();
+    for id in std::iter::once(verdant_plugins::BUILTIN_GAIN_ID).chain(dsp::EFFECT_IDS) {
+        let live = client.insert(InsertSpec::new("builtin", id, id, "")).unwrap();
         assert!(matches!(live.status(), verdant_plugins::InsertStatus::Running));
+        assert_eq!(live.host_pid(), 0, "in-process builtin must not spawn a child host");
+        assert_eq!(live.transport_latency_samples(), 0, "in-process builtin must have 0 transport latency");
+        let mut proc = live.processor().unwrap();
+        let mut l = [0.25f32; 256];
+        let mut r = [-0.25f32; 256];
+        MEMORY_OPERATIONS.set(0);
+        CAPTURING.set(true);
+        proc.process(&mut l, &mut r);
+        CAPTURING.set(false);
+        assert_eq!(MEMORY_OPERATIONS.get(), 0, "RT process for {id} must neither allocate nor free");
+        assert!(l.iter().chain(&r).all(|v| v.is_finite()), "{id}");
         client.remove(live.key());
+        drop(proc);
         drop(live);
-        let offline = client.offline_insert(PluginClient::builtin_gain_spec()).unwrap();
-        assert!(matches!(offline.status(), verdant_plugins::InsertStatus::Running));
-        drop(offline);
         while let Some(event) = client.try_recv_event() {
-            assert!(!matches!(&event, verdant_plugins::ClientEvent::Crashed { .. }),
-                "normal host retirement must not publish a crash: {event:?}");
+            assert!(
+                !matches!(&event, verdant_plugins::ClientEvent::Crashed { .. }),
+                "normal retirement must not publish a crash: {event:?}"
+            );
         }
-    }
-
-    let live = client.insert(PluginClient::builtin_gain_spec()).unwrap();
-    let key = live.key();
-    live.kill_host();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        if let Some(verdant_plugins::ClientEvent::Crashed { insert, detail }) = client.try_recv_event() {
-            assert_eq!(insert, key, "a retired instance must not generate a delayed fault");
-            assert!(!detail.is_empty());
-            break;
-        }
-        assert!(Instant::now() < deadline, "an unexpected host exit must remain observable");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert!(matches!(live.status(), verdant_plugins::InsertStatus::Crashed { .. }));
-    client.remove(key);
-    drop(live);
-    while let Some(event) = client.try_recv_event() {
-        assert!(!matches!(&event, verdant_plugins::ClientEvent::Crashed { .. }),
-            "one real failure must not produce duplicate crash events: {event:?}");
     }
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
-fn isolated_host_signal_reports_real_pcm_and_stops_when_audio_stops() {
+fn in_process_builtin_signal_reports_real_pcm_and_stops_when_audio_stops() {
     let client = client();
     let mut gain = client.offline_insert(PluginClient::builtin_gain_spec()).unwrap();
     let untouched = client.offline_insert(PluginClient::builtin_gain_spec()).unwrap();
@@ -144,8 +129,7 @@ fn isolated_host_signal_reports_real_pcm_and_stops_when_audio_stops() {
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
-fn isolated_delay_transport_events_reach_exact_samples_without_changing_saved_tempo() {
+fn in_process_delay_transport_events_reach_exact_samples_without_changing_saved_tempo() {
     let client = client();
     let mut host = client.offline_insert(InsertSpec::new("builtin", dsp::DELAY_ID, "Verdant Delay", "")).unwrap();
     let mut expected = dsp::DelayProcessor::new(48_000.0);
@@ -179,8 +163,7 @@ fn isolated_delay_transport_events_reach_exact_samples_without_changing_saved_te
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
-fn native_midi_loudness_and_meter_reset_cross_the_real_control_protocol() {
+fn in_process_native_midi_loudness_and_meter_reset_work_end_to_end() {
     let client=client();
     let mut fx=client.offline_insert(InsertSpec::new("builtin",dsp::MICRO_ID,"Micro","")).unwrap();
     let descs=fx.params().unwrap();let output=descs.iter().position(|d|d.id=="output").unwrap();
@@ -214,7 +197,6 @@ fn native_midi_loudness_and_meter_reset_cross_the_real_control_protocol() {
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
 fn limiter_meter_pause_and_reset_control_the_displayed_integrated_history(){
     let client=client();
     let mut limiter=client.offline_insert(InsertSpec::new("builtin",dsp::LIMITER_ID,"Limiter","")).unwrap();
@@ -251,7 +233,6 @@ fn limiter_meter_pause_and_reset_control_the_displayed_integrated_history(){
 }
 
 #[test]
-#[ignore = "requires a freshly built verdant-plughost in VERDANT_PLUGIN_HOST"]
 fn export_hosts_process_at_each_admitted_rate_without_entering_the_live_graph(){
     let client=client();
     assert!(client.offline_insert_at_rate(PluginClient::builtin_gain_spec(),12345.).is_err());

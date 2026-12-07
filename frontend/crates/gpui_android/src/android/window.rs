@@ -6,17 +6,26 @@ use std::{
 
 use android_activity::{
     AndroidApp,
-    input::{InputEvent, KeyAction, Keycode, MotionAction, MotionEvent},
+    input::{InputEvent, KeyAction, KeyEvent, KeyMapChar, Keycode, MotionAction, MotionEvent, TextInputAction, TextInputState},
 };
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel,
-    RequestFrameOptions, Scene, Size, TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowControls, WindowInsets, WindowVisibility, px,
+    AnyWindowHandle, Bounds, Capslock, Decorations, DevicePixels, DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent,
+    KeyUpEvent, Keystroke, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
+    Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, TouchEvent, TouchId, TouchPhase, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowControls, WindowInsets, WindowVisibility, px,
 };
 use gpui_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 use ndk::native_window::NativeWindow;
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle, WindowHandle};
+
+use super::jni_bridge;
+use crate::{
+    ime::{
+        ImeCommand, ImeQueue, TextInputSnapshot, TextStateOp, composing_selected_range_utf16, diff_text_input_state,
+        editor_action_key, surrounding_deletion_ranges_utf16,
+    },
+    keymap,
+};
 
 /// Android's baseline density: one density-independent pixel is one physical pixel at
 /// 160 dpi.
@@ -118,6 +127,10 @@ pub(crate) struct AndroidWindowState {
     back_enabled: Cell<bool>,
     title: RefCell<String>,
     input_handler: RefCell<Option<PlatformInputHandler>>,
+    last_text_state: RefCell<Option<TextInputSnapshot>>,
+    modifiers: Cell<Modifiers>,
+    capslock: Cell<Capslock>,
+    combining_accent: Cell<Option<char>>,
     last_touch_position: Cell<Point<Pixels>>,
     /// Android reuses pointer ids as soon as a finger lifts; GPUI requires ids that are
     /// never reused, so each contact gets a fresh one.
@@ -244,6 +257,215 @@ impl AndroidWindowState {
         with_callback!(self, input, |callback| callback(input))
     }
 
+    fn with_input_handler<R>(&self, f: impl FnOnce(&mut PlatformInputHandler) -> R) -> Option<R> {
+        let mut handler = self.input_handler.borrow_mut().take()?;
+        let result = f(&mut handler);
+        let mut slot = self.input_handler.borrow_mut();
+        if slot.is_none() {
+            *slot = Some(handler);
+        }
+        Some(result)
+    }
+
+    fn dispatch_keyboard_input(&self, input: PlatformInput) {
+        if let PlatformInput::ModifiersChanged(ref ev) = input {
+            self.modifiers.set(ev.modifiers);
+            self.capslock.set(ev.capslock);
+            self.dispatch(input);
+            return;
+        }
+        let result = self.dispatch(input.clone());
+        if result.is_some_and(|r| !r.propagate) {
+            return;
+        }
+        if let PlatformInput::KeyDown(event) = input
+            && event.keystroke.modifiers.is_subset_of(&Modifiers::shift())
+            && let Some(key_char) = &event.keystroke.key_char
+        {
+            self.with_input_handler(|handler| {
+                handler.replace_text_in_range(None, key_char);
+            });
+            self.sync_ime_mirror();
+        }
+    }
+
+    fn resolve_unicode_char(&self, key: &KeyEvent<'_>) -> Option<char> {
+        if key.action() != KeyAction::Down && key.action() != KeyAction::Multiple {
+            return None;
+        }
+        if key.device_id() == 0 {
+            return None;
+        }
+        let map = self.app.device_key_character_map(key.device_id()).ok()?;
+        match map.get(key.key_code(), key.meta_state()) {
+            Ok(KeyMapChar::Unicode(ch)) => {
+                let resolved = if let Some(accent) = self.combining_accent.take() {
+                    map.get_dead_char(accent, ch).ok().flatten().or(Some(ch))
+                } else {
+                    Some(ch)
+                };
+                resolved
+            }
+            Ok(KeyMapChar::CombiningAccent(accent)) => {
+                self.combining_accent.set(Some(accent));
+                None
+            }
+            _ => {
+                self.combining_accent.set(None);
+                None
+            }
+        }
+    }
+
+    fn handle_key_event(&self, key: &KeyEvent<'_>) -> bool {
+        if key.key_code() == Keycode::Back && self.back_enabled.get() {
+            if key.action() == KeyAction::Up {
+                with_callback!(self, back, |callback| callback());
+            }
+            return true;
+        }
+        let action: u32 = key.action().into();
+        let keycode: u32 = key.key_code().into();
+        let meta_state = key.meta_state().0;
+        let unicode = self.resolve_unicode_char(key);
+        let Some(input) = keymap::map_key_event(action, keycode, meta_state, key.repeat_count(), unicode) else {
+            return false;
+        };
+        self.dispatch_keyboard_input(input);
+        true
+    }
+
+    fn handle_text_input_state(&self, state: &TextInputState) {
+        let next = TextInputSnapshot {
+            text: state.text.clone(),
+            selection: state.selection.start..state.selection.end,
+            compose_region: state.compose_region.map(|r| r.start..r.end),
+        };
+        let prev = self.last_text_state.borrow().clone();
+        let ops = diff_text_input_state(prev.as_ref(), &next);
+        *self.last_text_state.borrow_mut() = Some(next);
+        if ops.is_empty() {
+            return;
+        }
+        self.with_input_handler(|handler| {
+            for op in ops {
+                match op {
+                    TextStateOp::ReplaceText { range_utf16, text } => {
+                        handler.replace_text_in_range(Some(range_utf16), &text);
+                    }
+                    TextStateOp::ReplaceAndMark { range_utf16, new_text, new_selected_range } => {
+                        handler.replace_and_mark_text_in_range(range_utf16, &new_text, new_selected_range);
+                    }
+                    TextStateOp::Unmark => {
+                        handler.unmark_text();
+                    }
+                }
+            }
+        });
+    }
+
+    fn handle_text_action(&self, action: TextInputAction) {
+        let code: i32 = action.into();
+        self.dispatch_editor_action(code);
+    }
+
+    fn dispatch_editor_action(&self, action_code: i32) {
+        let (key, shift) = editor_action_key(action_code);
+        let modifiers = Modifiers { shift, ..Modifiers::default() };
+        let keystroke = Keystroke { modifiers, key: key.to_owned(), key_char: None };
+        self.dispatch_keyboard_input(PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        }));
+        self.dispatch_keyboard_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
+    }
+
+    pub(crate) fn process_ime_commands(&self) {
+        let commands = ImeQueue::global().drain();
+        if commands.is_empty() {
+            return;
+        }
+        let mut touched_text = false;
+        for cmd in commands {
+            match cmd {
+                ImeCommand::CommitText(text) => {
+                    touched_text = true;
+                    self.with_input_handler(|handler| {
+                        handler.replace_text_in_range(None, &text);
+                    });
+                }
+                ImeCommand::SetComposingText { text, new_cursor_position } => {
+                    touched_text = true;
+                    let selected = composing_selected_range_utf16(&text, new_cursor_position);
+                    self.with_input_handler(|handler| {
+                        handler.replace_and_mark_text_in_range(None, &text, Some(selected));
+                    });
+                }
+                ImeCommand::SetComposingRegion { start, end } => {
+                    touched_text = true;
+                    self.with_input_handler(|handler| {
+                        if start < 0 || end < 0 || start == end {
+                            handler.unmark_text();
+                            return;
+                        }
+                        let (s, e) = (start.min(end) as usize, start.max(end) as usize);
+                        let mut adjusted = None;
+                        if let Some(text) = handler.text_for_range(s..e, &mut adjusted) {
+                            let range = adjusted.unwrap_or(s..e);
+                            handler.replace_and_mark_text_in_range(Some(range), &text, None);
+                        }
+                    });
+                }
+                ImeCommand::FinishComposingText => {
+                    touched_text = true;
+                    self.with_input_handler(|handler| {
+                        handler.unmark_text();
+                    });
+                }
+                ImeCommand::DeleteSurroundingText { before_length, after_length } => {
+                    touched_text = true;
+                    self.with_input_handler(|handler| {
+                        let Some(selection) = handler.selected_text_range(true) else {
+                            return;
+                        };
+                        for range in surrounding_deletion_ranges_utf16(selection.range, before_length, after_length) {
+                            handler.replace_text_in_range(Some(range), "");
+                        }
+                    });
+                }
+                ImeCommand::EditorAction(action_code) => {
+                    self.dispatch_editor_action(action_code);
+                    touched_text = true;
+                }
+                ImeCommand::KeyEvent { action, key_code, meta_state, unicode_char } => {
+                    let resolved = (unicode_char > 0).then(|| char::from_u32(unicode_char as u32)).flatten();
+                    if let Some(input) = keymap::map_key_event(action, key_code, meta_state, 0, resolved) {
+                        self.dispatch_keyboard_input(input);
+                        touched_text = true;
+                    }
+                }
+            }
+        }
+        if touched_text {
+            self.sync_ime_mirror();
+        }
+    }
+
+    pub(crate) fn sync_ime_mirror(&self) {
+        let snapshot = self.with_input_handler(|handler| {
+            let mut adjusted = None;
+            let text = handler.text_for_range(0..usize::MAX, &mut adjusted).unwrap_or_default();
+            let sel = handler.selected_text_range(true).map_or(0..0, |s| s.range);
+            let comp = handler.marked_text_range();
+            (text, sel, comp)
+        });
+        if let Some((text, sel, comp)) = snapshot {
+            let (cs, ce) = comp.map_or((None, None), |r| (Some(r.start), Some(r.end)));
+            jni_bridge::sync_text_input_state(&self.app, &text, sel.start, sel.end, cs, ce);
+        }
+    }
+
     /// Returns whether the event was consumed. Unconsumed events go back to the system,
     /// so e.g. an unclaimed back press still leaves the activity.
     pub(crate) fn handle_input(&self, event: &InputEvent<'_>) -> bool {
@@ -252,10 +474,13 @@ impl AndroidWindowState {
                 self.handle_motion(motion);
                 true
             }
-            InputEvent::KeyEvent(key) if key.key_code() == Keycode::Back && self.back_enabled.get() => {
-                if key.action() == KeyAction::Up {
-                    with_callback!(self, back, |callback| callback());
-                }
+            InputEvent::KeyEvent(key) => self.handle_key_event(key),
+            InputEvent::TextEvent(state) => {
+                self.handle_text_input_state(state);
+                true
+            }
+            InputEvent::TextAction(action) => {
+                self.handle_text_action(*action);
                 true
             }
             _ => false,
@@ -369,6 +594,10 @@ impl AndroidWindow {
             back_enabled: Cell::new(false),
             title: RefCell::default(),
             input_handler: RefCell::default(),
+            last_text_state: RefCell::default(),
+            modifiers: Cell::default(),
+            capslock: Cell::default(),
+            combining_accent: Cell::default(),
             last_touch_position: Cell::default(),
             next_touch_id: Cell::new(1),
             active_touches: RefCell::default(),
@@ -433,18 +662,20 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn modifiers(&self) -> Modifiers {
-        Modifiers::default()
+        self.state.modifiers.get()
     }
 
     fn capslock(&self) -> Capslock {
-        Capslock::default()
+        self.state.capslock.get()
     }
 
     fn set_input_handler(&mut self, input_handler: PlatformInputHandler) {
         *self.state.input_handler.borrow_mut() = Some(input_handler);
+        self.state.sync_ime_mirror();
     }
 
     fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
+        *self.state.last_text_state.borrow_mut() = None;
         self.state.input_handler.borrow_mut().take()
     }
 
@@ -586,11 +817,12 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn show_soft_keyboard(&self) {
-        self.state.app.show_soft_input(true);
+        self.state.sync_ime_mirror();
+        jni_bridge::show_soft_keyboard(&self.state.app);
     }
 
     fn hide_soft_keyboard(&self) {
-        self.state.app.hide_soft_input(false);
+        jni_bridge::hide_soft_keyboard(&self.state.app);
     }
 }
 

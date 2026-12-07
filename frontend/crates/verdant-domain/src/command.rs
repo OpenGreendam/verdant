@@ -89,6 +89,11 @@ pub enum Command {
     SetRoute {
         route: String,
     },
+    /// Update an extensible synthesis or research option as one undoable edit.
+    SetSynthesisOption {
+        key: String,
+        value: Option<Value>,
+    },
     /// Update the audible synthesis profile as one undoable document edit.
     SetSynthesis {
         settings: Option<crate::SynthesisSettings>,
@@ -192,6 +197,7 @@ impl Command {
             Command::SetProjectExtension { .. } => "SetProjectExtension",
             Command::SetTempo { .. } => "SetTempo",
             Command::SetRoute { .. } => "SetRoute",
+            Command::SetSynthesisOption { .. } => "SetSynthesisOption",
             Command::SetSynthesis { .. } => "SetSynthesis",
             Command::SetVocoderHighband { .. } => "SetVocoderHighband",
             Command::SetVocalTract { .. } => "SetVocalTract",

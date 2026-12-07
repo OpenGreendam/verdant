@@ -198,6 +198,35 @@ impl Processor for GainProcessor {
     }
 }
 
+/// Preallocated sample delay for compensating shorter insert chains.
+pub struct DelayPad {
+    frames: usize,
+    buf_l: Vec<f32>,
+    buf_r: Vec<f32>,
+    head: usize,
+}
+
+impl DelayPad {
+    pub fn new(frames: u32) -> Self {
+        let n = frames as usize;
+        Self { frames: n, buf_l: vec![0.0; n.max(1)], buf_r: vec![0.0; n.max(1)], head: 0 }
+    }
+    pub fn latency_samples(&self) -> u32 { self.frames as u32 }
+}
+
+impl Processor for DelayPad {
+    fn name(&self) -> &str { "DelayPad" }
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.frames == 0 { return; }
+        for i in 0..left.len().min(right.len()) {
+            std::mem::swap(&mut left[i], &mut self.buf_l[self.head]);
+            std::mem::swap(&mut right[i], &mut self.buf_r[self.head]);
+            self.head += 1;
+            if self.head == self.frames { self.head = 0; }
+        }
+    }
+}
+
 pub type Chain = Vec<Box<dyn Processor>>;
 
 fn process_chain<'k>(chain: &mut Chain, schedules: &[Option<crate::automation_clock::NativePluginSchedule>],

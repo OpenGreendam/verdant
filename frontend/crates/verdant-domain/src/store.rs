@@ -55,33 +55,10 @@ pub enum MetaPatch {
         before: String,
         after: String,
     },
-    Synthesis {
-        before: Option<crate::SynthesisSettings>,
-        after: Option<crate::SynthesisSettings>,
-    },
-    VocoderHighband {
-        before: Option<crate::VocoderHighbandSettings>,
-        after: Option<crate::VocoderHighbandSettings>,
-    },
-    VocalTract {
-        before: Option<crate::VocalTractSettings>,
-        after: Option<crate::VocalTractSettings>,
-    },
-    ModelDynamics {
-        before: Option<crate::ModelDynamicsSettings>,
-        after: Option<crate::ModelDynamicsSettings>,
-    },
-    PhonemeTiming {
-        before: Option<crate::PhonemeTimingSettings>,
-        after: Option<crate::PhonemeTimingSettings>,
-    },
-    ConsonantDynamics {
-        before: Option<crate::ConsonantDynamicsSettings>,
-        after: Option<crate::ConsonantDynamicsSettings>,
-    },
-    OutputTransients {
-        before: Option<crate::OutputTransientsSettings>,
-        after: Option<crate::OutputTransientsSettings>,
+    SynthesisOption {
+        key: String,
+        before: Option<serde_json::Value>,
+        after: Option<serde_json::Value>,
     },
     TrackHeader {
         track: TrackId,
@@ -199,18 +176,7 @@ impl ProjectStore {
             || !(1..=Revision::MAX as i64 / 4).contains(&project.ppq) {
             return Err(DomainError::InvalidCommand("invalid native format, version, identity, revision or PPQ".into()));
         }
-        let preferences = &project.render_preferences;
-        for result in [
-            preferences.synthesis.as_ref().map(|settings| settings.validate()),
-            preferences.vocoder_highband.as_ref().map(|settings| settings.validate()),
-            preferences.vocal_tract.as_ref().map(|settings| settings.validate()),
-            preferences.model_dynamics.as_ref().map(|settings| settings.validate()),
-            preferences.phoneme_timing.as_ref().map(|settings| settings.validate()),
-            preferences.consonant_dynamics.as_ref().map(|settings| settings.validate()),
-            preferences.output_transients.as_ref().map(|settings| settings.validate()),
-        ].into_iter().flatten() {
-            result.map_err(DomainError::InvalidCommand)?;
-        }
+        project.render_preferences.synthesis_options.validate().map_err(DomainError::InvalidCommand)?;
         validate(&self.project, &[], &[], true)?;
         crate::parts::Parts::load(&self.project).and_then(|parts| parts.validate(&self.project)).map_err(DomainError::InvalidCommand)
     }
@@ -444,26 +410,10 @@ impl ProjectStore {
                 MetaPatch::Route { before, after } => {
                     work.render_preferences.route = if backwards { before.clone() } else { after.clone() }
                 }
-                MetaPatch::Synthesis { before, after } => {
-                    work.render_preferences.synthesis = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::VocoderHighband { before, after } => {
-                    work.render_preferences.vocoder_highband = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::VocalTract { before, after } => {
-                    work.render_preferences.vocal_tract = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::ModelDynamics { before, after } => {
-                    work.render_preferences.model_dynamics = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::PhonemeTiming { before, after } => {
-                    work.render_preferences.phoneme_timing = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::ConsonantDynamics { before, after } => {
-                    work.render_preferences.consonant_dynamics = if backwards { before.clone() } else { after.clone() };
-                }
-                MetaPatch::OutputTransients { before, after } => {
-                    work.render_preferences.output_transients = if backwards { before.clone() } else { after.clone() };
+                MetaPatch::SynthesisOption { key, before, after } => {
+                    let target = if backwards { before } else { after };
+                    work.render_preferences.synthesis_options.set(key, target.clone())
+                        .map_err(DomainError::InvalidCommand)?;
                 }
                 MetaPatch::TrackHeader { track, before, after } => {
                     let t = work.track_mut(track).ok_or_else(|| DomainError::UnknownTrack(track.clone()))?;
@@ -617,53 +567,11 @@ fn normalize(before_project: &Project, after_project: &Project, notes: Vec<NoteP
                     merged_meta.push(MetaPatch::Route { before, after });
                 }
             },
-            MetaPatch::Synthesis { before, after } => {
-                if let Some(MetaPatch::Synthesis { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::Synthesis { .. })) {
+            MetaPatch::SynthesisOption { key, before, after } => {
+                if let Some(MetaPatch::SynthesisOption { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::SynthesisOption { key: k, .. } if k == &key)) {
                     *previous = after;
                 } else {
-                    merged_meta.push(MetaPatch::Synthesis { before, after });
-                }
-            }
-            MetaPatch::VocoderHighband { before, after } => {
-                if let Some(MetaPatch::VocoderHighband { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::VocoderHighband { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::VocoderHighband { before, after });
-                }
-            }
-            MetaPatch::VocalTract { before, after } => {
-                if let Some(MetaPatch::VocalTract { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::VocalTract { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::VocalTract { before, after });
-                }
-            }
-            MetaPatch::ModelDynamics { before, after } => {
-                if let Some(MetaPatch::ModelDynamics { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::ModelDynamics { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::ModelDynamics { before, after });
-                }
-            }
-            MetaPatch::PhonemeTiming { before, after } => {
-                if let Some(MetaPatch::PhonemeTiming { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::PhonemeTiming { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::PhonemeTiming { before, after });
-                }
-            }
-            MetaPatch::ConsonantDynamics { before, after } => {
-                if let Some(MetaPatch::ConsonantDynamics { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::ConsonantDynamics { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::ConsonantDynamics { before, after });
-                }
-            }
-            MetaPatch::OutputTransients { before, after } => {
-                if let Some(MetaPatch::OutputTransients { after: previous, .. }) = merged_meta.iter_mut().find(|m| matches!(m, MetaPatch::OutputTransients { .. })) {
-                    *previous = after;
-                } else {
-                    merged_meta.push(MetaPatch::OutputTransients { before, after });
+                    merged_meta.push(MetaPatch::SynthesisOption { key, before, after });
                 }
             }
             MetaPatch::TrackHeader { track, before, after } => {
@@ -699,13 +607,7 @@ fn normalize(before_project: &Project, after_project: &Project, notes: Vec<NoteP
             MetaPatch::Meter { before, after } => before != after,
             MetaPatch::ProjectExtension { before, after, .. } => before != after,
             MetaPatch::Route { before, after } => before != after,
-            MetaPatch::Synthesis { before, after } => before != after,
-            MetaPatch::VocoderHighband { before, after } => before != after,
-            MetaPatch::VocalTract { before, after } => before != after,
-            MetaPatch::ModelDynamics { before, after } => before != after,
-            MetaPatch::PhonemeTiming { before, after } => before != after,
-            MetaPatch::ConsonantDynamics { before, after } => before != after,
-            MetaPatch::OutputTransients { before, after } => before != after,
+            MetaPatch::SynthesisOption { before, after, .. } => before != after,
             MetaPatch::TrackHeader { before, after, .. } => before != after,
             MetaPatch::TrackUnknownKey { before, after, .. } => before != after,
             MetaPatch::TrackSet { before, after, .. } => before != after,
@@ -823,6 +725,31 @@ fn edit_note(
     f(n);
     out.push(NotePatch { track: track.clone(), id: id.clone(), before: Some(before), after: Some(n.clone()) });
     Ok(())
+}
+
+fn apply_synthesis_option(
+    p: &mut Project,
+    key: &str,
+    value: Option<serde_json::Value>,
+    meta: &mut Vec<MetaPatch>,
+) -> Result<(), DomainError> {
+    let before = p.render_preferences.synthesis_options.get(key);
+    p.render_preferences.synthesis_options.set(key, value).map_err(DomainError::InvalidCommand)?;
+    let after = p.render_preferences.synthesis_options.get(key);
+    meta.push(MetaPatch::SynthesisOption { key: key.to_string(), before, after });
+    Ok(())
+}
+
+fn apply_typed_synthesis_option<T: serde::Serialize>(
+    p: &mut Project,
+    key: &str,
+    settings: Option<&T>,
+    meta: &mut Vec<MetaPatch>,
+) -> Result<(), DomainError> {
+    let value = settings
+        .map(|s| serde_json::to_value(s).map_err(|e| DomainError::InvalidCommand(e.to_string())))
+        .transpose()?;
+    apply_synthesis_option(p, key, value, meta)
 }
 
 fn apply_command(p: &mut Project, command: &Command, out: &mut Vec<NotePatch>, meta: &mut Vec<MetaPatch>) -> Result<(), DomainError> {
@@ -989,48 +916,14 @@ fn apply_command(p: &mut Project, command: &Command, out: &mut Vec<NotePatch>, m
             p.render_preferences.route = route.clone();
             meta.push(MetaPatch::Route { before, after: route.clone() });
         }
-        Command::SetSynthesis { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.synthesis.clone();
-            p.render_preferences.synthesis = settings.clone();
-            meta.push(MetaPatch::Synthesis { before, after: settings.clone() });
-        }
-        Command::SetVocoderHighband { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.vocoder_highband.clone();
-            p.render_preferences.vocoder_highband = settings.clone();
-            meta.push(MetaPatch::VocoderHighband { before, after: settings.clone() });
-        }
-        Command::SetVocalTract { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.vocal_tract.clone();
-            p.render_preferences.vocal_tract = settings.clone();
-            meta.push(MetaPatch::VocalTract { before, after: settings.clone() });
-        }
-        Command::SetModelDynamics { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.model_dynamics.clone();
-            p.render_preferences.model_dynamics = settings.clone();
-            meta.push(MetaPatch::ModelDynamics { before, after: settings.clone() });
-        }
-        Command::SetPhonemeTiming { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.phoneme_timing.clone();
-            p.render_preferences.phoneme_timing = settings.clone();
-            meta.push(MetaPatch::PhonemeTiming { before, after: settings.clone() });
-        }
-        Command::SetConsonantDynamics { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.consonant_dynamics.clone();
-            p.render_preferences.consonant_dynamics = settings.clone();
-            meta.push(MetaPatch::ConsonantDynamics { before, after: settings.clone() });
-        }
-        Command::SetOutputTransients { settings } => {
-            if let Some(settings) = settings { settings.validate().map_err(DomainError::InvalidCommand)?; }
-            let before = p.render_preferences.output_transients.clone();
-            p.render_preferences.output_transients = settings.clone();
-            meta.push(MetaPatch::OutputTransients { before, after: settings.clone() });
-        }
+        Command::SetSynthesisOption { key, value } => apply_synthesis_option(p, key, value.clone(), meta)?,
+        Command::SetSynthesis { settings } => apply_typed_synthesis_option(p, "synthesis", settings.as_ref(), meta)?,
+        Command::SetVocoderHighband { settings } => apply_typed_synthesis_option(p, "vocoder_highband", settings.as_ref(), meta)?,
+        Command::SetVocalTract { settings } => apply_typed_synthesis_option(p, "vocal_tract", settings.as_ref(), meta)?,
+        Command::SetModelDynamics { settings } => apply_typed_synthesis_option(p, "model_dynamics", settings.as_ref(), meta)?,
+        Command::SetPhonemeTiming { settings } => apply_typed_synthesis_option(p, "phoneme_timing", settings.as_ref(), meta)?,
+        Command::SetConsonantDynamics { settings } => apply_typed_synthesis_option(p, "consonant_dynamics", settings.as_ref(), meta)?,
+        Command::SetOutputTransients { settings } => apply_typed_synthesis_option(p, "output_transients", settings.as_ref(), meta)?,
         Command::AddTrack { index, track } => {
             if p.track(&track.id).is_some() {
                 return Err(DomainError::InvalidCommand(format!("track {} already exists", track.id)));

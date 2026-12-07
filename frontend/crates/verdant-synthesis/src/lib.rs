@@ -5,6 +5,7 @@ pub mod dsp;
 pub mod options;
 pub mod signal;
 mod graph;
+pub use graph::onnxruntime_available;
 pub mod voice;
 pub mod output;
 pub use core::*;

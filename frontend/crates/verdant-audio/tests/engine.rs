@@ -80,6 +80,7 @@ fn oversized_block_is_counted_not_allocated() {
     assert_eq!(ctl.shared.underruns.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
+#[cfg(feature = "audio-device")]
 #[test]
 fn silent_clock_advances_in_real_time() {
     let (mut ctl, info) = verdant_audio::open_silent(48_000, "test".into());

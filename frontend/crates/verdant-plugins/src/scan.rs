@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))]
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -164,6 +165,15 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
 }
 
 /// Run `verdant-plughost scan-file <path>` under the deadline.
+#[cfg(target_os = "android")]
+pub fn run_scan_file(_plughost: &Path, _path: &Path, _timeout: Duration) -> Result<ScanFileReport> {
+    Err(PluginError::PlughostUnavailable(
+        "external desktop plugin scanning is not available on Android".into(),
+    ))
+}
+
+/// Run `verdant-plughost scan-file <path>` under the deadline.
+#[cfg(not(target_os = "android"))]
 pub fn run_scan_file(plughost: &Path, path: &Path, timeout: Duration) -> Result<ScanFileReport> {
     let mut child = Command::new(plughost)
         .arg("scan-file")
@@ -218,6 +228,7 @@ pub fn run_scan_file(plughost: &Path, path: &Path, timeout: Duration) -> Result<
     result
 }
 
+#[cfg(not(target_os = "android"))]
 fn drain_scan_stdout(
     stdout: &mut std::process::ChildStdout,
     out: &mut Vec<u8>,
@@ -345,6 +356,7 @@ pub fn scan_paths(
 }
 
 /// Default plugin directories for the current platform.
+#[allow(unused_mut)]
 pub fn default_scan_dirs() -> Vec<PathBuf> {
     let mut v = Vec::new();
     #[cfg(target_os = "linux")]

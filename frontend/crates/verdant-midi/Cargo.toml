@@ -7,7 +7,9 @@ publish.workspace = true
 description = "Native MIDI input and timestamped, sustain-aware editor recording."
 
 [dependencies]
-midir = "=0.11.1"
 serde_json.workspace = true
 thiserror.workspace = true
 verdant-domain = { path = "../verdant-domain" }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+midir = "=0.11.1"

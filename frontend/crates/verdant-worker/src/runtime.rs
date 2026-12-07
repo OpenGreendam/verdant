@@ -40,18 +40,37 @@ pub fn load_original(config: &Config) -> Result<VoiceModel> {
 }
 
 pub fn onnxruntime_path(config:&Config)->Result<PathBuf>{
-    if let Some(path)=&config.onnxruntime_library{ensure!(path.is_file(),"ONNX Runtime library missing: {}",path.display());return Ok(path.clone());}
-    let exe=env::current_exe()?;let dir=exe.parent().context("worker executable directory")?;
-    let name=if cfg!(windows){"onnxruntime.dll"}else if cfg!(target_os="macos"){"libonnxruntime.1.23.2.dylib"}else{"libonnxruntime.so.1.23.2"};
-    let packaged=if cfg!(target_os="macos"){dir.join("../Frameworks").join(name)}else if cfg!(windows){dir.join(name)}else{dir.join("../lib").join(name)};
-    for path in [packaged,dir.join(name)]{if path.is_file(){return Ok(path.canonicalize()?);}}
-    anyhow::bail!("ONNX Runtime 1.23.2 library missing ({name}); install the packaged native library or set VERDANT_ONNXRUNTIME_LIBRARY")
+    if let Some(path)=&config.onnxruntime_library{
+        #[cfg(target_os="android")]
+        if path == Path::new("libonnxruntime.so") { return Ok(path.clone()); }
+        ensure!(path.is_file(),"ONNX Runtime library missing: {}",path.display());
+        return Ok(path.clone());
+    }
+    #[cfg(target_os="android")]
+    {
+        if let Ok(exe)=env::current_exe() && let Some(dir)=exe.parent() {
+            for path in [dir.join("../lib/libonnxruntime.so"), dir.join("libonnxruntime.so")] {
+                if path.is_file() { return Ok(path.canonicalize()?); }
+            }
+        }
+        return Ok(PathBuf::from("libonnxruntime.so"));
+    }
+    #[cfg(not(target_os="android"))]
+    {
+        let exe=env::current_exe()?;let dir=exe.parent().context("worker executable directory")?;
+        let name=if cfg!(windows){"onnxruntime.dll"}else if cfg!(target_os="macos"){"libonnxruntime.1.23.2.dylib"}else{"libonnxruntime.so.1.23.2"};
+        let packaged=if cfg!(target_os="macos"){dir.join("../Frameworks").join(name)}else if cfg!(windows){dir.join(name)}else{dir.join("../lib").join(name)};
+        for path in [packaged,dir.join(name)]{if path.is_file(){return Ok(path.canonicalize()?);}}
+        anyhow::bail!("ONNX Runtime 1.23.2 library missing ({name}); install the packaged native library or set VERDANT_ONNXRUNTIME_LIBRARY")
+    }
 }
 pub fn asset_hashes(config: &Config) -> Result<std::collections::BTreeMap<String, String>> {
     if config.original.is_some() { return original_hashes(config); }
     let mut result = if config.bundled_voice.is_some() { crate::bundled_voice::asset_hashes(config)? }
         else { verdant_backend::voices::package_hashes(voice_runtime(config)?)? };
-    if let Ok(path) = onnxruntime_path(config) { result.insert("onnxruntime".into(), crate::artifacts::sha(&path)?); }
+    if let Ok(path) = onnxruntime_path(config) && path.is_file() {
+        result.insert("onnxruntime".into(), crate::artifacts::sha(&path)?);
+    }
     if let Some(registered) = config.selection.as_ref().and_then(|selection| selection.get("source_sha256")).and_then(serde_json::Value::as_object) {
         for (key, _) in verdant_backend::voices::PACKAGE_FILES {
             ensure!(registered.get(*key).and_then(serde_json::Value::as_str) == result.get(*key).map(String::as_str),
@@ -129,7 +148,7 @@ mod tests {
             let root=env::temp_dir().join(format!("verdant-voice-runtime-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
             fs::create_dir(&root).unwrap();
             Self(Config{workspace:root.clone(),project_root:root.clone(),voice_package:Some(root.clone()),
-                original:None,voice_registry:None,onnxruntime_library:None,selection:None,
+                original:None,voice_registry:None,onnxruntime_library:None,trace:false,selection:None,
                 bundled_voice:None,bundle:None,
                 asset_sha256:BTreeMap::new(),request_sha256:String::new()})
         }

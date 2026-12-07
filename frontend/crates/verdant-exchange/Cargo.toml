@@ -18,6 +18,3 @@ midly = { version = "=0.5.3", default-features = false, features = ["std"] }
 roxmltree = "0.21"
 encoding_rs = "=0.8.44"
 serde_yaml = "=0.9.34"
-
-[dev-dependencies]
-verdant-import = { path = "../verdant-import" }

@@ -92,7 +92,14 @@ pub fn request(request:&Value)->Result<()> {
     if request["op"] == "render" { route(request)?; }
     static SCHEMA:std::sync::OnceLock<Value>=std::sync::OnceLock::new();
     let schema=SCHEMA.get_or_init(||serde_json::from_str(include_str!("../../../../backend/worker-request.schema.json")).expect("bundled request schema"));
-    validate(request,schema,schema,"request")?;
+    if let Some(trace) = request.get("trace") {
+        ensure!(trace.is_boolean(), "request.trace: expected boolean");
+        let mut stripped = request.clone();
+        stripped.as_object_mut().expect("request must be an object").remove("trace");
+        validate(&stripped, schema, schema, "request")?;
+    } else {
+        validate(request,schema,schema,"request")?;
+    }
     if request["op"]=="render"{
         ensure!(request["revision"].as_u64().is_some(),"revision must be a nonnegative integer");
         authored_pitch(&request["payload"],request["route"].as_str().unwrap())?;
@@ -383,4 +390,15 @@ mod music_tests {
         assert!(request(&value).is_err(),"UV sentinels must remain exactly zero");
     }
 
+    #[test]
+    fn request_trace_flag_is_admitted_as_optional_boolean() {
+        for flag in [true, false] {
+            let mut value = request_value();
+            value["trace"] = json!(flag);
+            request(&value).unwrap();
+        }
+        let mut bad = request_value();
+        bad["trace"] = json!("yes");
+        assert!(request(&bad).is_err());
+    }
 }

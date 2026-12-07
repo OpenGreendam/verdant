@@ -7,10 +7,12 @@ publish.workspace = true
 description = "Verdant project domain: greendam-project v0.1 model, command batches, reversible transactions, revisions."
 
 [dependencies]
+anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 hex.workspace = true
+semver.workspace = true
 uuid.workspace = true
 thiserror.workspace = true
 pinyin = { version = "=0.11.0", default-features = false, features = ["heteronym", "with_tone_num_end"] }

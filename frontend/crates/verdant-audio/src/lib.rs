@@ -3,13 +3,17 @@
 //! Disable the default `audio-device` feature for the same mixer, automation,
 //! numeric conversion and output rate adapter without CPAL or device I/O.
 
+pub mod automation_clock;
+pub mod builtin_dsp;
+pub mod builtin_host;
 pub mod callback;
 pub mod convert;
 #[cfg(feature = "audio-device")]
 pub mod device;
 pub mod engine;
-pub mod automation_clock;
+pub mod params;
 pub mod resample;
+pub mod telemetry;
 
 pub use callback::CallbackRenderer;
 #[cfg(feature = "audio-device")]
@@ -17,7 +21,8 @@ pub use device::{
     AudioDeviceInfo, DeviceEvent, DeviceSelection, DeviceStatus,
     OutputEngine, OutputInfo, OutputKind, SampleFmt, list_devices, open_output, open_silent,
 };
-pub use engine::{Chain, ChannelSettings, Clip, StereoClip, ClickEvent, ClickTrack, Control, MAX_TRACKS, Processor, Timeline, Transport};
+pub use engine::{Chain, ChannelSettings, Clip, StereoClip, ClickEvent, ClickTrack, Control, DelayPad, MAX_TRACKS, Processor, Timeline, Transport};
+pub use params::{BUILTIN_GAIN_ID, OFFLINE_SAMPLE_RATES, SAMPLE_RATE, supported_sample_rate};
 pub use resample::resample;
 
 /// Maximum block admitted by the shared output renderer, with or without a
