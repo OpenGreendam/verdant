@@ -21,7 +21,7 @@ struct Scrub {
 struct RulerState {
     serial: u64,
     scrub: Option<Scrub>,
-    input: Option<crate::proto_editor_surface::Input>,
+    input: Option<crate::ui::gesture_surface::Input>,
 }
 impl Global for RulerState {}
 
@@ -37,13 +37,13 @@ pub(crate) fn cancel(editor: EntityId, window: &mut Window, cx: &mut App) {
     if active(cx).is_some_and(|scrub| scrub.editor == editor) {
         cx.global_mut::<RulerState>().scrub = None;
         cx.global_mut::<RulerState>().input = None;
-        crate::proto_editor_surface::cancel_from_editor(editor,window,cx);
+        crate::ui::gesture_surface::cancel_from_editor(editor, window, cx);
     }
 }
 
 fn begin_contact(
     editor: &Entity<Editor>, arrange: bool, bounds: Bounds<Pixels>, clip: Bounds<Pixels>,
-    position: Point<Pixels>, input:&crate::proto_editor_surface::Input, window: &mut Window, cx: &mut App,
+    position: Point<Pixels>, input: &crate::ui::gesture_surface::Input, window: &mut Window, cx: &mut App,
 ) -> bool {
     if active(cx).is_some() || window.captured_hitbox().is_some() || !clip.contains(&position) {
         return false;
@@ -62,7 +62,7 @@ fn begin_contact(
     true
 }
 
-pub(crate) fn install(editor: &Entity<Editor>, arrange: bool, bounds: Bounds<Pixels>, hitbox: &Hitbox, window: &mut Window, cx: &mut App) {
+pub(crate) fn install(editor: &Entity<Editor>, arrange: bool, bounds: Bounds<Pixels>, hitbox: &Hitbox, _window: &mut Window, cx: &mut App) {
     let editor_id = editor.entity_id();
     let clip = bounds.intersect(&hitbox.content_mask.bounds);
     if active(cx).is_some_and(|scrub| scrub.editor == editor_id && scrub.arrange == arrange) {
@@ -75,8 +75,16 @@ pub(crate) fn install(editor: &Entity<Editor>, arrange: bool, bounds: Bounds<Pix
     // This native state stores only clipping, timing and musical seek geometry.
 }
 
-pub(crate) fn begin_pointer(editor:&Entity<Editor>,arrange:bool,bounds:Bounds<Pixels>,hitbox:&Hitbox,
-    input:&crate::proto_editor_surface::Input,window:&mut Window,cx:&mut App,position:Point<Pixels>)->bool {
+pub(crate) fn begin_pointer(
+    editor: &Entity<Editor>,
+    arrange: bool,
+    bounds: Bounds<Pixels>,
+    hitbox: &Hitbox,
+    input: &crate::ui::gesture_surface::Input,
+    window: &mut Window,
+    cx: &mut App,
+    position: Point<Pixels>,
+) -> bool {
     begin_contact(editor,arrange,bounds,bounds.intersect(&hitbox.content_mask.bounds),position,input,window,cx)
 }
 pub(crate) fn sample(editor:&Entity<Editor>,arrange:bool,position:Point<Pixels>,window:&mut Window,cx:&mut App) {

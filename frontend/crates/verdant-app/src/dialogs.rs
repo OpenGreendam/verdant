@@ -2,16 +2,20 @@
 //! with exact numeric prompts alongside the visual controls.
 
 use gpui::{
-    Context, Div, Entity, FontWeight, HitboxBehavior, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, DispatchPhase, Global, Role,
+    Context, Div, Entity, FontWeight, IntoElement, Role,
     SharedString, Window, canvas, div, fill, prelude::*, px,
 };
+#[cfg(test)]
+use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_domain::model::{NoteModulationParameter, VibratoPreset};
 use verdant_domain::{Command, CommandBatch, Revision, TrackId, Vibrato};
 
-use crate::editor::Editor;
+use crate::editor::{ActiveInteraction, Editor};
 use crate::paint::b;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::{Activation, UiAuthority};
+use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
+use crate::ui::scroll::{Engine, EngineBinding, region};
 use crate::ui_controls::{format_gain_db, format_pan_percent, selectable_button};
 
 pub const NOTE_ROOT_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -112,7 +116,7 @@ impl SliderPrecision {
 fn horizontal_slider_with_precision(editor: Entity<Editor>, id: impl Into<SharedString>,
     value: f64, min: f64, max: f64, default_val: Option<f64>, precision: SliderPrecision, th: Theme,
     on_change: impl Fn(&mut Editor, f64, bool, &mut Context<Editor>) + Clone + 'static) -> impl IntoElement {
-    use crate::proto_scalar::{EventKind, Sample, Spec, scalar};
+    use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let id: SharedString = id.into();
     let label = if id.contains("gain") { "增益" } else if id.contains("pan") { "声像" }
         else if id.contains("time-scale") { "时间缩放" } else if id.contains("offset") { "偏移" }
@@ -164,10 +168,10 @@ impl Editor {
     pub fn open_scale_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.end_lyric(true, None, window, cx);
         self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
-        self.modal_dialog = Some(ModalDialog::Scale {
+        self.interaction.set(ActiveInteraction::Modal(ModalDialog::Scale {
             root: self.integrations.scale_root,
             intervals: self.integrations.scale_intervals.clone(),
-        });
+        }));
         cx.notify();
     }
 
@@ -191,14 +195,14 @@ impl Editor {
             };
             (idx, s, e.max(s + ppq), "mandarin-dictionary-v1".into())
         };
-        self.modal_dialog = Some(ModalDialog::Segment {
+        self.interaction.set(ActiveInteraction::Modal(ModalDialog::Segment {
             editing_key,
             track_index,
             start_tick,
             end_tick,
             selected_id,
             base: self.revision(),
-        });
+        }));
         cx.notify();
         Ok(())
     }
@@ -213,7 +217,7 @@ impl Editor {
         self.end_lyric(true, None, window, cx);
         self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
         let v = first.vibrato.clone().unwrap_or(Vibrato::DEFAULT);
-        self.modal_dialog = Some(ModalDialog::VibratoShape {
+        self.interaction.set(ActiveInteraction::Modal(ModalDialog::VibratoShape {
             depth_cents: v.depth_cents as f64,
             rate_hz: v.rate_millihertz as f64 / 1000.0,
             delay_percent: v.delay_permille as f64 / 10.0,
@@ -222,7 +226,7 @@ impl Editor {
             phase_deg: v.phase_millidegrees() as f64 / 1000.0,
             portamento_curve: first.portamento_curve_percent() as f64,
             base: self.revision(),
-        });
+        }));
         cx.notify();
     }
 
@@ -234,14 +238,14 @@ impl Editor {
         }
         self.end_lyric(true, None, window, cx);
         self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
-        self.modal_dialog = Some(ModalDialog::TransformPoints {
+        self.interaction.set(ActiveInteraction::Modal(ModalDialog::TransformPoints {
             track: self.session.track.clone(),
             offset_ticks: 0,
             time_scale_percent: 100.0,
             value_offset: 0.0,
             value_scale_percent: 100.0,
             base: self.revision(),
-        });
+        }));
         cx.notify();
     }
 
@@ -251,7 +255,7 @@ impl Editor {
         self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
         let rate = clip.source.sample_rate.max(1);
         let gain_db = if clip.gain <= 1e-5 { -96.0 } else { (20.0 * (clip.gain as f64).log10()).clamp(-96.0, 12.0) };
-        self.modal_dialog = Some(ModalDialog::AudioClipEdit {
+        self.interaction.set(ActiveInteraction::Modal(ModalDialog::AudioClipEdit {
             track: clip.track,
             clip_id: clip.id.to_string(),
             start_tick: clip.start_tick,
@@ -264,14 +268,14 @@ impl Editor {
             pan_changed: false,
             muted: clip.muted,
             base: self.revision(),
-        });
+        }));
         cx.notify();
         Ok(())
     }
 
     fn prompt_exact_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         use crate::editor::{PromptPurpose, integrations::IntegrationPrompt};
-        let dialog = self.modal_dialog.as_ref().ok_or("编辑窗口已关闭")?;
+        let dialog = self.interaction.modal().ok_or("编辑窗口已关闭")?;
         let (title, purpose, text, base, track) = match dialog {
             ModalDialog::TransformPoints { track, offset_ticks, time_scale_percent, value_offset, value_scale_percent, base } => (
                 "精确变换：平移 tick 整数, 时间缩放 %, 数值偏移, 数值缩放 %（不限滑块范围）",
@@ -299,21 +303,21 @@ impl Editor {
             return Err("工程或轨道已变更，请重新打开编辑窗口".into());
         }
         // Switching input modes carries the draft and its original revision; it commits nothing.
-        self.modal_dialog = None;
+        self.interaction.take_modal();
         self.prompt_text(title, purpose, &text, window, cx);
-        if let Some(prompt) = &mut self.text_prompt {
+        if let Some(prompt) = self.interaction.text_prompt_mut() {
             prompt.base = base;
         }
         Ok(())
     }
 
     pub fn close_modal_dialog(&mut self, confirm: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(dialog) = self.modal_dialog.take() else { return };
+        let Some(dialog) = self.interaction.take_modal() else { return };
         if !confirm { cx.notify(); return; }
         let result = self.apply_modal_dialog(&dialog, cx);
         if let Err(err) = result {
             self.notice(err);
-            self.modal_dialog = Some(dialog);
+            self.interaction.set(ActiveInteraction::Modal(dialog));
             window.focus(&self.focus_dialog, cx);
         }
         cx.notify();
@@ -466,7 +470,7 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
     let (t_gain, id_gain) = (track_id.clone(), clip_id.clone());
     let (t_pan, id_pan) = (track_id.clone(), clip_id.clone());
     let (t_mute, id_mute, was_muted) = (track_id.clone(), clip_id.clone(), clip.muted);
-    let mute_basis = crate::proto_controls::editor_authority(ed);
+    let mute_basis = UiAuthority::for_editor(ed);
 
     Some(
         div()
@@ -560,8 +564,8 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
                     .child(
                         selectable_button("clip-mute-btn", if was_muted { "已静音" } else { "静音音频片段" }, was_muted, th)
                             .role(Role::Switch).authority(mute_basis.clone()).flex_1()
-                            .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
-                                if crate::proto_controls::editor_authority(ed) != mute_basis { return; }
+                            .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
+                                if !mute_basis.matches_editor(ed) { return; }
                                 if let Some(tr) = ed.project().track(&t_mute) {
                                     if let Ok(mut list) = verdant_media::read_clips(tr) {
                                         if let Some(c) = list.iter_mut().find(|c| c.id.to_string() == id_mute) {
@@ -592,12 +596,12 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
     )
 }
 
-fn modal_revision(ed: &Editor) -> String {
-    format!("{}:{}:{:?}", ed.document_generation, ed.revision().get(), ed.modal_dialog)
+fn modal_authority(ed: &Editor) -> UiAuthority {
+    UiAuthority::for_editor(ed).with_scope(format!("{:?}", ed.interaction.modal()))
 }
 
 pub fn modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, _cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    let dialog = ed.modal_dialog.as_ref()?;
+    let dialog = ed.interaction.modal()?;
     let label = match dialog {
         ModalDialog::Scale { .. } => "音阶与调式高亮设置",
         ModalDialog::Segment { editing_key, .. } => if editing_key.is_some() { "编辑多语言读音器分段" } else { "新建多语言读音器分段" },
@@ -605,34 +609,50 @@ pub fn modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, _cx: &mut Contex
         ModalDialog::TransformPoints { .. } => "参数控制点批量变换",
         ModalDialog::AudioClipEdit { .. } => "音频片段精确位置与裁剪",
     };
-    let revision = modal_revision(ed);
-    let props = serde_json::json!({"label":label, "role":"dialog", "open":true, "revision":revision,
-        "choices":2, "defaultChoice":1, "cancelChoice":0});
-    let draw_editor = entity.clone(); let basis = revision.clone();
-    let draw = std::rc::Rc::new(move |handle: &verdant_overlay_control::OverlayControlHandle, focus: &gpui::FocusHandle, window: &mut Window, cx: &mut gpui::App| {
-        let viewport = window.use_keyed_state("modal-form-viewport", cx, |_,_| gpui::ScrollHandle::new());
-        let entity = draw_editor.clone(); let handle = handle.clone(); let focus = focus.clone(); let basis = basis.clone();
-        let content: crate::proto_scroll::Draw = std::rc::Rc::new(move |_,_,engine,_,cx| {
-            entity.update(cx, |ed,cx| {
+    let authority = modal_authority(ed);
+    let props = OverlayProps {
+        id: "compiled-modal-dialog".into(),
+        label: label.into(),
+        role: Role::Dialog,
+        open: true,
+        default_choice: Some(1),
+        cancel_choice: 0,
+        authority: authority.clone(),
+        ..Default::default()
+    };
+    let draw_editor = entity.clone();
+    let draw_auth = authority.clone();
+    let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle: &OverlayHandle, focus: &gpui::FocusHandle, window: &mut Window, cx: &mut gpui::App| {
+        let viewport = window.use_keyed_state("modal-form-viewport", cx, |_, _| gpui::ScrollHandle::new());
+        let entity = draw_editor.clone();
+        let handle = handle.clone();
+        let focus = focus.clone();
+        let auth = draw_auth.clone();
+        let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, _, cx| {
+            entity.update(cx, |ed, cx| {
                 ed.focus_dialog = focus.clone();
-                native_modal_dialog_layer(ed, &cx.entity(), handle.clone(), basis.clone(), engine.expect("modal viewport binding"), cx).unwrap_or_else(||div().into_any_element())
+                native_modal_dialog_layer(ed, &cx.entity(), handle.clone(), auth.clone(), engine.expect("modal viewport binding"), cx)
+                    .unwrap_or_else(|| div().into_any_element())
             })
         });
-        crate::proto_scroll::region("compiled-modal-scroll", serde_json::json!({"label":"对话框设置", "role":"group", "trapFocus":false,"tabStop":false}), content)
-            .scroll_engine(crate::proto_scroll::Engine::Native(viewport)).into_any_element()
+        region("compiled-modal-scroll", "对话框设置", content)
+            .tab_stop(false)
+            .scroll_engine(Engine::Native(viewport))
+            .into_any_element()
     });
     let editor = entity.downgrade();
+    let resp_auth = authority;
     let response = std::rc::Rc::new(move |index: usize, window: &mut Window, cx: &mut gpui::App| {
         let _ = editor.update(cx, |ed, cx| {
-            if modal_revision(ed) == revision { ed.close_modal_dialog(index == 1, window, cx); }
+            if modal_authority(ed) == resp_auth { ed.close_modal_dialog(index == 1, window, cx); }
         });
     });
-    Some(crate::proto_overlay::overlay("compiled-modal-dialog", props, draw, response).into_any_element())
+    Some(overlay(props, draw, response).into_any_element())
 }
 
-fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verdant_overlay_control::OverlayControlHandle,
-    revision: String, engine: crate::proto_scroll::EngineBinding, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    let dialog = ed.modal_dialog.clone()?;
+fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: OverlayHandle,
+    authority: UiAuthority, engine: EngineBinding, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
+    let dialog = ed.interaction.modal().cloned()?;
     let th = ed.theme;
     let (title, body): (&str, Div) = match dialog {
         ModalDialog::Scale { root, intervals } => ("音阶与调式高亮设置", render_scale_body(ed, root, &intervals, cx)),
@@ -656,8 +676,10 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verda
         ),
     };
 
-    let keyboard = handle.clone(); let close = handle.clone(); let cancel = handle.clone();
-    let close_revision = revision.clone(); let cancel_revision = revision.clone();
+    let close = handle.clone();
+    let cancel = handle.clone();
+    let close_auth = authority.clone();
+    let cancel_auth = authority.clone();
     Some(
         div()
             .id("modal-dialog-backdrop")
@@ -675,7 +697,7 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verda
                     .w(px(560.0))
                     .max_h(px(680.0))
                     .overflow_y_scroll().track_scroll(&engine.handle(cx))
-                    .on_scroll_wheel(move |_,window,cx| engine.notify_input(window,cx))
+                    .on_scroll(move |_, window, cx| engine.notify_input(window, cx))
                     .p(px(18.0))
                     .rounded(px(12.0))
                     .bg(th.popover)
@@ -685,7 +707,6 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verda
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
-                    .on_key_down(move |event, window, cx| crate::proto_overlay::key(&keyboard, event, window, cx))
                     .child(
                         div()
                             .flex()
@@ -697,7 +718,7 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verda
                             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
                             .child(
                                 selectable_button("modal-close-x", "✕", false, th)
-                                    .on_click(move |_, w, cx| crate::proto_overlay::choose(&close, 0, &close_revision, w, cx)),
+                                    .on_click(move |_, w, cx| close.choose(0, &close_auth, w, cx)),
                             ),
                     )
                     .child(body)
@@ -711,11 +732,11 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: verda
                             .pt(px(10.0))
                             .child(
                                 selectable_button("modal-cancel", "取消 (Esc)", false, th)
-                                    .on_click(move |_, w, cx| crate::proto_overlay::choose(&cancel, 0, &cancel_revision, w, cx)),
+                                    .on_click(move |_, w, cx| cancel.choose(0, &cancel_auth, w, cx)),
                             )
                             .child(
                                 selectable_button("modal-confirm", "应用 (Enter)", true, th)
-                                    .on_click(move |_, w, cx| crate::proto_overlay::choose(&handle, 1, &revision, w, cx)),
+                                    .on_click(move |_, w, cx| handle.choose(1, &authority, w, cx)),
                             ),
                     ),
             )
@@ -735,7 +756,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
             div().flex().flex_wrap().gap(px(4.0)).children((0u8..12).map(|r| {
                 selectable_button(SharedString::from(format!("scale-root-{r}")), NOTE_ROOT_NAMES[r as usize], root == r, th)
                     .on_click(cx.listener(move |ed, _, _, cx| {
-                        if let Some(ModalDialog::Scale { root: cur, .. }) = &mut ed.modal_dialog {
+                        if let Some(ModalDialog::Scale { root: cur, .. }) = ed.interaction.modal_mut() {
                             *cur = r;
                             cx.notify();
                         }
@@ -751,7 +772,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                 .child(
                     selectable_button("scale-preset-off", "关闭音阶高亮", intervals.is_empty(), th).on_click(cx.listener(
                         |ed, _, _, cx| {
-                            if let Some(ModalDialog::Scale { intervals: iv, .. }) = &mut ed.modal_dialog {
+                            if let Some(ModalDialog::Scale { intervals: iv, .. }) = ed.interaction.modal_mut() {
                                 iv.clear();
                                 cx.notify();
                             }
@@ -762,7 +783,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                     let active = intervals == degs;
                     selectable_button(SharedString::from(format!("scale-preset-{i}")), name, active, th).on_click(cx.listener(
                         move |ed, _, _, cx| {
-                            if let Some(ModalDialog::Scale { intervals: iv, .. }) = &mut ed.modal_dialog {
+                            if let Some(ModalDialog::Scale { intervals: iv, .. }) = ed.interaction.modal_mut() {
                                 *iv = degs.to_vec();
                                 cx.notify();
                             }
@@ -775,7 +796,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
             div().flex().flex_wrap().gap(px(4.0)).children((0u8..12).map(|deg| {
                 let on = intervals.contains(&deg);
                 let pitch_name = NOTE_ROOT_NAMES[((root + deg) % 12) as usize];
-                let basis = modal_revision(ed);
+                let basis = modal_authority(ed);
                 selectable_button(
                     SharedString::from(format!("scale-deg-{deg}")),
                     format!("{} ({pitch_name})", DEGREE_LABELS[deg as usize]),
@@ -783,9 +804,9 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                     th,
                 )
                 .role(Role::CheckBox).authority(basis.clone())
-                .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
-                    if modal_revision(ed) != basis { return; }
-                    if let Some(ModalDialog::Scale { intervals: iv, .. }) = &mut ed.modal_dialog {
+                .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
+                    if modal_authority(ed) != basis { return; }
+                    if let Some(ModalDialog::Scale { intervals: iv, .. }) = ed.interaction.modal_mut() {
                         if event.selected() {
                             if !iv.contains(&deg) { iv.push(deg); iv.sort_unstable(); }
                         } else { iv.retain(|value| *value != deg); }
@@ -826,7 +847,7 @@ fn render_segment_body(
                     th,
                 )
                 .on_click(cx.listener(move |ed, _, _, cx| {
-                    if let Some(ModalDialog::Segment { track_index: ti, .. }) = &mut ed.modal_dialog {
+                    if let Some(ModalDialog::Segment { track_index: ti, .. }) = ed.interaction.modal_mut() {
                         *ti = i;
                         cx.notify();
                     }
@@ -848,7 +869,7 @@ fn render_segment_body(
                                 let notes = ed.selected_notes();
                                 if let (Some(f), Some(l)) = (notes.first(), notes.last()) {
                                     let (s, e) = (f.start_tick, l.end_tick());
-                                    if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = &mut ed.modal_dialog {
+                                    if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                         *st = s;
                                         *et = e;
                                         cx.notify();
@@ -862,7 +883,7 @@ fn render_segment_body(
                         .child(selectable_button("seg-from-loop", "设为循环区间", false, th).on_click(cx.listener(|ed, _, _, cx| {
                             let pb = ed.playback_settings();
                             if pb.loop_end > pb.loop_start {
-                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = &mut ed.modal_dialog {
+                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                     *st = pb.loop_start;
                                     *et = pb.loop_end;
                                     cx.notify();
@@ -886,7 +907,7 @@ fn render_segment_body(
                     |(lbl, delta)| {
                         selectable_button(SharedString::from(format!("seg-s-{lbl}")), lbl, false, th).on_click(cx.listener(
                             move |ed, _, _, cx| {
-                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = &mut ed.modal_dialog {
+                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                     *st = (*st + delta).max(0);
                                     if *et <= *st {
                                         *et = *st + beat_ticks;
@@ -910,7 +931,7 @@ fn render_segment_body(
                     |(lbl, delta)| {
                         selectable_button(SharedString::from(format!("seg-e-{lbl}")), lbl, false, th).on_click(cx.listener(
                             move |ed, _, _, cx| {
-                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = &mut ed.modal_dialog {
+                                if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                     *et = (*et + delta).max(*st + 1);
                                     cx.notify();
                                 }
@@ -932,7 +953,7 @@ fn render_segment_body(
                 )
                 .justify_start()
                 .on_click(cx.listener(move |ed, _, _, cx| {
-                    if let Some(ModalDialog::Segment { selected_id: sel, .. }) = &mut ed.modal_dialog {
+                    if let Some(ModalDialog::Segment { selected_id: sel, .. }) = ed.interaction.modal_mut() {
                         *sel = id_str.clone();
                         cx.notify();
                     }
@@ -968,7 +989,7 @@ fn render_vibrato_body(
                     .child(readout),
             )
             .child(horizontal_slider_with_precision(entity.clone(), key, val, min, max, Some(def), precision, th, move |ed, v, _, cx| {
-                if let Some(d) = &mut ed.modal_dialog {
+                if let Some(d) = ed.interaction.modal_mut() {
                     setter(d, v);
                     cx.notify();
                 }
@@ -992,7 +1013,7 @@ fn render_vibrato_body(
                             preset.apply(&mut v);
                             if let Some(ModalDialog::VibratoShape {
                                 depth_cents: d, rate_hz: r, delay_percent: dl, fade_in_percent: fi, fade_out_percent: fo, phase_deg: ph, ..
-                            }) = &mut ed.modal_dialog
+                            }) = ed.interaction.modal_mut()
                             {
                                 *d = v.depth_cents as f64;
                                 *r = v.rate_millihertz as f64 / 1000.0;
@@ -1006,7 +1027,7 @@ fn render_vibrato_body(
                     )
                 }))
                 .child(selectable_button("vib-preset-off", "关闭颤音", depth_cents == 0.0, th).on_click(cx.listener(|ed, _, _, cx| {
-                    if let Some(ModalDialog::VibratoShape { depth_cents: d, .. }) = &mut ed.modal_dialog {
+                    if let Some(ModalDialog::VibratoShape { depth_cents: d, .. }) = ed.interaction.modal_mut() {
                         *d = 0.0;
                         cx.notify();
                     }
@@ -1061,7 +1082,7 @@ fn render_transform_body(
                 .gap(px(5.0))
                 .child(selectable_button("tf-invert", "上下反转 (-100%)", value_scale_percent == -100.0, th).on_click(cx.listener(
                     |ed, _, _, cx| {
-                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = &mut ed.modal_dialog {
+                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = -100.0;
                             cx.notify();
                         }
@@ -1069,7 +1090,7 @@ fn render_transform_body(
                 )))
                 .child(selectable_button("tf-half", "幅度减半 (50%)", value_scale_percent == 50.0, th).on_click(cx.listener(
                     |ed, _, _, cx| {
-                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = &mut ed.modal_dialog {
+                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = 50.0;
                             cx.notify();
                         }
@@ -1077,7 +1098,7 @@ fn render_transform_body(
                 )))
                 .child(selectable_button("tf-boost", "幅度增强 (150%)", value_scale_percent == 150.0, th).on_click(cx.listener(
                     |ed, _, _, cx| {
-                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = &mut ed.modal_dialog {
+                        if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = 150.0;
                             cx.notify();
                         }
@@ -1086,7 +1107,7 @@ fn render_transform_body(
                 .child(selectable_button("tf-reset", "重置为单位变换", false, th).on_click(cx.listener(|ed, _, _, cx| {
                     if let Some(ModalDialog::TransformPoints {
                         offset_ticks: ot, time_scale_percent: ts, value_offset: vo, value_scale_percent: vs, ..
-                    }) = &mut ed.modal_dialog
+                    }) = ed.interaction.modal_mut()
                     {
                         *ot = 0;
                         *ts = 100.0;
@@ -1105,7 +1126,7 @@ fn render_transform_body(
                 .child(format!("{offset_ticks:+} tick")),
         )
         .child(horizontal_slider_with_precision(entity.clone(), "tf-offset-ticks", offset_ticks as f64, -960.0, 960.0, Some(0.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
-            if let Some(ModalDialog::TransformPoints { offset_ticks, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::TransformPoints { offset_ticks, .. }) = ed.interaction.modal_mut() {
                 *offset_ticks = v.round() as i64;
                 cx.notify();
             }
@@ -1119,7 +1140,7 @@ fn render_transform_body(
                 .child(format!("{time_scale_percent:.0}%")),
         )
         .child(horizontal_slider_with_precision(entity.clone(), "tf-time-scale", time_scale_percent, 25.0, 200.0, Some(100.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
-            if let Some(ModalDialog::TransformPoints { time_scale_percent, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::TransformPoints { time_scale_percent, .. }) = ed.interaction.modal_mut() {
                 *time_scale_percent = v.round();
                 cx.notify();
             }
@@ -1133,7 +1154,7 @@ fn render_transform_body(
                 .child(format!("{value_offset:+.1}")),
         )
         .child(horizontal_slider_with_precision(entity.clone(), "tf-val-offset", value_offset, -100.0, 100.0, Some(0.0), SliderPrecision::Half, th, |ed, v, _, cx| {
-            if let Some(ModalDialog::TransformPoints { value_offset, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::TransformPoints { value_offset, .. }) = ed.interaction.modal_mut() {
                 *value_offset = (v * 2.0).round() / 2.0;
                 cx.notify();
             }
@@ -1147,7 +1168,7 @@ fn render_transform_body(
                 .child(format!("{value_scale_percent:.0}%")),
         )
         .child(horizontal_slider_with_precision(entity, "tf-val-scale", value_scale_percent, -200.0, 200.0, Some(100.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
-            if let Some(ModalDialog::TransformPoints { value_scale_percent, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::TransformPoints { value_scale_percent, .. }) = ed.interaction.modal_mut() {
                 *value_scale_percent = v.round();
                 cx.notify();
             }
@@ -1195,7 +1216,7 @@ fn render_clip_body(
                 .children([("-1小节", -bar), ("-1拍", -beat), ("+1拍", beat), ("+1小节", bar)].into_iter().map(|(lbl, d)| {
                     selectable_button(SharedString::from(format!("clip-st-{lbl}")), lbl, false, th).on_click(cx.listener(
                         move |ed, _, _, cx| {
-                            if let Some(ModalDialog::AudioClipEdit { start_tick: st, .. }) = &mut ed.modal_dialog {
+                            if let Some(ModalDialog::AudioClipEdit { start_tick: st, .. }) = ed.interaction.modal_mut() {
                                 *st = st.saturating_add(d).max(0);
                                 cx.notify();
                             }
@@ -1214,7 +1235,7 @@ fn render_clip_body(
                 .children([("-1.0s", -1.0), ("-0.1s", -0.1), ("+0.1s", 0.1), ("+1.0s", 1.0)].into_iter().map(|(lbl, d)| {
                     selectable_button(SharedString::from(format!("clip-off-{lbl}")), lbl, false, th).on_click(cx.listener(
                         move |ed, _, _, cx| {
-                            if let Some(ModalDialog::AudioClipEdit { offset_frames, sample_rate, .. }) = &mut ed.modal_dialog {
+                            if let Some(ModalDialog::AudioClipEdit { offset_frames, sample_rate, .. }) = ed.interaction.modal_mut() {
                                 *offset_frames = nudge_clip_frames(*offset_frames, d, *sample_rate);
                                 cx.notify();
                             }
@@ -1233,7 +1254,7 @@ fn render_clip_body(
                 .children([("-1.0s", -1.0), ("-0.1s", -0.1), ("+0.1s", 0.1), ("+1.0s", 1.0)].into_iter().map(|(lbl, d)| {
                     selectable_button(SharedString::from(format!("clip-dur-{lbl}")), lbl, false, th).on_click(cx.listener(
                         move |ed, _, _, cx| {
-                            if let Some(ModalDialog::AudioClipEdit { duration_frames, sample_rate, .. }) = &mut ed.modal_dialog {
+                            if let Some(ModalDialog::AudioClipEdit { duration_frames, sample_rate, .. }) = ed.interaction.modal_mut() {
                                 *duration_frames = nudge_clip_frames(*duration_frames, d, *sample_rate).max(1);
                                 cx.notify();
                             }
@@ -1250,7 +1271,7 @@ fn render_clip_body(
                 .child(format_gain_db(gain_db)),
         )
         .child(horizontal_slider(entity.clone(), "clip-modal-gain", gain_db, -48.0, 12.0, Some(0.0), th, |ed, v, _, cx| {
-            if let Some(ModalDialog::AudioClipEdit { gain_db, gain_changed, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::AudioClipEdit { gain_db, gain_changed, .. }) = ed.interaction.modal_mut() {
                 *gain_db = v;
                 *gain_changed = true;
                 cx.notify();
@@ -1265,19 +1286,19 @@ fn render_clip_body(
                 .child(format_pan_percent(pan_percent)),
         )
         .child(horizontal_slider(entity, "clip-modal-pan", pan_percent, -100.0, 100.0, Some(0.0), th, |ed, v, _, cx| {
-            if let Some(ModalDialog::AudioClipEdit { pan_percent, pan_changed, .. }) = &mut ed.modal_dialog {
+            if let Some(ModalDialog::AudioClipEdit { pan_percent, pan_changed, .. }) = ed.interaction.modal_mut() {
                 *pan_percent = v;
                 *pan_changed = true;
                 cx.notify();
             }
         }))
         .child({
-            let basis = modal_revision(ed);
+            let basis = modal_authority(ed);
             selectable_button("clip-modal-mute", if muted { "状态：已静音" } else { "状态：正常发声" }, muted, th)
                 .role(Role::Switch).authority(basis.clone())
-                .on_click(cx.listener(move |ed, event: &crate::proto_controls::Activation, _, cx| {
-                    if modal_revision(ed) != basis { return; }
-                    if let Some(ModalDialog::AudioClipEdit { muted: current, .. }) = &mut ed.modal_dialog {
+                .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
+                    if modal_authority(ed) != basis { return; }
+                    if let Some(ModalDialog::AudioClipEdit { muted: current, .. }) = ed.interaction.modal_mut() {
                         *current = event.selected();
                         cx.notify();
                     }
@@ -1363,13 +1384,13 @@ mod slider_precision_tests {
         }
     }
 
-    #[gpui::test]
+            #[gpui::test]
     fn native_modal_sliders_keep_quantized_previews_through_normal_and_fine_repaints(cx: &mut TestAppContext) {
         for case in CASES { for fine in [false, true] {
             let window = cx.open_window(size(px(760.0), px(780.0)), |window, cx| {
                 let editor = cx.new(|cx| {
                     let mut ed = Editor::for_native_test(verdant_domain::Project::new_empty(), window, cx);
-                    ed.modal_dialog = Some(match case.family {
+                    ed.interaction.set(ActiveInteraction::Modal(match case.family {
                         Family::Vibrato => ModalDialog::VibratoShape {
                             depth_cents: 35.0, rate_hz: 5.5, delay_percent: 35.0,
                             fade_in_percent: 15.0, fade_out_percent: 15.0,
@@ -1380,7 +1401,7 @@ mod slider_precision_tests {
                             time_scale_percent: 100.0, value_offset: 0.0,
                             value_scale_percent: 100.0, base: ed.revision(),
                         },
-                    });
+                    }));
                     ed
                 });
                 let changed = cx.observe(&editor, |_, _, cx| cx.notify());
@@ -1388,24 +1409,13 @@ mod slider_precision_tests {
             });
             window.update(cx, |_, window, _| window.activate_window()).unwrap();
             crate::native_test_support::frames(window, cx);
-            let (source, min, max, initial) = window.update(cx, |host, window, cx| {
-                let owners = verdant_continuous_control::native::gpui_native_owner::all_owners().into_iter()
-                    .filter(|owner| {
-                        let owner = owner.borrow();
-                        owner.window_id == Some(window.window_handle().window_id()) && owner.mounted
-                            && owner.declared_events.contains("valueCommit")
-                            && owner.props.get("revision").and_then(serde_json::Value::as_str)
-                                .and_then(|value| serde_json::from_str::<serde_json::Value>(value).ok())
-                                .is_some_and(|value| value.get("control").and_then(serde_json::Value::as_str) == Some(case.id))
-                    }).collect::<Vec<_>>();
-                assert_eq!(owners.len(), 1, "{} must render one actual compiled scalar", case.id);
-                let source = verdant_continuous_control::ContinuousControlHandle { owner: owners[0].clone() };
-                let (min, max) = { let owner = source.owner.borrow();
-                    (owner.props["min"].as_f64().unwrap(), owner.props["max"].as_f64().unwrap()) };
-                let initial = (case.read)(host.editor.read(cx).modal_dialog.as_ref().unwrap());
-                (source, min, max, initial)
+            let (bounds, min, max, initial) = window.update(cx, |host, window, cx| {
+                let (bounds, min, max, active, _) = crate::ui::scalar::test_scalar_info(window, case.id, cx)
+                    .unwrap_or_else(|| panic!("{} must render one native scalar", case.id));
+                assert!(!active);
+                let initial = (case.read)(host.editor.read(cx).interaction.modal().unwrap());
+                (bounds, min, max, initial)
             }).unwrap();
-            let bounds = source.owner.borrow().native_hitbox.as_ref().expect("painted dialog slider").bounds;
             assert!(bounds.size.width > px(12.0) && bounds.size.height > px(0.0));
             let start = point(bounds.origin.x + px((6.0 + (initial-min)/(max-min)
                 * (f64::from(bounds.size.width)-12.0)) as f32), bounds.center().y);
@@ -1418,7 +1428,9 @@ mod slider_precision_tests {
             let mut last = start;
             let mut expected = initial;
             for fraction in [0.4321, 0.7689] {
-                let bounds = source.owner.borrow().native_hitbox.as_ref().expect("same slider after repaint").bounds;
+                let (bounds, _, _, _, _) = window.update(cx, |_, window, cx| {
+                    crate::ui::scalar::test_scalar_info(window, case.id, cx).unwrap()
+                }).unwrap();
                 let width = f64::from(bounds.size.width) - 12.0;
                 last = point(bounds.origin.x + px((6.0 + fraction*width) as f32), bounds.center().y);
                 let candidate = min + (f64::from(last.x)-f64::from(bounds.origin.x)-6.0)/width*(max-min);
@@ -1430,14 +1442,12 @@ mod slider_precision_tests {
                         modifiers: gpui::Modifiers { shift: fine, ..Default::default() }, ..Default::default()
                     }), cx);
                 }).unwrap();
-                // Rebuild the complete production dialog from its accepted
-                // draft before the next physical sample reaches the source.
                 crate::native_test_support::frames(window, cx);
                 window.update(cx, |host, window, cx| {
                     let editor = host.editor.read(cx);
-                    assert_eq!(source.state("phase").unwrap(), serde_json::json!("dragging"), "{}, fine={fine}", case.id);
-                    assert_eq!((case.read)(editor.modal_dialog.as_ref().unwrap()), expected, "{}, fine={fine}", case.id);
-                    assert_eq!(source.state("value").unwrap().as_f64(), Some(expected));
+                    let (_, _, _, active, _) = crate::ui::scalar::test_scalar_info(window, case.id, cx).unwrap();
+                    assert!(active, "{}, fine={fine}", case.id);
+                    assert_eq!((case.read)(editor.interaction.modal().unwrap()), expected, "{}, fine={fine}", case.id);
                     assert_eq!(editor.revision().get(), 0, "dialog previews modify only the draft");
                     assert!(window.captured_hitbox().is_some());
                 }).unwrap();
@@ -1450,16 +1460,14 @@ mod slider_precision_tests {
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
-                assert_eq!((case.read)(host.editor.read(cx).modal_dialog.as_ref().unwrap()), expected);
-                assert_eq!(source.state("value").unwrap().as_f64(), Some(expected),
-                    "release must retain the accepted draft for the next interaction");
+                let (_, _, _, active, focused) = crate::ui::scalar::test_scalar_info(window, case.id, cx).unwrap();
+                assert!(!active);
+                assert!(focused, "the real pointer gesture focuses its scalar");
+                assert_eq!((case.read)(host.editor.read(cx).interaction.modal().unwrap()), expected);
                 assert_ne!(expected, initial, "the completed gesture must change this draft");
                 assert_eq!(host.editor.read(cx).revision().get(), 0, "Apply remains the project transaction boundary");
                 assert!(window.captured_hitbox().is_none());
-                assert!(source.take_failures().is_empty());
             }).unwrap();
-            assert_eq!(source.state("focused").unwrap(), serde_json::json!(true), "the real pointer gesture focuses its scalar");
             let quantum = 1.0/case.units;
             let fine_step = (((max-min)/1000.0*case.units).round()/case.units).max(quantum);
             let step = (((max-min)/100.0*case.units).round()/case.units).max(quantum);
@@ -1470,29 +1478,18 @@ mod slider_precision_tests {
                 crate::native_test_support::frames(window, cx);
                 window.update(cx, |host, _, cx| {
                     let editor = host.editor.read(cx);
-                    assert_eq!((case.read)(editor.modal_dialog.as_ref().unwrap()), expected, "{} Shift+Right", case.id);
+                    assert_eq!((case.read)(editor.interaction.modal().unwrap()), expected, "{} Shift+Right", case.id);
                     assert!(expected > before, "each fine key must advance by a representable increment");
-                    assert_eq!(source.state("value").unwrap().as_f64(), Some(expected));
                     assert_eq!(editor.revision().get(), 0);
                 }).unwrap();
             }
             expected = ((expected+step)*case.units).round()/case.units;
-            cx.update_window(window.into(), |_, window, cx| {
-                use verdant_continuous_control::native::gpui_native_owner::{dispatch_accessibility_action, drive_owners};
-                // The bridge reports default prevention, not acceptance.
-                // This authored action proposes the value without requesting
-                // prevention; the draft/source assertions below prove delivery.
-                assert!(!dispatch_accessibility_action(&source.owner, "increment", None));
-                drive_owners(window, cx);
-            }).unwrap();
+            cx.simulate_keystrokes(window.into(), "right");
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, _, cx| {
                 let editor = host.editor.read(cx);
-                assert_eq!((case.read)(editor.modal_dialog.as_ref().unwrap()), expected, "{} assistive Increment", case.id);
-                assert_eq!(source.state("value").unwrap().as_f64(), Some(expected));
-                assert_eq!(source.state("phase").unwrap(), serde_json::json!("idle"));
+                assert_eq!((case.read)(editor.interaction.modal().unwrap()), expected, "{} Right", case.id);
                 assert_eq!(editor.revision().get(), 0);
-                assert!(source.take_failures().is_empty());
             }).unwrap();
         } }
     }

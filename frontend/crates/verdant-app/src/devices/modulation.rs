@@ -1,26 +1,26 @@
 //! Shared typed modulation routing. Native parameter indices remain the saved ABI.
 use super::*;
-use gpui::Render;
+use crate::commands::{AppCommand, ParamWrite};
+use crate::ui::UiAuthority;
 
 #[derive(Clone)]
 pub(super) struct SourceDrag {
     key: InsertKey, generation: u64, source: usize,
-    authority: String,
-    lease: Rc<std::cell::RefCell<Option<crate::proto_drag::Lease>>>,
+    authority: UiAuthority,
+    lease: Rc<std::cell::RefCell<Option<crate::ui::drag::DragLease>>>,
 }
-struct DragLabel { label: String, theme: Theme, lease: Option<crate::proto_drag::Lease>, app: gpui::AsyncApp }
-impl Drop for DragLabel { fn drop(&mut self) { if let Some(lease)=self.lease.take() { lease.end(&self.app); } } }
-impl Render for DragLabel {
+struct DragLabel { label: String, theme: Theme, lease: Option<crate::ui::drag::DragLease> }
+impl Drop for DragLabel { fn drop(&mut self) { if let Some(lease)=self.lease.take() { lease.end(); } } }
+impl gpui::Render for DragLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().px(gpui::rems(12./16.)).py(gpui::rems(8./16.)).rounded(gpui::rems(8./16.)).bg(self.theme.control_pressed).text_color(self.theme.text).child(self.label.clone())
     }
 }
-fn source_authority(ed:&Editor,target:&Target)->String {
-    format!("{}:{}:{}:{}",ed.project().project_id,ed.document_generation,ed.revision(),target.key.0)
+fn source_authority(ed:&Editor,target:&Target)->UiAuthority {
+    UiAuthority::for_editor(ed).with_scope(format!("mod:{}", target.key.0))
 }
-pub(super) fn accept_source_drop(source:&SourceDrag,window:&mut Window,cx:&mut gpui::App)->bool {
-    let lease=source.lease.borrow().clone();
-    lease.is_some_and(|lease|lease.accept(window,cx))
+pub(super) fn accept_source_drop(source:&SourceDrag, _window:&mut Window, _cx:&mut gpui::App)->bool {
+    source.lease.borrow().as_ref().is_some_and(|lease| lease.is_current())
 }
 fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,label:&str,docked:bool)->gpui::AnyElement {
     let th=ed.theme;
@@ -32,8 +32,8 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
     let draw_editor=editor.downgrade();let choose_editor=editor.downgrade();
     let draw_target=target.clone();let choose_target=target.clone();
     let choose_authority=authority.clone();let draw_authority=authority.clone();
-    let disabled=ed.menu.is_some()||ed.text_prompt.is_some()||ed.modal_dialog.is_some()||ed.plugin_busy.contains(&key);
-    let control=crate::proto_drag::source(format!("{:?}-{key:?}-{source}-{docked}",editor.entity_id()),name,authority,disabled,
+    let disabled=ed.is_modal_active()||ed.plugin_busy.contains(&key);
+    let control=crate::ui::drag::source(format!("{:?}-{key:?}-{source}-{docked}",editor.entity_id()),name,authority,disabled,
         move |input| {
             let lease=Rc::new(std::cell::RefCell::new(None));
             let payload=SourceDrag{key,generation,source,authority:draw_authority.clone(),lease};
@@ -44,11 +44,11 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
                     let current=editor.upgrade().is_some_and(|entity| {
                         let ed=entity.read(cx);
                         source_authority(ed,&target)==payload.authority&&ed.device_target_matches(&target.track,target.slot,key)
-                            &&ed.menu.is_none()&&ed.text_prompt.is_none()&&ed.modal_dialog.is_none()
+                            && !ed.is_modal_active()
                     });
                     let lease=if current {input.begin(window,cx)}else{None};
                     *payload.lease.borrow_mut()=lease.clone();
-                    cx.new(|cx|DragLabel{label:caption.clone(),theme:th,lease,app:cx.to_async()})
+                    cx.new(|_|DragLabel{label:caption.clone(),theme:th,lease})
                 }).into_any_element()
         },move |anchor,window,cx| {
             let _=choose_editor.update(cx,|ed,cx| {
@@ -58,10 +58,10 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
                 let Some(slot)=(1..=8).find(|slot|param(&params,&format!("mod{slot}_source")).is_some_and(|d|d.value==0.))else{
                     ed.notice("8 个调制连线已用完，请先关闭一条连线");cx.notify();return;
                 };
-                use crate::editor::MenuAction as M;use crate::menu::MenuItem as I;
-                let items=available_targets(&effect,&params).into_iter().map(|(index,desc)|I::action(desc.name.clone(),M::SetDeviceParams{
+                use crate::menu::MenuItem as I;
+                let items=available_targets(&effect,&params).into_iter().map(|(index,desc)|I::action(desc.name.clone(),AppCommand::SetDeviceParams{
                     target:choose_target.track.clone(),slot:choose_target.slot,expected_key:Some(choose_target.key),
-                    values:vec![(format!("mod{slot}_source"),source as f64),(format!("mod{slot}_target"),index as f64),(format!("mod{slot}_amount"),25.)],
+                    values:vec![ParamWrite::new(format!("mod{slot}_source"),source as f64),ParamWrite::new(format!("mod{slot}_target"),index as f64),ParamWrite::new(format!("mod{slot}_amount"),25.)],
                 })).collect();
                 ed.show_dropdown(anchor,items,window,cx);
             });
@@ -71,7 +71,7 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
 pub(super) fn docked_sources(ed: &Editor, editor:&Entity<Editor>, target: &Target) -> gpui::AnyElement {
     if !workflow::read_workspace(ed, target).matrix_open { return div().into_any_element(); }
     let th = ed.theme;
-    crate::proto_scroll::viewport("native-modulation-sources", "调制来源", "horizontal").role(Role::Group).aria_label("拖动调制来源到参数")
+    crate::ui::scroll::viewport("native-modulation-sources", "调制来源", crate::ui::scroll::ScrollAxis::Horizontal).role(Role::Group).aria_label("拖动调制来源到参数")
         .w_full().min_w_0().h(px(42.)).flex_none()
         .bg(th.headerbar).border_b_1().border_color(th.shade)
         .child(div().h_full().flex().items_center().gap(px(6.)).px(px(16.)).children(
@@ -112,9 +112,9 @@ fn target_picker(ed: &Editor, target: &Target, effect: &str, params: &[ParamDesc
     let choices: Vec<_> = choices.into_iter().map(|(i, d)| (i, d.name.clone())).collect();
     let target = target.clone(); let id = id.to_string();
     dropdown_button(format!("mod-target-{}-{id}", target.slot).into(), label, ed.theme, suite::action_authority(ed, &target), move |_| {
-        use crate::editor::MenuAction as M; use crate::menu::MenuItem as I;
-        choices.iter().map(|(i, name)| I::action(name.clone(), M::SetDeviceParams { target: target.track.clone(), slot: target.slot,
-            expected_key: Some(target.key), values: vec![(id.clone(), *i as f64)] }).checked(*i == selected)).collect()
+        use crate::menu::MenuItem as I;
+        choices.iter().map(|(i, name)| I::action(name.clone(), AppCommand::SetDeviceParams { target: target.track.clone(), slot: target.slot,
+            expected_key: Some(target.key), values: vec![ParamWrite::new(id.clone(), *i as f64)] }).checked(*i == selected)).collect()
     }, cx).into_any_element()
 }
 
@@ -123,9 +123,9 @@ fn source_picker(ed: &Editor, target: &Target, params: &[ParamDesc], id: &str, c
     let label = dsp::MOD_SOURCE_LABELS.get(selected).unwrap_or(&"关闭").to_string();
     let target = target.clone(); let id = id.to_string();
     dropdown_button(format!("mod-source-choice-{}-{id}", target.slot).into(), label, ed.theme, suite::action_authority(ed, &target), move |_| {
-        use crate::editor::MenuAction as M; use crate::menu::MenuItem as I;
-        dsp::MOD_SOURCE_LABELS.iter().enumerate().map(|(i, label)| I::action(*label, M::SetDeviceParams {
-            target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![(id.clone(), i as f64)] }).checked(i == selected)).collect()
+        use crate::menu::MenuItem as I;
+        dsp::MOD_SOURCE_LABELS.iter().enumerate().map(|(i, label)| I::action(*label, AppCommand::SetDeviceParams {
+            target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![ParamWrite::new(id.clone(), i as f64)] }).checked(i == selected)).collect()
     }, cx).into_any_element()
 }
 

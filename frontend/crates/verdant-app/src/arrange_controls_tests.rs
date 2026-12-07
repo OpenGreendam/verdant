@@ -1,8 +1,9 @@
 //! Actual track header consumer: source list selection/context and nested action ownership.
 use super::*;
+use crate::commands::AppCommand;
+use crate::ui::collection::{CollectionHandle, test_collection_handle};
+use crate::ui::controls::test_all_action_bounds;
 use gpui::{AppContext, Render, TestAppContext, WindowHandle, size};
-use verdant_collection_control::{CollectionControlHandle, native::gpui_native_owner::{all_owners, resolved}};
-use crate::editor::WorkflowAction;
 use verdant_domain::{Note, ProjectStore, Track, parts::Parts};
 
 struct Harness { editor: Entity<Editor> }
@@ -11,12 +12,8 @@ impl Render for Harness {
         self.editor.update(cx, |editor, cx| track_headers(editor, cx).into_any_element())
     }
 }
-fn source(window: &Window) -> CollectionControlHandle {
-    let owner = all_owners().into_iter().find(|owner| {
-        let owner = owner.borrow(); owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-            && owner.modules.accessible_text.get("name").is_some_and(|value| resolved(value).text() == "编曲轨道")
-    }).expect("mounted actual track list");
-    CollectionControlHandle { owner }
+fn source(window: &Window, cx: &gpui::App) -> CollectionHandle {
+    test_collection_handle(window, "编曲轨道", cx).expect("mounted actual track list")
 }
 
 fn open_group_fixture(project: Project, cx: &mut TestAppContext) -> WindowHandle<Harness> {
@@ -92,8 +89,6 @@ fn lead_in_moves_linked_instances_and_loose_notes_in_one_undo_step(cx: &mut Test
 
 #[gpui::test]
 fn ungroup_shortcut_targets_only_the_active_track(cx: &mut TestAppContext) {
-    use crate::shortcuts::{WorkflowShortcut, dispatch};
-
     let mut project = Project::new_empty();
     project.tracks.push(Track::new("Harmony", "blue"));
     let first_track = project.tracks[0].id.clone();
@@ -110,21 +105,21 @@ fn ungroup_shortcut_targets_only_the_active_track(cx: &mut TestAppContext) {
     let window = open_group_fixture(project, cx);
     window.update(cx, |host, window, cx| host.editor.update(cx, |ed, cx| {
         let before = ed.revision();
-        ed.run_workflow(WorkflowAction::SelectPart(first.clone()), window, cx);
+        ed.run_command(AppCommand::SelectPart(first.clone()), window, cx);
         assert!(ed.select_track(first_track.clone(), cx));
         assert_eq!(ed.selected_part.as_deref(), Some(first.as_str()));
         assert!(ed.select_track(second_track.clone(), cx));
         assert!(ed.selected_part.is_none());
-        dispatch(ed, &WorkflowShortcut::DissolvePart, window, cx);
+        ed.run_command(AppCommand::DissolvePart, window, cx);
         assert_eq!(ed.revision(), before);
 
         ed.selected_part = Some(first.clone());
-        dispatch(ed, &WorkflowShortcut::DissolvePart, window, cx);
+        ed.run_command(AppCommand::DissolvePart, window, cx);
         assert_eq!(ed.revision(), before, "a stale cross-track target is rejected at dispatch");
         assert_eq!(Parts::load(ed.project()).unwrap(), parts);
 
-        ed.run_workflow(WorkflowAction::SelectPart(second.clone()), window, cx);
-        dispatch(ed, &WorkflowShortcut::DissolvePart, window, cx);
+        ed.run_command(AppCommand::SelectPart(second.clone()), window, cx);
+        ed.run_command(AppCommand::DissolvePart, window, cx);
         let dissolved = Parts::load(ed.project()).unwrap();
         assert_eq!(dissolved.instance(&first), parts.instance(&first));
         assert!(dissolved.instance(&second).is_none());
@@ -146,13 +141,10 @@ fn native_track_headers_own_nested_activation_arrow_selection_and_keyboard_conte
     window.update(cx, |_, window, _| window.activate_window()).unwrap(); crate::native_test_support::frames(window, cx);
     let original_color = window.update(cx, |host, _, cx| host.editor.read(cx).project().tracks[1].color.clone()).unwrap();
     window.update(cx, |_, window, cx| {
-        let mut colors = all_owners().into_iter().filter(|owner| {
-            let owner = owner.borrow(); owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-                && owner.modules.accessible_text.get("name").is_some_and(|value| resolved(value).text() == "切换轨道颜色")
-        }).collect::<Vec<_>>();
-        colors.sort_by(|a,b| a.borrow().bounds.unwrap().origin.y.partial_cmp(&b.borrow().bounds.unwrap().origin.y).unwrap());
+        let mut colors = test_all_action_bounds(window, "切换轨道颜色", cx);
+        colors.sort_by(|a, b| a.origin.y.partial_cmp(&b.origin.y).unwrap());
         assert_eq!(colors.len(), 2);
-        let position = colors[1].borrow().bounds.unwrap().center();
+        let position = colors[1].center();
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button:MouseButton::Left, ..Default::default() }), cx);
         window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position, button:MouseButton::Left, ..Default::default() }), cx);
     }).unwrap(); crate::native_test_support::frames(window, cx);
@@ -160,12 +152,12 @@ fn native_track_headers_own_nested_activation_arrow_selection_and_keyboard_conte
         let editor = host.editor.read(cx);
         assert_eq!(editor.session.track, editor.project().tracks[0].id, "child action must not also select its containing row");
         assert_ne!(editor.project().tracks[1].color, original_color);
-        source(window).call("focusSelf", vec![], window, cx).unwrap();
+        source(window, cx).focus_self(window, cx);
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "down"); crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
         let editor = host.editor.read(cx); assert_eq!(editor.session.track, editor.project().tracks[1].id);
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "shift-f10"); crate::native_test_support::frames(window, cx);
-    window.update(cx, |host, _, cx| assert!(host.editor.read(cx).menu.is_some(), "source context request reaches the admitted track command")).unwrap();
+    window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.menu().is_some(), "source context request reaches the admitted track command")).unwrap();
 }

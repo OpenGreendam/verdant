@@ -5,10 +5,11 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    BorderStyle, ClickEvent, Context, DispatchPhase, Entity, Global, HitboxBehavior, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Role, SharedString, Window, canvas,
-    div, fill, point, prelude::*, px, quad,
+    BorderStyle, Context, Entity, Global, HitboxBehavior, IntoElement, SharedString, Window,
+    canvas, div, fill, point, prelude::*, px, quad,
 };
+#[cfg(test)]
+use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_domain::automation::{
     AUTOMATION_KEY, AutomationDocument, AutomationLane, AutomationOwner, AutomationPoint,
     AutomationTarget, Interpolation,
@@ -16,10 +17,13 @@ use verdant_domain::automation::{
 use verdant_domain::{Command, CommandBatch, Revision, TrackId};
 
 use crate::arrange::HEADER_W;
-use crate::editor::{Editor, MenuAction};
+use crate::commands::AppCommand;
+use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::{Texts, b, flush_texts, polyline};
 use crate::theme::with_alpha;
+use crate::ui::controls::{Activation, action};
+use crate::ui::gesture_surface::{self, PointerPhase, SurfaceOperation};
 use crate::ui_controls::{format_gain_db, format_pan_percent, selectable_button};
 
 pub const AUTO_LANE_H: f64 = 74.0;
@@ -164,7 +168,7 @@ fn owns_automation_drag(editor: &Entity<Editor>, target: &AutomationTarget, cx: 
         .is_some_and(|drag| drag.editor == editor.entity_id() && &drag.target == target)
 }
 
-fn cancel_automation_drag(editor: &Entity<Editor>, target: &AutomationTarget, window: &mut Window, cx: &mut gpui::App) {
+fn cancel_automation_drag(editor: &Entity<Editor>, target: &AutomationTarget, _window: &mut Window, cx: &mut gpui::App) {
     if !owns_automation_drag(editor, target, cx) { return; }
     cx.global_mut::<AutoPointDragState>().drag = None;
 
@@ -225,7 +229,7 @@ pub fn automation_header(
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    crate::proto_controls::action(SharedString::from(format!("auto-target-{id_key}")), "切换自动化目标参数")
+                    action(SharedString::from(format!("auto-target-{id_key}")), "切换自动化目标参数")
                         .flex_1()
                         .h(px(22.0))
                         .px(px(6.0))
@@ -239,7 +243,7 @@ pub fn automation_header(
                         .text_xs()
                         .child(div().truncate().child(format!("自动化 · {label}")))
                         .child("▾")
-                        .on_click(cx.listener(move |ed, ev: &crate::proto_controls::Activation, window, cx| {
+                        .on_click(cx.listener(move |ed, ev: &Activation, window, cx| {
                             show_automation_target_picker(ed, pick_owner.clone(), ev.position(), window, cx);
                             cx.stop_propagation();
                         })),
@@ -297,14 +301,14 @@ fn show_automation_target_picker(
     if let Some(tid) = owner_track {
         items.push(MenuItem::action(
             "轨道音量 (dB)",
-            MenuAction::SelectAutomationTarget {
+            AppCommand::SelectAutomationTarget {
                 track: Some(tid.clone()),
                 target: AutomationTarget::TrackGain { track_id: tid.clone() },
             },
         ));
         items.push(MenuItem::action(
             "轨道声像 (%)",
-            MenuAction::SelectAutomationTarget {
+            AppCommand::SelectAutomationTarget {
                 track: Some(tid.clone()),
                 target: AutomationTarget::TrackPan { track_id: tid.clone() },
             },
@@ -320,7 +324,7 @@ fn show_automation_target_picker(
                     for p in params {
                         items.push(MenuItem::action(
                             format!("{} [{:.1}..{:.1}]", p.name, p.min, p.max),
-                            MenuAction::SelectAutomationTarget {
+                            AppCommand::SelectAutomationTarget {
                                 track: Some(tid.clone()),
                                 target: AutomationTarget::PluginParameter {
                                     owner: AutomationOwner::Track { track_id: tid.clone() },
@@ -336,11 +340,11 @@ fn show_automation_target_picker(
     } else {
         items.push(MenuItem::action(
             "主总线音量 (dB)",
-            MenuAction::SelectAutomationTarget { track: None, target: AutomationTarget::MasterGain },
+            AppCommand::SelectAutomationTarget { track: None, target: AutomationTarget::MasterGain },
         ));
         items.push(MenuItem::action(
             "主总线声像 (%)",
-            MenuAction::SelectAutomationTarget { track: None, target: AutomationTarget::MasterPan },
+            AppCommand::SelectAutomationTarget { track: None, target: AutomationTarget::MasterPan },
         ));
     }
     ed.show_menu(anchor, items, window, cx);
@@ -349,13 +353,13 @@ fn show_automation_target_picker(
 /// Renders the right-hand interactive graphical automation curve aligned with `ed.arrange`.
 pub fn automation_curve_canvas(editor: Entity<Editor>, target: AutomationTarget) -> impl IntoElement {
     let draw=editor.clone(); let cancel=editor.clone(); let cancel_target=target.clone();
-    crate::proto_editor_surface::surface(editor,format!("automation-{target:?}"),"自动化控制点",0.0,
+    gesture_surface::surface(editor,format!("automation-{target:?}"),"自动化控制点",0.0,
         move |input| native_automation_curve(draw.clone(),target.clone(),input).into_any_element(),
         move |_,window,cx| cancel_automation_drag(&cancel,&cancel_target,window,cx))
 }
 
 fn native_automation_curve(editor: Entity<Editor>, target: AutomationTarget,
-    input: crate::proto_editor_surface::Input) -> impl IntoElement {
+    input: gesture_surface::Input) -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
@@ -472,8 +476,7 @@ fn native_automation_curve(editor: Entity<Editor>, target: AutomationTarget,
             flush_texts(window, cx, bounds, texts);
 
             let (e,t,policy)=(editor.clone(),target.clone(),input.clone());
-            crate::proto_editor_surface::install_pointer_input(&input,bounds,&hitbox,window,move |event,window,cx| {
-                use crate::proto_editor_surface::PointerPhase;
+            gesture_surface::install_pointer_input(&input,bounds,&hitbox,window,move |event,window,cx| {
                 match event.phase {
                     PointerPhase::Begin|PointerPhase::Context => {
                         e.update(cx,|ed,cx| {
@@ -483,32 +486,32 @@ fn native_automation_curve(editor: Entity<Editor>, target: AutomationTarget,
                             let hit=doc.lane(&t).and_then(|lane|lane.points.iter().find(|pt|
                                 (vp.tick_to_x(pt.tick as f64)-event.x).abs()<=7.0 &&
                                 (value_to_y(pt.value,range,height)-event.y).abs()<=8.0).cloned());
-                            let Some(intent)=policy.intent(ed,"pointGesture",vec!["automation".into(),hit.is_some().into(),
-                                (event.phase==PointerPhase::Context).into(),(event.clicks as u64).into(),event.modifiers.alt.into()],window,cx) else{return false;};
-                            if intent.kind=="point-menu" {
+                            let Some(intent)=policy.point_gesture(ed,"automation",hit.is_some(),
+                                event.phase==PointerPhase::Context,event.clicks,event.modifiers.alt) else{return false;};
+                            if intent.operation==SurfaceOperation::PointMenu {
                                 if let Some(point)=hit {
                                     let interpolation=if point.interpolation==Interpolation::Step { Interpolation::Linear } else { Interpolation::Step };
                                     ed.show_menu(event.position,vec![
                                         MenuItem::action(if interpolation==Interpolation::Linear { "切换为线性插值 (Linear)" } else { "切换为阶梯保持 (Step)" },
-                                            MenuAction::AutomationPointInterp { target:t.clone(),tick:point.tick,interpolation }),
-                                        MenuItem::separator(),MenuItem::action("删除此控制点",MenuAction::DeleteAutomationPoint { target:t.clone(),tick:point.tick })],window,cx);
+                                            AppCommand::AutomationPointInterp { target:t.clone(),tick:point.tick,interpolation }),
+                                        MenuItem::separator(),MenuItem::action("删除此控制点",AppCommand::DeleteAutomationPoint { target:t.clone(),tick:point.tick })],window,cx);
                                 }
                                 return false;
                             }
                             if cx.global::<AutoPointDragState>().drag.is_some() { return false; }
                             let raw_tick=vp.x_to_tick(event.x).max(0.0);
                             let tick=if intent.snap { ed.session.snap.snap(raw_tick).max(0) } else { raw_tick.round() as i64 };
-                            let drag=if intent.kind=="move-automation" {
+                            let drag=if intent.operation==SurfaceOperation::MoveAutomation {
                                 let Some(point)=hit else{return false;};
                                 AutoPointDrag { editor:e.entity_id(),target:t.clone(),base:ed.revision(),original_tick:Some(point.tick),tick:point.tick,value:point.value,interpolation:point.interpolation }
-                            } else if intent.kind=="create-automation" {
+                            } else if intent.operation==SurfaceOperation::CreateAutomation {
                                 AutoPointDrag { editor:e.entity_id(),target:t.clone(),base:ed.revision(),original_tick:None,tick,value:y_to_value(event.y,range,height,&t),interpolation:Interpolation::Linear }
                             } else {return false;};
                             cx.global_mut::<AutoPointDragState>().drag=Some(drag);cx.notify();true
                         })
                     }
                     PointerPhase::Sample => {
-                        let intent=e.update(cx,|ed,cx|policy.motion(ed,event.x,event.y,event.modifiers,window,cx));
+                        let intent=e.update(cx,|ed,_|policy.motion(ed,event.x,event.y,event.modifiers));
                         if let Some(intent)=intent { sample_automation_drag(&e,&t,event.position,bounds,intent.snap,cx); }
                         true
                     }

@@ -159,6 +159,7 @@ impl NoteIndex {
 
 /// Read-only snapshot used by callers that want a cheap membership set for
 /// previews (e.g. the rubber-band's current hits).
+#[allow(dead_code)]
 pub type NoteSet = HashSet<NoteId>;
 
 #[cfg(test)]

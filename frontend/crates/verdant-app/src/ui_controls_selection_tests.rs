@@ -1,19 +1,16 @@
 use super::*;
 use gpui::{AppContext, Render, Subscription, TestAppContext, size};
-use verdant_action_control::{ActionControlHandle, native::gpui_native_owner::{
-    all_owners, resolved, replace_props, dispatch_accessibility_action, drive_owners,
-}};
 
-struct Harness { editor: Entity<Editor>, cmd: Cmd, arg: Arg, surface: u8, _changed: Subscription }
+struct Harness { editor: Entity<Editor>, cmd: AppCommand, surface: u8, _changed: Subscription }
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let cmd = self.cmd; let arg = self.arg.clone(); let surface = self.surface;
+        let cmd = self.cmd.clone();
+        let surface = self.surface;
         self.editor.update(cx, |ed, cx| {
-            // A mode's active styling is intentionally not Boolean authority.
             let button = match surface {
-                1 => flat_command_button(ed, cmd, arg, "Source selectable command", "source-flat-command", true, cx),
+                1 => flat_command_button(ed, cmd, "Source selectable command", "source-flat-command", true, cx),
                 2 => crate::view::switch_row(ed, cmd, "source-switch-row", "Source selectable command", None, true, cx),
-                _ => selectable_command_button(ed, cmd, arg, "Source selectable command", "source-selectable-command", true, cx),
+                _ => selectable_command_button(ed, cmd, "Source selectable command", "source-selectable-command", true, cx),
             };
             button.w(px(240.)).h(px(40.)).into_any_element()
         })
@@ -38,37 +35,39 @@ fn fixture(family: u8, cx: &mut TestAppContext) -> gpui::WindowHandle<Harness> {
             ed.show_f0 = false;
             ed.prefs_dirty = false;
         });
-        let (cmd, arg) = match family {
-            0 => (Cmd::ToggleMute, Arg::Track(track)),
-            1 => (Cmd::ToggleSolo, Arg::Track(track)),
-            2 => (Cmd::ToggleTrackAutomation, Arg::Track(track)),
-            3 => (Cmd::ToggleMasterMute, Arg::None),
-            4 => (Cmd::ToggleMasterAutomation, Arg::None),
-            5 => (Cmd::TogglePhonemeApproximation, Arg::Note(note_id)),
-            10 => (Cmd::ToggleLoop, Arg::None),
-            11 => (Cmd::ToggleMetronome, Arg::None),
-            12 => (Cmd::TogglePhonemeLane, Arg::None),
-            13 => (Cmd::ToggleTempoLane, Arg::None),
-            14 => (Cmd::ToggleOtherTracks, Arg::None),
-            15 => (Cmd::ToggleF0Overlay, Arg::None),
-            16 => (Cmd::TogglePhonemeTiming, Arg::None),
-            17 => (Cmd::ToggleOutputTransients, Arg::None),
-            _ => (Cmd::SetToolPencil, Arg::None),
+        let cmd = match family {
+            0 => AppCommand::MuteTrack(Some(track)),
+            1 => AppCommand::SoloTrack(Some(track)),
+            2 => AppCommand::ToggleTrackAutomation(track),
+            3 => AppCommand::ToggleMasterMute,
+            4 => AppCommand::ToggleMasterAutomation,
+            5 => AppCommand::TogglePhonemeApproximation(note_id),
+            10 => AppCommand::ToggleLoop,
+            11 => AppCommand::ToggleMetronome,
+            12 => AppCommand::TogglePhonemeLane,
+            13 => AppCommand::ToggleTempoLane,
+            14 => AppCommand::ToggleOtherTracks,
+            15 => AppCommand::ToggleF0Overlay,
+            16 => AppCommand::TogglePhonemeTiming,
+            17 => AppCommand::ToggleOutputTransients,
+            _ => AppCommand::SetTool(crate::editor::Tool::Pencil),
         };
         let surface = if family == 16 || family == 17 { 2 } else if family >= 10 { 1 } else { 0 };
         let changed = cx.observe(&editor, |_, _, cx| cx.notify());
-        Harness { editor, cmd, arg, surface, _changed: changed }
+        Harness { editor, cmd, surface, _changed: changed }
     })
 }
 
-fn source(window: &Window) -> ActionControlHandle {
-    let owner = all_owners().into_iter().find(|owner| {
-        let owner = owner.borrow();
-        owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-            && owner.modules.accessible_text.get("name")
-                .is_some_and(|name| resolved(name).text() == "Source selectable command")
-    }).expect("selectable command uses generated ActionControl");
-    ActionControlHandle { owner }
+fn click_source(window: &mut Window, cx: &mut App) {
+    let bounds = crate::ui::controls::test_action_bounds(window, "Source selectable command", cx)
+        .expect("mounted source command action");
+    let pos = bounds.center();
+    window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+    }), cx);
+    window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+    }), cx);
 }
 
 #[gpui::test]
@@ -78,36 +77,21 @@ fn boolean_commands_consume_source_selection_once_and_reject_stale_document_even
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), Some(false));
-            let source = source(window);
-            let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(true);
-            replace_props(&source.owner, props); drive_owners(window, cx);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
-        }).unwrap();
-        crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), Some(false),
-                "family {family} accepts source false rather than toggling accepted false");
-            assert_eq!(host.editor.read(cx).revision().get(), 0);
-            let source = source(window);
-            let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(false);
-            replace_props(&source.owner, props); drive_owners(window, cx);
-            dispatch_accessibility_action(&source.owner, "activate", None);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+            assert_eq!(host.editor.read(cx).source_command_selection(&host.cmd), Some(false));
+            click_source(window, cx);
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         let revision = window.update(cx, |host, window, cx| {
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), Some(true));
+            assert_eq!(host.editor.read(cx).source_command_selection(&host.cmd), Some(true));
             let revision = host.editor.read(cx).revision().get();
             assert_eq!(revision, if family == 2 || family == 4 { 0 } else { 1 });
-            let source = source(window);
             host.editor.update(cx, |ed, _| ed.document_generation += 1);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+            click_source(window, cx);
             revision
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, cx| {
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), Some(true));
+            assert_eq!(host.editor.read(cx).source_command_selection(&host.cmd), Some(true));
             assert_eq!(host.editor.read(cx).revision().get(), revision);
         }).unwrap();
         window.update(cx, |_, window, _| window.remove_window()).unwrap(); cx.run_until_parked();
@@ -121,9 +105,9 @@ fn an_active_mode_button_remains_a_command_when_source_selection_is_false(cx: &m
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), None);
+            assert_eq!(host.editor.read(cx).source_command_selection(&host.cmd), None);
             assert_eq!(host.editor.read(cx).tool, crate::editor::Tool::Pointer);
-            dispatch_accessibility_action(&source(window).owner, "activate", None); drive_owners(window, cx);
+            click_source(window, cx);
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, cx| {
@@ -141,32 +125,15 @@ fn flat_controls_and_synthesis_switch_rows_preserve_proposals_and_ui_authority(c
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
-            // The first native frame records window bounds in preferences.
-            // Establish a clean baseline after that observer, before the input.
             host.editor.update(cx, |ed, _| ed.prefs_dirty = false);
-            assert_eq!(host.editor.read(cx).source_command_selection(host.cmd, &host.arg), Some(false));
-            let source = source(window);
-            let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(true);
-            replace_props(&source.owner, props); drive_owners(window, cx);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
-        }).unwrap();
-        crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
-            let ed = host.editor.read(cx);
-            assert_eq!(ed.source_command_selection(host.cmd, &host.arg), Some(false), "family {family} accepts source false");
-            assert_eq!(ed.revision().get(), 0);
-            assert!(!ed.prefs_dirty, "family {family}: a no-op must not dirty layout preferences");
-            let source = source(window);
-            let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(false);
-            replace_props(&source.owner, props); drive_owners(window, cx);
-            dispatch_accessibility_action(&source.owner, "activate", None);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+            assert_eq!(host.editor.read(cx).source_command_selection(&host.cmd), Some(false));
+            click_source(window, cx);
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         let persisted = matches!(family, 10 | 11 | 16 | 17);
         window.update(cx, |host, window, cx| {
             let ed = host.editor.read(cx);
-            assert_eq!(ed.source_command_selection(host.cmd, &host.arg), Some(true));
+            assert_eq!(ed.source_command_selection(&host.cmd), Some(true));
             assert_eq!(ed.revision().get(), if persisted { 1 } else { 0 });
             if family == 10 {
                 let settings = ed.playback_settings();
@@ -184,18 +151,13 @@ fn flat_controls_and_synthesis_switch_rows_preserve_proposals_and_ui_authority(c
             if family == 17 {
                 assert_eq!(ed.project().render_preferences.output_transients, Some(verdant_domain::OutputTransientsSettings::phoneme_output_envelope_v1()));
             }
-            let source = source(window);
-            // A UI-only change has no document revision. The captured accepted
-            // value must still retire this queued proposal before redraw.
-            host.editor.update(cx, |ed, cx| ed.accept_source_command_selection(host.cmd, &host.arg, false, cx));
-            let mut props = source.owner.borrow().props.clone(); props["selected"] = serde_json::json!(false);
-            replace_props(&source.owner, props); drive_owners(window, cx);
-            dispatch_accessibility_action(&source.owner, "activate", None); drive_owners(window, cx);
+            host.editor.update(cx, |ed, cx| ed.accept_source_command_selection(&host.cmd, false, cx));
+            click_source(window, cx);
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, cx| {
             let ed = host.editor.read(cx);
-            assert_eq!(ed.source_command_selection(host.cmd, &host.arg), Some(false), "family {family} rejects a retired accepted value");
+            assert_eq!(ed.source_command_selection(&host.cmd), Some(false), "family {family} rejects a retired accepted value");
             assert_eq!(ed.revision().get(), if persisted { 2 } else { 0 });
         }).unwrap();
         window.update(cx, |_, window, _| window.remove_window()).unwrap(); cx.run_until_parked();

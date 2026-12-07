@@ -4,8 +4,8 @@
 //! pre-utterance overhang, and lets users drag phoneme boundaries directly in context.
 
 use gpui::{
-    BorderStyle, Bounds, CursorStyle, DispatchPhase, Entity, Global, Hitbox, HitboxBehavior,
-    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Window,
+    BorderStyle, Bounds, CursorStyle, Entity, Global, Hitbox, HitboxBehavior,
+    IntoElement, Pixels, Window,
     canvas, fill, point, prelude::*, px, quad,
 };
 use verdant_domain::{NoteId, Revision, TrackId};
@@ -32,6 +32,7 @@ struct TimelinePhonemeDrag {
     pointer: PointerId,
     boundary: usize,
     note_start_seconds: f64,
+    #[allow(dead_code)]
     total_seconds: f64,
     position_seconds: f64,
     lower_seconds: f64,
@@ -54,16 +55,28 @@ pub fn short_phoneme_label(raw: &str) -> &str {
     raw.split(" → ").next().unwrap_or(raw).trim()
 }
 
-pub fn timeline_phoneme_lane(editor:Entity<Editor>)->impl IntoElement {
-    let draw=editor.clone();let cancel=editor.clone();
-    crate::proto_editor_surface::surface(editor,"timeline-phonemes","时间线音素边界",0.0,
-        move |input|native_timeline_phonemes(draw.clone(),input).into_any_element(),
-        move |_,window,cx| {
-            let owned=cx.try_global::<TimelinePhonemeDragState>().and_then(|s|s.drag.as_ref()).is_some_and(|d|d.editor==cancel.entity_id());
-            if owned { cx.global_mut::<TimelinePhonemeDragState>().drag=None;cancel.update(cx,|_,cx|cx.notify()); }
-        })
+pub fn timeline_phoneme_lane(editor: Entity<Editor>) -> impl IntoElement {
+    let draw = editor.clone();
+    let cancel = editor.clone();
+    crate::ui::gesture_surface::surface(
+        editor,
+        "timeline-phonemes",
+        "时间线音素边界",
+        0.0,
+        move |input| native_timeline_phonemes(draw.clone(), input).into_any_element(),
+        move |_, _window, cx| {
+            let owned = cx
+                .try_global::<TimelinePhonemeDragState>()
+                .and_then(|s| s.drag.as_ref())
+                .is_some_and(|d| d.editor == cancel.entity_id());
+            if owned {
+                cx.global_mut::<TimelinePhonemeDragState>().drag = None;
+                cancel.update(cx, |_, cx| cx.notify());
+            }
+        },
+    )
 }
-fn native_timeline_phonemes(editor:Entity<Editor>,input:crate::proto_editor_surface::Input)->impl IntoElement {
+fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_surface::Input) -> impl IntoElement {
     canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, cx| {
@@ -309,11 +322,11 @@ fn native_timeline_phonemes(editor:Entity<Editor>,input:crate::proto_editor_surf
 }
 
 fn install_timeline_phoneme_input(editor:&Entity<Editor>,bounds:Bounds<Pixels>,hitbox:&Hitbox,
-    input:&crate::proto_editor_surface::Input,window:&mut Window) {
+    input:&crate::ui::gesture_surface::Input,window:&mut Window) {
     let editor=editor.clone();
     let policy=input.clone();
-    crate::proto_editor_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
-        use crate::proto_editor_surface::PointerPhase;
+    crate::ui::gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,_window,cx| {
+        use crate::ui::gesture_surface::{PointerPhase, SelectionPolicy, SurfaceOperation};
         let local_x=event.x;
         match event.phase {
             PointerPhase::Begin => {
@@ -373,16 +386,17 @@ fn install_timeline_phoneme_input(editor:&Entity<Editor>,bounds:Bounds<Pixels>,h
         };
 
         if let Some((maybe_drag, maybe_note)) = hit {
-            let intent=editor.update(cx,|ed,cx|policy.intent(ed,"phonemeGesture",vec![maybe_drag.is_some().into(),
-                maybe_note.is_some().into(),maybe_drag.is_some().into()],window,cx));
-            let Some(intent)=intent else{return false;};
+            let intent = editor.update(cx, |ed, _| {
+                policy.phoneme_gesture(ed, maybe_drag.is_some(), maybe_note.is_some(), maybe_drag.is_some())
+            });
+            let Some(intent) = intent else { return false; };
             editor.update(cx, |ed, cx| {
-                if intent.selection=="replace" && let Some(nid) = maybe_note {
+                if intent.selection == SelectionPolicy::Replace && let Some(nid) = maybe_note {
                     ed.session.selection = [nid].into();
                 }
                 cx.notify();
             });
-            if intent.kind=="phoneme-drag" && let Some(drag) = maybe_drag {
+            if intent.operation == SurfaceOperation::PhonemeDrag && let Some(drag) = maybe_drag {
                 cx.global_mut::<TimelinePhonemeDragState>().drag = Some(drag);
                 return true;
             }

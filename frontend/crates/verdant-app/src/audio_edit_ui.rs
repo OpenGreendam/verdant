@@ -7,7 +7,8 @@ use verdant_domain::{Revision,TrackId};
 use verdant_media::{AudioClip,FadeShape};
 use verdant_service::audio_edit::{AudioClipboard,AudioClipProperties,AudioClipRef,AudioEdit,AudioEditPlan};
 use verdant_session::PointerId;
-use crate::editor::{Editor,MenuAction,WorkflowAction};
+use crate::commands::AppCommand;
+use crate::editor::Editor;
 use super::{IntegrationAction,IntegrationPrompt};
 
 #[derive(Clone,Debug)]
@@ -19,7 +20,7 @@ pub struct AudioEditUiState {
     pub selected:BTreeSet<AudioClipRef>,pub range:Option<AudioRange>,pub range_tool:bool,
     pub range_drag:Option<RangeDrag>,pub clipboard:Option<AudioClipboard>,pub busy:bool,
 }
-#[derive(Clone,Copy,Debug)]
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub enum AudioUiAction {
     Menu,SelectTool,RangeTool,Range,Split,SplitRange,TrimRange,Join,Duplicate,
     Copy,Cut,Paste,Delete,RippleDelete,SelectAll,Rename,Gain,Pan,Fades,Speed,TrimSource,Slip,
@@ -32,7 +33,7 @@ pub enum AudioPrompt {
     Normalize(Vec<AudioClipRef>),Range,
 }
 fn item(label:impl Into<SharedString>,action:AudioUiAction)->crate::menu::MenuItem{
-    crate::menu::MenuItem::action(label,MenuAction::Workflow(WorkflowAction::Integration(IntegrationAction::AudioEdit(action))))
+    crate::menu::MenuItem::action(label,AppCommand::Integration(IntegrationAction::AudioEdit(action)))
 }
 pub fn toolbar(ed:&Editor,cx:&mut Context<Editor>)->impl IntoElement{
     let th=ed.theme;
@@ -51,13 +52,13 @@ pub fn toolbar(ed:&Editor,cx:&mut Context<Editor>)->impl IntoElement{
             ("范围","拖动选择时间与轨道范围",AudioUiAction::RangeTool,ed.integrations.audio_edit.range_tool),
             ("分割","在播放头或选区边界切分",AudioUiAction::Split,false),
             ("音频片段 ▾","剪切、淡化、变速与合并",AudioUiAction::Menu,false),
-        ].into_iter().map(|(label,description,action,selected)|crate::proto_controls::action(SharedString::from(format!("audio-tool-{label}")),description)
-            .authority(format!("{}:{}:{}",ed.project().project_id,ed.document_generation,ed.revision()))
+        ].into_iter().map(|(label,description,action,selected)|crate::ui::controls::action(SharedString::from(format!("audio-tool-{label}")),description)
+            .authority(crate::ui::UiAuthority::for_editor(ed))
             .when(matches!(action,AudioUiAction::SelectTool|AudioUiAction::RangeTool),|button|button.aria_selected(selected))
             .h(px(26.0)).px(px(9.0)).flex().items_center().rounded(px(6.0)).cursor_pointer()
             .bg(if selected{th.control}else{th.surface}).hover(move|style|style.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
             .child(label).on_click(cx.listener(move|ed,_,window,cx|{
-                crate::proto_editor_surface::focus_commands("audio",window,cx);if let Err(error)=ed.run_audio_ui(action,window,cx){ed.notice(error);cx.notify();}
+                crate::ui::gesture_surface::focus_commands("audio",window,cx);if let Err(error)=ed.run_audio_ui(action,window,cx){ed.notice(error);cx.notify();}
             }))))
         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(th.text_secondary).child(detail))
 }
@@ -72,7 +73,7 @@ pub fn source_command(ed:&mut Editor,command:&str,window:&mut Window,cx:&mut Con
         "join"=>AudioUiAction::Join,
         "range-tool"=>AudioUiAction::RangeTool,
         "select-tool"=>AudioUiAction::SelectTool,
-        "clear-range"=>{ed.integrations.audio_edit.range=None;ed.integrations.audio_edit.range_drag=None;ed.arrange_drag=None;AudioUiAction::SelectTool},
+        "clear-range"=>{ed.integrations.audio_edit.range=None;ed.integrations.audio_edit.range_drag=None;ed.interaction.clear_drag();AudioUiAction::SelectTool},
         _=>return,
     };
     if let Err(error)=ed.run_audio_ui(action,window,cx){ed.notice(error);cx.notify();}

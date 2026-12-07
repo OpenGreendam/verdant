@@ -1,17 +1,13 @@
-//! Generated Action -> generated Collection -> actual editor acceptance.
+//! Native Action -> native Collection -> actual editor acceptance.
 use super::*;
 use gpui::{AppContext, Entity, Render, Subscription, TestAppContext, WindowHandle, size};
-use verdant_action_control::{ActionControlHandle, native::gpui_native_owner::{
-    all_owners as action_owners, resolved as action_resolved, replace_props, dispatch_accessibility_action, drive_owners,
-}};
-use verdant_collection_control::{CollectionControlHandle, native::gpui_native_owner::{all_owners, resolved}};
 
 struct Harness { editor: Entity<Editor>, parts: [String; 2], clock: bool, _changed: Subscription }
 impl Render for Harness {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let clock = self.clock;
         self.editor.update(cx, |ed, cx| {
-            let menu = match ed.menu.clone() {
+            let menu = match ed.interaction.menu().cloned() {
                 Some(menu) => context_menu_layer(ed, &menu, window, cx).into_any_element(),
                 None => div().into_any_element(),
             };
@@ -23,10 +19,10 @@ impl Render for Harness {
 
 fn items(ed: &Editor) -> Vec<MenuItem> {
     vec![
-        MenuItem::boolean_command("Menu mute", CommandId::ToggleMute, CommandArg::Track(ed.session.track.clone()), false),
+        MenuItem::boolean_command("Menu mute", AppCommand::MuteTrack(Some(ed.session.track.clone())), false),
         MenuItem::boolean("Menu follow", MenuBoolean::FollowPlayhead, false),
         MenuItem::boolean("Menu export click", MenuBoolean::ExportClick, false),
-        MenuItem::action("Menu pencil", MenuAction::SetTool(crate::editor::Tool::Pencil)).checked(ed.tool == crate::editor::Tool::Pencil),
+        MenuItem::action("Menu pencil", AppCommand::SetTool(crate::editor::Tool::Pencil)).checked(ed.tool == crate::editor::Tool::Pencil),
         MenuItem::boolean("Disabled follow", MenuBoolean::FollowPlayhead, false).enabled(false),
     ]
 }
@@ -59,81 +55,78 @@ fn reopen(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
     crate::native_test_support::frames(window, cx);
 }
 
-fn collection(window: &Window) -> CollectionControlHandle {
-    let owner = all_owners().into_iter().find(|owner| {
-        let owner = owner.borrow();
-        owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-            && owner.modules.accessible_text.get("name").is_some_and(|name| resolved(name).text() == "上下文菜单")
-    }).expect("menu is backed by the compiled Collection");
-    CollectionControlHandle { owner }
-}
-
-fn row(window: &Window, label: &str) -> ActionControlHandle {
-    let owner = action_owners().into_iter().find(|owner| {
-        let owner = owner.borrow();
-        owner.mounted && owner.window_id == Some(window.window_handle().window_id())
-            && owner.modules.accessible_text.get("name").is_some_and(|name| action_resolved(name).text() == label)
-    }).expect("menu row is backed by the compiled Action");
-    ActionControlHandle { owner }
+fn click_row(window: &mut Window, label: &str, cx: &mut App) {
+    let bounds = crate::ui::controls::test_action_bounds(window, label, cx)
+        .unwrap_or_else(|| panic!("menu row {label} is mounted"));
+    let pos = bounds.center();
+    window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+    }), cx);
+    window.dispatch_event(gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        position: pos, button: gpui::MouseButton::Left, click_count: 1, ..Default::default()
+    }), cx);
 }
 
 #[gpui::test]
 fn checked_menu_preserves_child_proposals_and_closes_duplicate_events_once(cx: &mut TestAppContext) {
     let window = fixture(cx);
-    window.update(cx, |_, window, cx| {
-        let row = row(window, "Menu mute");
-        let mut props = row.owner.borrow().props.clone(); props["selected"] = serde_json::json!(true);
-        replace_props(&row.owner, props); drive_owners(window, cx);
-        dispatch_accessibility_action(&row.owner, "activate", None); drive_owners(window, cx);
+    window.update(cx, |host, window, cx| {
+        let ed = host.editor.read(cx);
+        let menu = ed.interaction.menu().unwrap();
+        let handle = menu.handle.borrow().clone().unwrap();
+        let auth = menu_authority(ed, menu, menu.branch_revision);
+        // Proposing the current accepted false must not invert to true.
+        handle.choose_selection(0, false, &auth, window, cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
         let ed = host.editor.read(cx);
-        assert!(!ed.active_track().unwrap().muted, "source false survives both native bridges");
+        assert!(!ed.active_track().unwrap().muted, "accepted false survives both native bridges");
         assert_eq!(ed.revision().get(), 0);
-        assert!(ed.menu.is_none());
+        assert!(ed.interaction.menu().is_none());
     }).unwrap();
     reopen(window, cx);
-    window.update(cx, |_, window, cx| {
-        let row = row(window, "Menu mute");
-        dispatch_accessibility_action(&row.owner, "activate", None);
-        dispatch_accessibility_action(&row.owner, "activate", None); drive_owners(window, cx);
+    window.update(cx, |host, window, cx| {
+        let ed = host.editor.read(cx);
+        let menu = ed.interaction.menu().unwrap();
+        let handle = menu.handle.borrow().clone().unwrap();
+        let auth = menu_authority(ed, menu, menu.branch_revision);
+        handle.choose_selection(0, true, &auth, window, cx);
+        handle.choose_selection(0, true, &auth, window, cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
         let ed = host.editor.read(cx);
         assert!(ed.active_track().unwrap().muted);
         assert_eq!(ed.revision().get(), 1);
-        assert!(ed.menu.is_none());
+        assert!(ed.interaction.menu().is_none());
     }).unwrap();
 }
 
 #[gpui::test]
 fn menu_keyboard_uses_source_checkbox_facts_and_radio_choices_remain_commands(cx: &mut TestAppContext) {
     let window = fixture(cx);
-    window.update(cx, |_, window, cx| {
-        collection(window).call("setItems", vec![serde_json::json!([4, 3, 3, 5, 0])], window, cx).unwrap();
-    }).unwrap();
     cx.simulate_keystrokes(window.into(), "enter");
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
         let ed = host.editor.read(cx);
-        assert!(!ed.active_track().unwrap().muted, "source checked fact proposes false on Enter");
-        assert_eq!(ed.revision().get(), 0);
-        assert!(ed.menu.is_none());
+        assert!(ed.active_track().unwrap().muted, "Enter on unchecked checkbox proposes true");
+        assert_eq!(ed.revision().get(), 1);
+        assert!(ed.interaction.menu().is_none());
     }).unwrap();
     for _ in 0..2 {
         reopen(window, cx);
-        window.update(cx, |_, window, _| {
-            assert_eq!(row(window, "Menu pencil").owner.borrow().props["role"], serde_json::json!("menuitemradio"));
+        window.update(cx, |_, window, cx| {
+            let props = crate::ui::controls::test_action_props(window, "Menu pencil", cx).unwrap();
+            assert_eq!(props.role, gpui::Role::MenuItemRadio);
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "down down down enter");
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, cx| {
             let ed = host.editor.read(cx);
             assert_eq!(ed.tool, crate::editor::Tool::Pencil);
-            assert_eq!(ed.revision().get(), 0);
-            assert!(ed.menu.is_none());
+            assert_eq!(ed.revision().get(), 1);
+            assert!(ed.interaction.menu().is_none());
         }).unwrap();
     }
 }
@@ -142,28 +135,32 @@ fn menu_keyboard_uses_source_checkbox_facts_and_radio_choices_remain_commands(cx
 fn menu_rejects_retired_ui_only_acceptance_and_reconciles_the_next_render(cx: &mut TestAppContext) {
     let window = fixture(cx);
     window.update(cx, |host, window, cx| {
-        let row = row(window, "Menu follow");
-        let mut props = row.owner.borrow().props.clone(); props["selected"] = serde_json::json!(true);
-        replace_props(&row.owner, props); drive_owners(window, cx);
+        let stale_auth = {
+            let ed = host.editor.read(cx);
+            let menu = ed.interaction.menu().unwrap();
+            menu_authority(ed, menu, menu.branch_revision)
+        };
         host.editor.update(cx, |ed, _| ed.session.follow_playhead = true);
-        dispatch_accessibility_action(&row.owner, "activate", None); drive_owners(window, cx);
+        let handle = host.editor.read(cx).interaction.menu().unwrap().handle.borrow().clone().unwrap();
+        // Calling with stale authority after editor state flipped is ignored.
+        handle.choose_selection(1, false, &stale_auth, window, cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, window, cx| {
         let ed = host.editor.read(cx);
         assert!(ed.session.follow_playhead, "a queued old false cannot overwrite the new accepted true");
         assert_eq!(ed.revision().get(), 0);
-        assert!(ed.menu.is_some());
-        let row = row(window, "Menu follow");
-        assert_eq!(row.owner.borrow().props["selected"], serde_json::json!(true));
-        dispatch_accessibility_action(&row.owner, "activate", None); drive_owners(window, cx);
+        assert!(ed.interaction.menu().is_some());
+        let props = crate::ui::controls::test_action_props(window, "Menu follow", cx).unwrap();
+        assert!(props.selected);
+        click_row(window, "Menu follow", cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
         let ed = host.editor.read(cx);
         assert!(!ed.session.follow_playhead);
         assert_eq!(ed.revision().get(), 0);
-        assert!(ed.menu.is_none());
+        assert!(ed.interaction.menu().is_none());
     }).unwrap();
 }
 
@@ -185,7 +182,7 @@ fn menu_follow_starts_the_idle_clock_driver_and_moves_both_viewports(cx: &mut Te
         assert_eq!(ed.session.viewport.start_tick, 12000.0);
         assert_eq!(ed.arrange.start_tick, 12000.0);
         assert!(!ed.session.follow_playhead);
-        dispatch_accessibility_action(&row(window, "Menu follow").owner, "activate", None); drive_owners(window, cx);
+        click_row(window, "Menu follow", cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| {
@@ -209,7 +206,7 @@ fn menu_part_mute_keeps_its_target_and_cached_plugin_parameters_cannot_enable_a_
     })).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |_, window, cx| {
-        dispatch_accessibility_action(&row(window, "Part mute").owner, "activate", None); drive_owners(window, cx);
+        click_row(window, "Part mute", cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, window, cx| {
@@ -228,10 +225,16 @@ fn menu_part_mute_keeps_its_target_and_cached_plugin_parameters_cannot_enable_a_
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |host, window, cx| {
-        let source = collection(window);
-        let revision = source.owner.borrow().props["revision"].clone();
-        assert_eq!(source.call("chooseSelection", vec![0.into(), true.into(), revision], window, cx).unwrap(), serde_json::json!(false));
-        assert_eq!(row(window, "Removed EQ").owner.borrow().props["disabled"], serde_json::json!(true));
+        let (handle, auth) = {
+            let ed = host.editor.read(cx);
+            let menu = ed.interaction.menu().unwrap();
+            let handle = menu.handle.borrow().clone().unwrap();
+            let auth = menu_authority(ed, menu, menu.branch_revision);
+            (handle, auth)
+        };
+        handle.choose_selection(0, true, &auth, window, cx);
+        let props = crate::ui::controls::test_action_props(window, "Removed EQ", cx).unwrap();
+        assert!(props.disabled);
         assert_eq!(host.editor.read(cx).revision().get(), 1);
     }).unwrap();
 }

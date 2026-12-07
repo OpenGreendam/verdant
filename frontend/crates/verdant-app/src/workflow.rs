@@ -1,23 +1,9 @@
 //! Ordinary editor intents share the document reducer and durable journal.
 use super::*;
-use verdant_domain::editing::{self, Interpolation};
+use verdant_domain::editing;
 use verdant_domain::parts::Parts;
 use verdant_session::{PointerId, TextEditState};
 
-#[derive(Clone, Debug)]
-pub enum WorkflowAction {
-    New, Recent, Recovery, Revert, OpenRecent(PathBuf),
-    RenameTrack(TrackId), MoveTrack(TrackId,isize), DuplicateTrack(TrackId),
-    EditTempo(i64), DeleteTempo(i64), EditMeter(i64), DeleteMeter(i64),
-    Split(i64), Join, Quantize, CloseGaps, RemoveOverlaps, MuteNotes,
-    BatchLyrics(bool), ShiftLyrics(bool), ContinueSyllable,
-    VibratoShape, SelectPoints, ClearPoints, TransformPoints, Interpolation(Interpolation),
-    CreatePart, SelectPart(String), RenamePart, MovePart, TrimPart, SplitPart(i64), JoinPart, DissolvePart,
-    DuplicatePart(bool), UnlinkPart, MutePart, DeletePart,
-    GoToBar, CreatePartAt(TrackId,i64),
-    RepeatSelection, ToggleLoop, LoopStart(i64), LoopEnd(i64), ToggleMetronome, CountIn(u32), ToggleExportClick,
-    ExportSettings, ExportSetting(crate::export::ExportSetting), Integration(super::integrations::IntegrationAction),
-}
 #[derive(Clone, Debug)]
 pub enum PromptPurpose {
     Integration(super::integrations::IntegrationPrompt),
@@ -26,12 +12,28 @@ pub enum PromptPurpose {
     Tempo(i64),
     Meter(i64),
     GoToBar,
+    #[allow(dead_code)]
     Vibrato,
     Points(TrackId),
     RenamePart(String),
     MovePart(String),
     TrimPart(String),
-    NumericValue(crate::generated::controls::NumericId, crate::generated::controls::CommandArg),
+    NumericValue(crate::commands::NumericId, crate::commands::CommandArg),
+}
+
+pub(crate) enum PartOp {
+    Create,
+    Select(String),
+    Rename,
+    Move,
+    Trim,
+    Split(i64),
+    Join,
+    Dissolve,
+    Duplicate(bool),
+    Unlink,
+    Mute,
+    Delete,
 }
 #[derive(Clone, Debug)]
 pub struct TextPrompt { pub instance:String, pub title:String, pub purpose:PromptPurpose, pub state:TextEditState, pub base:Revision }
@@ -78,6 +80,7 @@ mod loop_click_tests;
 
 /// Apply at the offline export boundary, independently of the live click
 /// switch. Count-in remains a transport overlay and is never exported.
+#[cfg(test)]
 pub(crate) fn export_click(timeline:&mut Timeline,project:&Project,tempo:&TempoMap,rate:u32,end_tick:i64)->Result<(),String>{
     let settings:PlaybackSettings=project.extensions.get("transport").map(|value|serde_json::from_value(value.clone())).transpose().map_err(|e|format!("播放设置无效：{e}"))?.unwrap_or_default();
     timeline.metronome=if settings.export_click{Some(metronome(project,tempo,rate,end_tick)?)}else{None};
@@ -85,21 +88,49 @@ pub(crate) fn export_click(timeline:&mut Timeline,project:&Project,tempo:&TempoM
 }
 
 impl Editor {
-    pub fn text_state(&self)->Option<&TextEditState>{self.text_prompt.as_ref().map(|p|&p.state).or_else(||self.lyric.as_ref().map(|l|&l.state))}
-    pub fn text_state_mut(&mut self)->Option<&mut TextEditState>{if let Some(p)=&mut self.text_prompt{Some(&mut p.state)}else{self.lyric.as_mut().map(|l|&mut l.state)}}
-    pub fn prompt_text(&mut self,title:impl Into<String>,purpose:PromptPurpose,current:&str,window:&mut Window,cx:&mut Context<Self>){
-        self.end_lyric(true,None,window,cx);if self.lyric.is_some(){return;}self.cancel_edits(verdant_session::CancelReason::Escape,window,cx);
-        self.text_prompt=Some(TextPrompt{instance:NoteId::generate().to_string(),title:title.into(),purpose,state:TextEditState::new(current),base:self.revision()});window.focus(&self.focus_lyric,cx);cx.notify();
+    #[allow(dead_code)]
+    pub fn text_state(&self) -> Option<&TextEditState> {
+        self.interaction
+            .text_prompt()
+            .map(|p| &p.state)
+            .or_else(|| self.interaction.lyric().map(|l| &l.state))
     }
+
+    #[allow(dead_code)]
+    pub fn text_state_mut(&mut self) -> Option<&mut TextEditState> {
+        match &mut self.interaction {
+            ActiveInteraction::TextPrompt(p) => Some(&mut p.state),
+            ActiveInteraction::Lyric(l) => Some(&mut l.state),
+            _ => None,
+        }
+    }
+
+    pub fn prompt_text(&mut self, title: impl Into<String>, purpose: PromptPurpose, current: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.end_lyric(true, None, window, cx);
+        if self.interaction.lyric().is_some() {
+            return;
+        }
+        self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
+        self.interaction = ActiveInteraction::TextPrompt(TextPrompt {
+            instance: NoteId::generate().to_string(),
+            title: title.into(),
+            purpose,
+            state: TextEditState::new(current),
+            base: self.revision(),
+        });
+        window.focus(&self.focus_lyric, cx);
+        cx.notify();
+    }
+
     pub fn prompt_numeric_value(
         &mut self,
-        id: crate::generated::controls::NumericId,
-        arg: crate::generated::controls::CommandArg,
+        id: crate::commands::NumericId,
+        arg: crate::commands::CommandArg,
         current: f64,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let spec = crate::generated::controls::numeric(id);
+        let spec = crate::commands::numeric(id);
         let label = crate::ui_controls::numeric_label_zh(id);
         self.prompt_text(
             format!("输入 {label} ({} .. {} {})", spec.min, spec.max, spec.unit),
@@ -109,16 +140,37 @@ impl Editor {
             cx,
         );
     }
-    pub fn finish_prompt(&mut self,confirm:bool,window:&mut Window,cx:&mut Context<Self>){
-        let Some(prompt)=self.text_prompt.take()else{return;};
-        if !confirm{window.focus(&self.focus_roll,cx);cx.notify();return;}
-        if prompt.state.is_composing(){self.text_prompt=Some(prompt);return;}
+
+    pub fn finish_prompt(&mut self, confirm: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(prompt) = self.interaction.take_text_prompt() else {
+            return;
+        };
+        if !confirm {
+            window.focus(&self.focus_roll, cx);
+            cx.notify();
+            return;
+        }
+        if prompt.state.is_composing() {
+            self.interaction = ActiveInteraction::TextPrompt(prompt);
+            return;
+        }
         // The singer prompt supplies the frozen export, with live document
         // side effects separately checked after the file is written.
-        let frozen_export=matches!(&prompt.purpose,PromptPurpose::Integration(super::integrations::IntegrationPrompt::VsqxExportSinger(_)));
-        if prompt.base!=self.revision()&&!frozen_export{self.notice("工程已改变，请重新打开编辑窗口");window.focus(&self.focus_roll,cx);cx.notify();return;}
-        let result=self.apply_prompt(&prompt,cx);
-        if let Err(error)=result{self.notice(error);self.text_prompt=Some(prompt);}else{window.focus(&self.focus_roll,cx);}cx.notify();
+        let frozen_export = matches!(&prompt.purpose, PromptPurpose::Integration(super::integrations::IntegrationPrompt::VsqxExportSinger(_)));
+        if prompt.base != self.revision() && !frozen_export {
+            self.notice("工程已改变，请重新打开编辑窗口");
+            window.focus(&self.focus_roll, cx);
+            cx.notify();
+            return;
+        }
+        let result = self.apply_prompt(&prompt, cx);
+        if let Err(error) = result {
+            self.notice(error);
+            self.interaction = ActiveInteraction::TextPrompt(prompt);
+        } else {
+            window.focus(&self.focus_roll, cx);
+        }
+        cx.notify();
     }
     fn apply_prompt(&mut self,prompt:&TextPrompt,cx:&mut Context<Self>)->Result<(),String>{
         let text=prompt.state.text.trim();
@@ -141,9 +193,9 @@ impl Editor {
             PromptPurpose::MovePart(id)=>{let v=parse_values(text,1)?;self.edit_part(id,"移动音符组",cx,|p|{p.start_tick=v[0].round()as i64;Ok(())})?;}
             PromptPurpose::TrimPart(id)=>{let v=parse_values(text,2)?;self.edit_part(id,"裁剪音符组",cx,|p|{p.source_offset_tick=v[0].round()as i64;p.duration_tick=v[1].round()as i64;Ok(())})?;}
             PromptPurpose::NumericValue(id, arg) => {
-                use crate::generated::controls::{NumericPhase, NumericTarget};
+                use crate::commands::{NumericPhase, NumericTarget};
                 let v = parse_values(text, 1)?[0];
-                let spec = crate::generated::controls::numeric(*id);
+                let spec = crate::commands::numeric(*id);
                 if !(spec.min..=spec.max).contains(&v) {
                     return Err(format!("数值须在 {} 到 {} {} 之间", spec.min, spec.max, spec.unit));
                 }
@@ -160,41 +212,149 @@ impl Editor {
         if settings.loop_start<0||settings.loop_end<0||(settings.looping&&settings.loop_end<=settings.loop_start)||settings.count_in_bars>8{self.notice("循环范围须为非负且终点晚于起点；预备拍为 0–8 小节");cx.notify();return;}
         self.commit(self.revision(),CommandBatch::single(label,Command::SetProjectExtension{key:"transport".into(),value:Some(serde_json::to_value(settings).expect("transport settings"))}),cx);
     }
-    pub fn run_workflow(&mut self,action:WorkflowAction,window:&mut Window,cx:&mut Context<Self>){
-        use WorkflowAction as A;
-        let result:Result<(),String>=(||{
-            match action{
-                A::New=>self.new_document(window,cx)?,A::Recent=>self.recent_menu(false,window,cx),A::Recovery=>self.recent_menu(true,window,cx),A::Revert=>self.revert_document(window,cx)?,A::OpenRecent(path)=>self.open_project_path(path,window,cx),
-                A::RenameTrack(id)=>{let name=self.project().track(&id).ok_or("轨道已不存在")?.name.clone();self.prompt_text("轨道名称",PromptPurpose::RenameTrack(id),&name,window,cx);}
-                A::MoveTrack(id,direction)=>{let index=self.track_index(&id).ok_or("轨道已不存在")?;let destination=(index as isize+direction).clamp(0,self.project().tracks.len()as isize-1)as usize;self.commit(self.revision(),CommandBatch::single("调整轨道顺序",Command::MoveTrack{track:id,index:destination}),cx);}
-                A::DuplicateTrack(id)=>self.duplicate_track(&id,cx)?,
-                A::EditTempo(tick)=>{let bpm=self.tempo().bpm_at(tick);self.prompt_text(format!("tick {tick} 的速度（BPM）"),PromptPurpose::Tempo(tick),&format!("{bpm}"),window,cx);}
-                A::DeleteTempo(tick)=>{self.commit(self.revision(),CommandBatch::single("删除速度事件",Command::SetTempoEvent{tick,micro_bpm:None}),cx);}
-                A::EditMeter(tick)=>{let m=self.meter();let signature=m.signature_at(tick);self.prompt_text(format!("tick {tick} 的拍号（例如 3/4）"),PromptPurpose::Meter(tick),&format!("{}/{}",signature.numerator,signature.denominator),window,cx);}
-                A::DeleteMeter(tick)=>{self.commit(self.revision(),CommandBatch::single("删除拍号事件",Command::SetTimeSignatureEvent{tick,numerator:None,denominator:4}),cx);}
-                A::Split(tick)=>{let(batch,ids)=editing::split(self.project(),&self.session.track,&self.session.selection_in_order(self.project()),tick)?;if self.commit(self.revision(),batch,cx){self.session.selection=ids.into_iter().collect();}}
-                A::Join=>{let(batch,id)=editing::join(self.project(),&self.session.track,&self.session.selection_in_order(self.project()))?;if self.commit(self.revision(),batch,cx){self.session.selection=[id].into();}}
-                A::Quantize=>{let batch=editing::quantize(self.project(),&self.session.track,&self.session.selection_in_order(self.project()),self.session.snap.grid_ticks)?;self.commit(self.revision(),batch,cx);}
-                A::CloseGaps|A::RemoveOverlaps=>{let batch=editing::cleanup(self.project(),&self.session.track,&self.session.selection_in_order(self.project()),self.session.snap.grid_ticks,matches!(action,A::RemoveOverlaps))?;self.commit(self.revision(),batch,cx);}
-                A::MuteNotes=>{let mut notes=self.selected_notes();let muted=notes.iter().any(|n|!n.is_muted());for n in &mut notes{n.set_muted(muted);}self.replace_selected_notes(if muted{"静音音符"}else{"取消音符静音"},notes,cx);}
-                A::BatchLyrics(character)=>self.prompt_text(if character{"逐字填入歌词；空格和标点分隔，读音注释保留"}else{"歌词按空格和标点分配；用 + 延续前一音节"},PromptPurpose::Lyrics(character),"",window,cx),
-                A::ShiftLyrics(right)=>self.shift_lyrics(right,cx)?,A::ContinueSyllable=>self.continue_syllable(cx)?,
-                A::VibratoShape=>{self.open_vibrato_dialog(window,cx);}
-                A::SelectPoints=>{self.point_selection=self.selected_notes().iter().flat_map(|n|self.param.point_samples(n).into_iter().map(|(id,_,_)|(n.id.clone(),id))).collect();cx.notify();}
-                A::ClearPoints=>{self.point_selection.clear();cx.notify();}
-                A::TransformPoints=>self.open_transform_points_dialog(window,cx),
-                A::Interpolation(mode)=>{let mut notes=self.selected_notes();for n in &mut notes{n.curves.set_interpolation(self.param.short(),mode);}self.replace_selected_notes("曲线插值",notes,cx);}
-                A::CreatePartAt(track,tick)=>crate::arrange::create_part_at(self,&track,tick as f64,window,cx),
-                A::GoToBar=>self.prompt_text("跳转到小节（从 1 开始）",PromptPurpose::GoToBar,"",window,cx),
-                A::CreatePart=>{let mut parts=Parts::load(self.project())?;let name=parts.next_name("音符组");let id=parts.create(self.project(),&self.session.track,&self.session.selection_in_order(self.project()),name)?;if self.commit(self.revision(),CommandBatch::single("创建声部音符组",parts.command()),cx){self.selected_part=Some(id);}}
-                A::SelectPart(id)=>{let parts=Parts::load(self.project())?;let p=parts.instance(&id).ok_or("音符组已不存在")?;if !self.select_track(p.track.clone(),cx){return Err("先完成当前歌词编辑".into());}self.session.selection=p.bindings.values().filter(|id|self.project().track(&p.track).is_some_and(|t|t.note(id).is_some())).cloned().collect();self.selected_part=Some(id);self.sync_index();cx.notify();}
-                A::RenamePart|A::MovePart|A::TrimPart=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let p=Parts::load(self.project())?.instance(&id).cloned().ok_or("音符组已不存在")?;let(title,purpose,current)=match action{A::RenamePart=>("音符组名称",PromptPurpose::RenamePart(id),p.name),A::MovePart=>("音符组开始 tick",PromptPurpose::MovePart(id),p.start_tick.to_string()),_=>("源偏移 tick、音符组长度 tick",PromptPurpose::TrimPart(id),format!("{}, {}",p.source_offset_tick,p.duration_tick))};self.prompt_text(title,purpose,&current,window,cx);}
-                A::DuplicatePart(linked)=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let mut parts=Parts::load(self.project())?;let p=parts.instance(&id).ok_or("音符组已不存在")?;let at=p.start_tick+p.duration_tick;let id=parts.duplicate(&id,at,linked)?;if self.commit(self.revision(),CommandBatch::single(if linked{"链接重复音符组"}else{"独立复制音符组"},parts.command()),cx){self.selected_part=Some(id);}}
-                A::UnlinkPart=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let mut parts=Parts::load(self.project())?;parts.unlink(&id)?;self.commit(self.revision(),CommandBatch::single("取消音符组链接",parts.command()),cx);}
-                A::SplitPart(tick)=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let mut parts=Parts::load(self.project())?;parts.split(&id,tick)?;self.commit(self.revision(),CommandBatch::single("分割音符组",parts.command()),cx);}
-                A::JoinPart=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let mut parts=Parts::load(self.project())?;let p=parts.instance(&id).ok_or("音符组已不存在")?;let next=parts.instances.iter().find(|n|n.id!=id&&n.track==p.track&&n.start_tick==p.start_tick+p.duration_tick).map(|p|p.id.clone()).ok_or("右侧没有相邻音符组")?;parts.join(&id,&next)?;self.commit(self.revision(),CommandBatch::single("连接音符组",parts.command()),cx);}
-                A::MutePart=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;self.edit_part(&id,"音符组静音",cx,|p|{p.muted=!p.muted;Ok(())})?;}
-                A::DissolvePart => {
+    pub(crate) fn run_split(&mut self, tick: i64, cx: &mut Context<Self>) {
+        match editing::split(self.project(), &self.session.track, &self.session.selection_in_order(self.project()), tick) {
+            Ok((batch, ids)) => {
+                if self.commit(self.revision(), batch, cx) {
+                    self.session.selection = ids.into_iter().collect();
+                }
+            }
+            Err(error) => {
+                self.notice(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn run_join(&mut self, cx: &mut Context<Self>) {
+        match editing::join(self.project(), &self.session.track, &self.session.selection_in_order(self.project())) {
+            Ok((batch, id)) => {
+                if self.commit(self.revision(), batch, cx) {
+                    self.session.selection = [id].into();
+                }
+            }
+            Err(error) => {
+                self.notice(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn run_quantize(&mut self, cx: &mut Context<Self>) {
+        match editing::quantize(self.project(), &self.session.track, &self.session.selection_in_order(self.project()), self.session.snap.grid_ticks) {
+            Ok(batch) => {
+                self.commit(self.revision(), batch, cx);
+            }
+            Err(error) => {
+                self.notice(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn run_cleanup(&mut self, remove_overlaps: bool, cx: &mut Context<Self>) {
+        match editing::cleanup(self.project(), &self.session.track, &self.session.selection_in_order(self.project()), self.session.snap.grid_ticks, remove_overlaps) {
+            Ok(batch) => {
+                self.commit(self.revision(), batch, cx);
+            }
+            Err(error) => {
+                self.notice(error);
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn run_mute_notes(&mut self, cx: &mut Context<Self>) {
+        let mut notes = self.selected_notes();
+        let muted = notes.iter().any(|n| !n.is_muted());
+        for n in &mut notes {
+            n.set_muted(muted);
+        }
+        self.replace_selected_notes(if muted { "静音音符" } else { "取消音符静音" }, notes, cx);
+    }
+
+    pub(crate) fn run_repeat_selection(&mut self, cx: &mut Context<Self>) {
+        let notes = self.selected_notes();
+        let Some(start) = notes.iter().map(|n| n.start_tick).min() else {
+            self.notice("先选择音符");
+            cx.notify();
+            return;
+        };
+        let end = notes.iter().map(|n| n.end_tick()).max().expect("selection");
+        self.edit_playback("循环选择范围", cx, |s| {
+            s.loop_start = start;
+            s.loop_end = end;
+            s.looping = true;
+        });
+    }
+
+    pub(crate) fn run_part_op(&mut self, op: PartOp, window: &mut Window, cx: &mut Context<Self>) {
+        let result: Result<(), String> = (|| {
+            match op {
+                PartOp::Create => {
+                    let mut parts = Parts::load(self.project())?;
+                    let name = parts.next_name("音符组");
+                    let id = parts.create(self.project(), &self.session.track, &self.session.selection_in_order(self.project()), name)?;
+                    if self.commit(self.revision(), CommandBatch::single("创建声部音符组", parts.command()), cx) {
+                        self.selected_part = Some(id);
+                    }
+                }
+                PartOp::Select(id) => {
+                    let parts = Parts::load(self.project())?;
+                    let p = parts.instance(&id).ok_or("音符组已不存在")?;
+                    if !self.select_track(p.track.clone(), cx) {
+                        return Err("先完成当前歌词编辑".into());
+                    }
+                    self.session.selection = p.bindings.values().filter(|id| self.project().track(&p.track).is_some_and(|t| t.note(id).is_some())).cloned().collect();
+                    self.selected_part = Some(id);
+                    self.sync_index();
+                    cx.notify();
+                }
+                PartOp::Rename | PartOp::Move | PartOp::Trim => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let p = Parts::load(self.project())?.instance(&id).cloned().ok_or("音符组已不存在")?;
+                    let (title, purpose, current) = match op {
+                        PartOp::Rename => ("音符组名称", PromptPurpose::RenamePart(id), p.name),
+                        PartOp::Move => ("音符组开始 tick", PromptPurpose::MovePart(id), p.start_tick.to_string()),
+                        _ => ("源偏移 tick、音符组长度 tick", PromptPurpose::TrimPart(id), format!("{}, {}", p.source_offset_tick, p.duration_tick)),
+                    };
+                    self.prompt_text(title, purpose, &current, window, cx);
+                }
+                PartOp::Duplicate(linked) => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let mut parts = Parts::load(self.project())?;
+                    let p = parts.instance(&id).ok_or("音符组已不存在")?;
+                    let at = p.start_tick + p.duration_tick;
+                    let id = parts.duplicate(&id, at, linked)?;
+                    if self.commit(self.revision(), CommandBatch::single(if linked { "链接重复音符组" } else { "独立复制音符组" }, parts.command()), cx) {
+                        self.selected_part = Some(id);
+                    }
+                }
+                PartOp::Unlink => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let mut parts = Parts::load(self.project())?;
+                    parts.unlink(&id)?;
+                    self.commit(self.revision(), CommandBatch::single("取消音符组链接", parts.command()), cx);
+                }
+                PartOp::Split(tick) => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let mut parts = Parts::load(self.project())?;
+                    parts.split(&id, tick)?;
+                    self.commit(self.revision(), CommandBatch::single("分割音符组", parts.command()), cx);
+                }
+                PartOp::Join => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let mut parts = Parts::load(self.project())?;
+                    let p = parts.instance(&id).ok_or("音符组已不存在")?;
+                    let next = parts.instances.iter().find(|n| n.id != id && n.track == p.track && n.start_tick == p.start_tick + p.duration_tick).map(|p| p.id.clone()).ok_or("右侧没有相邻音符组")?;
+                    parts.join(&id, &next)?;
+                    self.commit(self.revision(), CommandBatch::single("连接音符组", parts.command()), cx);
+                }
+                PartOp::Mute => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    self.edit_part(&id, "音符组静音", cx, |p| { p.muted = !p.muted; Ok(()) })?;
+                }
+                PartOp::Dissolve => {
                     let id = self.selected_part.as_deref().ok_or("先选择音符组")?;
                     let mut parts = Parts::load(self.project())?;
                     parts.instance(id).filter(|part| part.track == self.session.track).ok_or("先选择当前轨道的音符组")?;
@@ -204,21 +364,24 @@ impl Editor {
                         self.selected_part = None;
                     }
                 }
-                                A::DeletePart=>{let id=self.selected_part.clone().ok_or("先选择音符组")?;let mut parts=Parts::load(self.project())?;parts.instances.retain(|p|p.id!=id);self.commit(self.revision(),CommandBatch::single("删除音符组",parts.command()),cx);self.selected_part=None;}
-                A::RepeatSelection=>{let notes=self.selected_notes();let start=notes.iter().map(|n|n.start_tick).min().ok_or("先选择音符")?;let end=notes.iter().map(|n|n.end_tick()).max().expect("selection");self.edit_playback("循环选择范围",cx,|s|{s.loop_start=start;s.loop_end=end;s.looping=true;});}
-                A::ToggleLoop=>{let anchor=self.playback_settings().loop_start.max(0);let length=self.meter().bar_ticks_at(anchor);self.edit_playback("循环播放",cx,|s|{if s.loop_end<=s.loop_start{s.loop_end=s.loop_start+length;}s.looping=!s.looping;});}
-                A::LoopStart(tick)=>self.edit_playback("循环起点",cx,|s|{s.loop_start=tick;if s.loop_end<=tick{s.loop_end=tick+1;}}),A::LoopEnd(tick)=>self.edit_playback("循环终点",cx,|s|s.loop_end=tick),
-                A::ToggleMetronome=>self.edit_playback("节拍器",cx,|s|s.metronome=!s.metronome),A::CountIn(bars)=>self.edit_playback("预备拍",cx,|s|s.count_in_bars=bars),
-                A::ToggleExportClick=>self.edit_playback("导出节拍器",cx,|s|s.export_click=!s.export_click),
-                A::ExportSettings=>self.export_settings_menu(window,cx),
-                A::ExportSetting(setting)=>self.apply_export_setting(setting,window,cx),
-                A::Integration(action)=>self.run_integration(action,window,cx)?,
-            }Ok(())
-        })();if let Err(error)=result{self.notice(error);cx.notify();}
+                PartOp::Delete => {
+                    let id = self.selected_part.clone().ok_or("先选择音符组")?;
+                    let mut parts = Parts::load(self.project())?;
+                    parts.instances.retain(|p| p.id != id);
+                    self.commit(self.revision(), CommandBatch::single("删除音符组", parts.command()), cx);
+                    self.selected_part = None;
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = result {
+            self.notice(error);
+            cx.notify();
+        }
     }
-    fn replace_selected_notes(&mut self,label:&str,notes:Vec<Note>,cx:&mut Context<Self>){if notes.is_empty(){self.notice("先选择音符");cx.notify();return;}self.commit(self.revision(),CommandBatch::single(label,Command::ReplaceNotes{track:self.session.track.clone(),notes}),cx);}
+    pub(crate) fn replace_selected_notes(&mut self,label:&str,notes:Vec<Note>,cx:&mut Context<Self>){if notes.is_empty(){self.notice("先选择音符");cx.notify();return;}self.commit(self.revision(),CommandBatch::single(label,Command::ReplaceNotes{track:self.session.track.clone(),notes}),cx);}
     pub(crate) fn edit_part(&mut self,id:&str,label:&str,cx:&mut Context<Self>,f:impl FnOnce(&mut verdant_domain::parts::PartInstance)->Result<(),String>)->Result<(),String>{let mut parts=Parts::load(self.project())?;f(parts.instances.iter_mut().find(|p|p.id==id).ok_or("音符组已不存在")?)?;parts.validate(self.project())?;if self.commit(self.revision(),CommandBatch::single(label,parts.command()),cx){Ok(())}else{Err("音符组修改未提交".into())}}
-    fn duplicate_track(&mut self,id:&TrackId,cx:&mut Context<Self>)->Result<(),String>{
+    pub(crate) fn duplicate_track(&mut self,id:&TrackId,cx:&mut Context<Self>)->Result<(),String>{
         if self.project().tracks.len()>=verdant_audio::MAX_TRACKS{return Err("已达到轨道数上限".into());}let index=self.track_index(id).ok_or("轨道已不存在")?;
         let mut track=self.project().track(id).cloned().ok_or("轨道已不存在")?;let new_id=TrackId::generate();track.id=new_id.clone();track.name=format!("{} 副本",track.name);track.solo=false;
         let mut mapping=HashMap::new();for n in &mut track.notes{let old=n.id.clone();n.regenerate_ids();mapping.insert(old,n.id.clone());}track.refresh_index();
@@ -239,18 +402,18 @@ impl Editor {
         let changed=lyric_note(note,text,proxies)?;
         Ok(vec![Command::ReplaceNotes{track:track.clone(),notes:vec![changed]}])
     }
-    fn paste_lyrics(&mut self,text:&str,character:bool,cx:&mut Context<Self>)->Result<(),String>{
+    pub(crate) fn paste_lyrics(&mut self,text:&str,character:bool,cx:&mut Context<Self>)->Result<(),String>{
         let tokens=batch_lyric_tokens(text,character)?;
         let track=self.active_track().ok_or("轨道不存在")?;
         let proxies=self.scheduler.capabilities.as_ref().and_then(|c|c.native_score.as_ref()).map(|n|n.english_vowel_proxies.as_slice()).unwrap_or_default();
         let notes=distribute_lyrics(&self.selected_notes(),&track.notes,&tokens,proxies)?;
         if !self.commit(self.revision(),CommandBatch::single("批量填写歌词",Command::ReplaceNotes{track:self.session.track.clone(),notes}),cx){return Err("歌词修改未提交".into());}Ok(())
     }
-    fn shift_lyrics(&mut self,right:bool,cx:&mut Context<Self>)->Result<(),String>{
+    pub(crate) fn shift_lyrics(&mut self,right:bool,cx:&mut Context<Self>)->Result<(),String>{
         let notes=shifted_lyrics(&self.selected_notes(),&self.active_track().ok_or("轨道不存在")?.notes,right)?;
         if !self.commit(self.revision(),CommandBatch::single("循环移位歌词",Command::ReplaceNotes{track:self.session.track.clone(),notes}),cx){return Err("歌词修改未提交".into());}Ok(())
     }
-    fn continue_syllable(&mut self,cx:&mut Context<Self>)->Result<(),String>{
+    pub(crate) fn continue_syllable(&mut self,cx:&mut Context<Self>)->Result<(),String>{
         let notes=continued_syllable(&self.selected_notes(),&self.active_track().ok_or("轨道不存在")?.notes)?;
         if !self.commit(self.revision(),CommandBatch::single("跨音高延续音节",Command::ReplaceNotes{track:self.session.track.clone(),notes}),cx){return Err("歌词修改未提交".into());}Ok(())
     }
@@ -265,9 +428,9 @@ impl Editor {
         self.replace_selected_notes("变换曲线点集",notes,cx);Ok(())
     }
     pub fn remember_project(&mut self,path:&Path){crate::menu::remember_recent_file(&mut self.prefs,path);self.prefs_dirty=true;}
-    fn recent_menu(&mut self,recovery:bool,window:&mut Window,cx:&mut Context<Self>){let mut paths=crate::menu::recent_project_paths(&self.prefs);if recovery{if let Ok(entries)=std::fs::read_dir(crate::files::state_dir().join("documents")){for entry in entries.flatten(){let path=entry.path();if crate::files::is_native_project_path(&path){paths.push(path);}}}paths.retain(|p|verdant_domain::persistence::journal_path(p).is_file());}let mut unique=std::collections::HashSet::new();paths.retain(|p|unique.insert(p.clone()));let mut items=paths.into_iter().map(|p|crate::menu::MenuItem::action(p.display().to_string(),MenuAction::Workflow(WorkflowAction::OpenRecent(p)))).collect::<Vec<_>>();if items.is_empty(){items.push(crate::menu::MenuItem::disabled(if recovery{"没有可恢复的工程"}else{"尚无最近工程"}));}self.show_menu(window.mouse_position(),items,window,cx);}
-    fn new_document(&mut self,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{if !self.commit_pending_lyric(cx)||!self.flush_insert_states(cx){return Err("当前编辑尚未提交".into());}self.persistence.autosave().map_err(|e|e.to_string())?;let mut project=super::voice_ui::new_project();crate::files::stamp_creator(&mut project);let path=crate::files::state_dir().join("documents").join(format!("untitled-{}.verp",project.project_id));let persistence=ProjectPersistence::create(&path,project).map_err(|e|e.to_string())?;self.replace_project_opened(persistence,Default::default(),window,cx);self.project_path=None;self.remember_project(&path);Ok(())}
-    fn revert_document(&mut self,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{
+    pub(crate) fn recent_menu(&mut self,recovery:bool,window:&mut Window,cx:&mut Context<Self>){let mut paths=crate::menu::recent_project_paths(&self.prefs);if recovery{if let Ok(entries)=std::fs::read_dir(crate::files::state_dir().join("documents")){for entry in entries.flatten(){let path=entry.path();if crate::files::is_native_project_path(&path){paths.push(path);}}}paths.retain(|p|verdant_domain::persistence::journal_path(p).is_file());}let mut unique=std::collections::HashSet::new();paths.retain(|p|unique.insert(p.clone()));let mut items=paths.into_iter().map(|p|crate::menu::MenuItem::action(p.display().to_string(),crate::commands::AppCommand::OpenRecent(p))).collect::<Vec<_>>();if items.is_empty(){items.push(crate::menu::MenuItem::disabled(if recovery{"没有可恢复的工程"}else{"尚无最近工程"}));}self.show_menu(window.mouse_position(),items,window,cx);}
+    pub(crate) fn new_document(&mut self,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{if !self.commit_pending_lyric(cx)||!self.flush_insert_states(cx){return Err("当前编辑尚未提交".into());}self.persistence.autosave().map_err(|e|e.to_string())?;let mut project=super::voice_ui::new_project();crate::files::stamp_creator(&mut project);let path=crate::files::state_dir().join("documents").join(format!("untitled-{}.verp",project.project_id));let persistence=ProjectPersistence::create(&path,project).map_err(|e|e.to_string())?;self.replace_project_opened(persistence,Default::default(),window,cx);self.project_path=None;self.remember_project(&path);Ok(())}
+    pub(crate) fn revert_document(&mut self,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{
         if !self.commit_pending_lyric(cx)||!self.flush_insert_states(cx){return Err("当前编辑尚未提交".into());}
         let source=self.project_path.clone().ok_or("未命名工程尚无手动保存版本")?;
         let current_path=self.persistence.project_path().to_path_buf();let project_id=self.project().project_id.clone();let revision=self.revision();
