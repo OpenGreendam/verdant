@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
+import android.text.Spanned;
 import android.text.SpannableStringBuilder;
 import android.util.SparseArray;
 import android.view.KeyEvent;
@@ -153,7 +154,7 @@ public class VerdantActivity extends NativeActivity {
             int s1 = Math.max(0, Math.min(selEnd, len));
             Selection.setSelection(editable, s0, s1);
             if (compStart >= 0 && compEnd > compStart && compEnd <= len) {
-                BaseInputConnection.setComposingSpans(editable, compStart, compEnd);
+                setComposingRegion(editable, compStart, compEnd);
             } else {
                 BaseInputConnection.removeComposingSpans(editable);
             }
@@ -165,6 +166,20 @@ public class VerdantActivity extends NativeActivity {
                 }
             }
         });
+    }
+
+    /**
+     * Marks [start, end) as the IME composing region.
+     *
+     * <p>{@code BaseInputConnection.setComposingSpans(Spannable, int, int)} is an {@code @hide}
+     * platform method, so it is not visible to the public SDK stub {@code android.jar}. The
+     * supported equivalent is {@link BaseInputConnection#removeComposingSpans(Spannable)}
+     * followed by one span flagged with {@link Spanned#SPAN_COMPOSING}.
+     */
+    private static void setComposingRegion(Editable target, int start, int end) {
+        BaseInputConnection.removeComposingSpans(target);
+        target.setSpan(
+                new Object(), start, end, Spanned.SPAN_COMPOSING | Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
     }
 
     /** Launches Android SAF ACTION_OPEN_DOCUMENT picker. */
