@@ -6,13 +6,19 @@ license.workspace = true
 publish.workspace = true
 description = "Verdant 翠绿 — GPUI singing-voice editor."
 
+[lib]
+name = "verdant_app"
+path = "src/lib.rs"
+crate-type = ["rlib", "cdylib"]
+
 [[bin]]
 name = "verdant-gui"
 path = "src/main.rs"
 
 [dependencies]
 gpui.workspace = true
-gpui_platform.workspace = true
+proto-ui-gpui-support = { path = "../proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
+verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui-04/generated/runtime-status" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
 verdant-backend = { path = "../verdant-backend" }
@@ -28,10 +34,20 @@ semver.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 unicode-segmentation = "1"
 async-channel = "2"
-env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+gpui_platform.workspace = true
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+gpui_android = { path = "../gpui_android" }
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+verdant-voice = { path = "../verdant-voice" }
+log = "0.4"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 raw-window-handle = "0.6"

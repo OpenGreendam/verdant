@@ -2,7 +2,9 @@
 //! logs belong to ProjectPersistence; preferences never live in the install prefix.
 
 use std::path::{Path, PathBuf};
-use gpui::{App, AppContext, Bounds, Context, IntoElement, Point, Render, Size, Window, WindowBounds, WindowOptions, div, prelude::*, px};
+#[cfg(any(not(target_os = "android"), test))]
+use gpui::{AppContext, IntoElement, Render, WindowBounds, WindowOptions, div, prelude::*};
+use gpui::{App, Bounds, Context, Point, Size, Window, px};
 use crate::editor::Editor;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -173,7 +175,7 @@ fn import_project_format(path: &Path) -> Result<verdant_exchange::Format, String
     crate::menu::file_format(path)?.ok_or_else(|| ".verp 工程请使用「打开」".to_owned())
 }
 
-pub(crate) struct StartupDocument {
+pub struct StartupDocument {
     pub persistence: verdant_domain::ProjectPersistence,
     pub recovery: verdant_domain::RecoveryReport,
     pub project_path: Option<PathBuf>,
@@ -182,12 +184,12 @@ pub(crate) struct StartupDocument {
     pub import_report: Option<String>,
 }
 
-pub(crate) enum StartupOpen {
+pub enum StartupOpen {
     Opened(StartupDocument),
     Newer { path: PathBuf, creator: String },
 }
 
-pub(crate) fn open_startup_document(explicit: Option<&Path>, state: &Path, auditions: &[crate::auditions::AuditionProject], allowed_creator: Option<&str>)
+pub fn open_startup_document(explicit: Option<&Path>, state: &Path, auditions: &[crate::auditions::AuditionProject], allowed_creator: Option<&str>)
     -> Result<StartupOpen, String>
 {
     if let Some(path) = explicit {
@@ -309,34 +311,85 @@ pub fn prompt_recovery(ed: &mut Editor, window: &mut Window, cx: &mut Context<Ed
 
 pub fn open_project_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
     ed.end_lyric(true, None, window, cx);
-    let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-        files: true, directories: false, multiple: false,
-        prompt: Some("打开 Verdant 工程（.verp）".into()),
-    });
-    cx.spawn_in(window, async move |this, cx| {
-        let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
-        let _ = cx.update(|window, cx| this.update(cx, |ed, cx| match picked {
-            Ok(Some(mut paths)) => if let Some(path) = paths.pop() { ed.open_project_path(path, window, cx); },
-            Ok(None) => {},
-            Err(e) => { ed.notice(format!("打开对话框失败：{e}")); cx.notify(); }
-        }));
-    }).detach();
+    #[cfg(target_os = "android")]
+    {
+        let task = crate::android::pick_document(&["application/octet-stream", "*/*"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = task.await;
+            let _ = cx.update(|window, cx| this.update(cx, |ed, cx| match picked {
+                Ok(Some(uri)) => {
+                    let staged = crate::android::staged_cache_path("saf-import", "project.verp");
+                    match crate::android::read_saf_uri_to_path(&uri, &staged) {
+                        Ok(_) => {
+                            ed.open_project_path(staged.clone(), window, cx);
+                            if ed.project_path.as_deref() == Some(staged.as_path()) {
+                                ed.project_path = None;
+                            }
+                            ed.android_save_uri = None;
+                            cx.notify();
+                        }
+                        Err(e) => { ed.notice(format!("读取工程失败：{e}")); cx.notify(); }
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => { ed.notice(format!("打开对话框失败：{e}")); cx.notify(); }
+            }));
+        }).detach();
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true, directories: false, multiple: false,
+            prompt: Some("打开 Verdant 工程（.verp）".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
+            let _ = cx.update(|window, cx| this.update(cx, |ed, cx| match picked {
+                Ok(Some(mut paths)) => if let Some(path) = paths.pop() { ed.open_project_path(path, window, cx); },
+                Ok(None) => {},
+                Err(e) => { ed.notice(format!("打开对话框失败：{e}")); cx.notify(); }
+            }));
+        }).detach();
+    }
 }
 
 pub fn save_as_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
     ed.end_lyric(true, None, window, cx);
-    let dir = ed.project_path.as_deref().and_then(Path::parent).map(Path::to_path_buf)
-        .or_else(|| ed.prefs.last_project_dir.as_ref().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
     let suggested = project_suggested_name(ed.project_path.as_deref());
-    let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
-    cx.spawn(async move |this, cx| {
-        let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
-        let _ = this.update(cx, |ed, cx| match picked {
-            Ok(Some(path)) => ed.save_project_as(path, cx),
-            Ok(None) => {},
-            Err(e) => { ed.notice(format!("保存对话框失败：{e}")); cx.notify(); }
-        });
-    }).detach();
+    #[cfg(target_os = "android")]
+    {
+        let task = crate::android::create_document(&suggested, "application/octet-stream", cx);
+        cx.spawn(async move |this, cx| {
+            let picked = task.await;
+            let _ = this.update(cx, |ed, cx| match picked {
+                Ok(Some(uri)) => {
+                    let docs = state_dir().join("documents");
+                    let _ = std::fs::create_dir_all(&docs);
+                    let local_path = docs.join(&suggested);
+                    ed.android_save_uri = Some(uri);
+                    ed.save_project_as(local_path, cx);
+                }
+                Ok(None) => {}
+                Err(e) => { ed.notice(format!("保存对话框失败：{e}")); cx.notify(); }
+            });
+        }).detach();
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let dir = ed.project_path.as_deref().and_then(Path::parent).map(Path::to_path_buf)
+            .or_else(|| ed.prefs.last_project_dir.as_ref().map(PathBuf::from)).unwrap_or_else(|| PathBuf::from("."));
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
+            let _ = this.update(cx, |ed, cx| match picked {
+                Ok(Some(path)) => ed.save_project_as(path, cx),
+                Ok(None) => {},
+                Err(e) => { ed.notice(format!("保存对话框失败：{e}")); cx.notify(); }
+            });
+        }).detach();
+    }
 }
 
 /// Native project-copy export and offline WAV export are separate actions.
@@ -350,24 +403,55 @@ pub fn export_audio_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Contex
 
 fn export_picker(ed: &mut Editor, audio: bool, window: &mut Window, cx: &mut Context<Editor>) {
     ed.end_lyric(true, None, window, cx);
-    let dir = ed.prefs.last_export_dir.as_ref().map(PathBuf::from)
-        .or_else(|| ed.project_path.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
-    let extension = if audio { "wav" } else { verdant_domain::io::PROJECT_EXTENSION };
     let native_name = project_suggested_name(ed.project_path.as_deref());
     let suggested = if audio { Path::new(&native_name).with_extension("wav").to_string_lossy().to_string() } else { native_name };
-    let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
-    cx.spawn(async move |this, cx| {
-        let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
-        let _ = this.update(cx, |ed, cx| match picked {
-            Ok(Some(mut path)) => {
-                if path.extension().is_none() { path.set_extension(extension); }
-                ed.prefs.last_export_dir = path.parent().map(|p| p.display().to_string());
-                if audio { ed.export_audio(path, cx); } else { ed.export_project(&path, cx); }
-            }
-            Ok(None) => {},
-            Err(e) => { ed.notice(format!("导出对话框失败：{e}")); cx.notify(); }
-        });
-    }).detach();
+    #[cfg(target_os = "android")]
+    {
+        let mime = if audio { "audio/wav" } else { "application/octet-stream" };
+        let task = crate::android::create_document(&suggested, mime, cx);
+        let suggested_name = suggested.clone();
+        cx.spawn(async move |this, cx| {
+            let picked = task.await;
+            let _ = this.update(cx, |ed, cx| match picked {
+                Ok(Some(uri)) => {
+                    let staged = crate::android::staged_cache_path("saf-export", &suggested_name);
+                    if let Some(parent) = staged.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    if audio {
+                        ed.pending_saf_audio_export = Some((staged.clone(), uri));
+                        ed.export_audio(staged, cx);
+                    } else {
+                        ed.pending_saf_project_export = Some((staged.clone(), uri));
+                        ed.export_project(&staged, cx);
+                    }
+                    cx.notify();
+                }
+                Ok(None) => {}
+                Err(e) => { ed.notice(format!("导出对话框失败：{e}")); cx.notify(); }
+            });
+        }).detach();
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let extension = if audio { "wav" } else { verdant_domain::io::PROJECT_EXTENSION };
+        let dir = ed.prefs.last_export_dir.as_ref().map(PathBuf::from)
+            .or_else(|| ed.project_path.as_deref().and_then(Path::parent).map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."));
+        let rx = cx.prompt_for_new_path(&dir, Some(&suggested));
+        cx.spawn(async move |this, cx| {
+            let picked = rx.await.map_err(|e| e.to_string()).and_then(|result| result.map_err(|e| e.to_string()));
+            let _ = this.update(cx, |ed, cx| match picked {
+                Ok(Some(mut path)) => {
+                    if path.extension().is_none() { path.set_extension(extension); }
+                    ed.prefs.last_export_dir = path.parent().map(|p| p.display().to_string());
+                    if audio { ed.export_audio(path, cx); } else { ed.export_project(&path, cx); }
+                }
+                Ok(None) => {},
+                Err(e) => { ed.notice(format!("导出对话框失败：{e}")); cx.notify(); }
+            });
+        }).detach();
+    }
 }
 
 
@@ -414,19 +498,30 @@ pub fn export_score_with(ed:&mut Editor,format:verdant_exchange::Format,track:Op
     // Keep the selected UST lane and admitted voice metadata across the options
     // window. The snapshot also prevents a later track reorder changing its meaning.
     let generation=ed.document_generation;
-    let tracks=project.tracks.iter().map(|t|t.name.clone()).collect();
-    let (send,receive)=async_channel::bounded(1);
-    let bounds=Bounds::centered(None,gpui::size(px(580.),px(620.)),cx);
-    let opened=cx.open_window(WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
-        window.set_window_title(&format!("{} 导出选项 — Verdant",score_format_name(format)));
-        cx.new(|cx|ScoreExportDialog::new(format,options,tracks,send,window,cx))
-    });
-    if let Err(error)=opened{ed.notice(format!("无法打开导出选项：{error}"));cx.notify();return;}
-    cx.spawn_in(window,async move|this,cx|{
-        if let Ok(options)=receive.recv().await{
-            let _=cx.update(|window,cx|this.update(cx,|ed,cx|continue_score_export(ed,format,project,options,generation,window,cx)));
+    #[cfg(target_os = "android")]
+    {
+        if format == verdant_exchange::Format::Ust && options.track.is_none() && !project.tracks.is_empty() {
+            options.track = Some(0);
         }
-    }).detach();
+        continue_score_export(ed, format, project, options, generation, window, cx);
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let tracks=project.tracks.iter().map(|t|t.name.clone()).collect();
+        let (send,receive)=async_channel::bounded(1);
+        let bounds=Bounds::centered(None,gpui::size(px(580.),px(620.)),cx);
+        let opened=cx.open_window(WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
+            window.set_window_title(&format!("{} 导出选项 — Verdant",score_format_name(format)));
+            cx.new(|cx|ScoreExportDialog::new(format,options,tracks,send,window,cx))
+        });
+        if let Err(error)=opened{ed.notice(format!("无法打开导出选项：{error}"));cx.notify();return;}
+        cx.spawn_in(window,async move|this,cx|{
+            if let Ok(options)=receive.recv().await{
+                let _=cx.update(|window,cx|this.update(cx,|ed,cx|continue_score_export(ed,format,project,options,generation,window,cx)));
+            }
+        }).detach();
+    }
 }
 
 fn continue_score_export(ed:&mut Editor,format:verdant_exchange::Format,project:std::sync::Arc<verdant_domain::Project>,mut options:verdant_exchange::ExportOptions,generation:u64,window:&mut Window,cx:&mut Context<Editor>){
@@ -451,37 +546,101 @@ fn continue_score_export(ed:&mut Editor,format:verdant_exchange::Format,project:
 }
 
 fn pick_score_export(ed:&mut Editor,format:verdant_exchange::Format,project:std::sync::Arc<verdant_domain::Project>,options:verdant_exchange::ExportOptions,generation:u64,window:&mut Window,cx:&mut Context<Editor>){
-    let directory=ed.prefs.last_export_dir.as_ref().map(PathBuf::from).unwrap_or_else(||PathBuf::from("."));let name=format!("score.{}",format.extension());let rx=cx.prompt_for_new_path(&directory,Some(&name));
-    let executor=cx.background_executor().clone();
-    cx.spawn_in(window,async move|this,cx|{
-        let picked=rx.await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
-        if let Ok(Some(mut path))=picked{
-            // An entered singer replaces a discarded source table for this export only.
-            let remember_singer=if format==verdant_exchange::Format::Vsqx && !has_vsqx_voice_table(&project)
-                && !project.extensions.contains_key("vocaloid_voice") {
-                options.vocaloid_voice.clone()
-            } else { None };
-            if path.extension().is_none(){path.set_extension(format.extension());}let output=path.clone();let result=executor.spawn(async move{export_score_file(format,&project,&options,&output)}).await;
-            let _=cx.update(|_window,cx|this.update(cx,|ed,cx|{
-                if format==verdant_exchange::Format::Vsqx && ed.document_generation!=generation { return; }
-                match result {
-                    Ok(report)=>{
-                        if let Some(voice)=remember_singer {
-                            if !has_vsqx_voice_table(ed.project()) && !ed.project().extensions.contains_key("vocaloid_voice") {
-                                use verdant_domain::{Command,CommandBatch};
-                                let value=serde_json::to_value(voice).expect("serializable Vocaloid singer");
-                                ed.commit(ed.revision(),CommandBatch::single("Vocaloid 歌手元数据",Command::SetProjectExtension{key:"vocaloid_voice".into(),value:Some(value)}),cx);
-                            }
-                        }
-                        ed.integrations.report=remember_export_report(&mut ed.prefs,&report);ed.prefs.last_export_dir=path.parent().map(|p|p.display().to_string());ed.prefs_dirty=true;ed.notice(format!("已导出 {} · {} 项格式报告（右侧只读面板）",path.display(),report.issues.len()));ed.show_integration_report(cx);
-                    }
-                    Err(error)=>{ed.notice(format!("乐谱导出失败：{error}"));cx.notify();}
+    let name=format!("score.{}",format.extension());
+    #[cfg(target_os = "android")]
+    {
+        let _ = ed;
+        let mime = match format {
+            verdant_exchange::Format::Midi => "audio/midi",
+            verdant_exchange::Format::Ustx | verdant_exchange::Format::Svp | verdant_exchange::Format::Ufdata | verdant_exchange::Format::Vsqx => "application/octet-stream",
+            _ => "application/octet-stream",
+        };
+        let task = crate::android::create_document(&name, mime, cx);
+        let executor = cx.background_executor().clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = task.await;
+            if let Ok(Some(uri)) = picked {
+                let remember_singer = if format == verdant_exchange::Format::Vsqx && !has_vsqx_voice_table(&project)
+                    && !project.extensions.contains_key("vocaloid_voice") {
+                    options.vocaloid_voice.clone()
+                } else { None };
+                let staged = crate::android::staged_cache_path("saf-export", &name);
+                if let Some(parent) = staged.parent() {
+                    let _ = std::fs::create_dir_all(parent);
                 }
-            }));
-        }else if let Err(error)=picked{let _=this.update(cx,|ed,cx|{
-            if format!=verdant_exchange::Format::Vsqx || ed.document_generation==generation { ed.notice(error);cx.notify(); }
-        });}
-    }).detach();
+                let output = staged.clone();
+                let result = executor.spawn(async move { export_score_file(format, &project, &options, &output) }).await;
+                let _ = cx.update(|_window, cx| this.update(cx, |ed, cx| {
+                    if format == verdant_exchange::Format::Vsqx && ed.document_generation != generation { return; }
+                    let write_outcome = result.and_then(|report| {
+                        crate::android::write_path_to_saf_uri(&staged, &uri)?;
+                        let _ = std::fs::remove_file(&staged);
+                        Ok(report)
+                    });
+                    match write_outcome {
+                        Ok(report) => {
+                            if let Some(voice) = remember_singer {
+                                if !has_vsqx_voice_table(ed.project()) && !ed.project().extensions.contains_key("vocaloid_voice") {
+                                    use verdant_domain::{Command, CommandBatch};
+                                    let value = serde_json::to_value(voice).expect("serializable Vocaloid singer");
+                                    ed.commit(ed.revision(), CommandBatch::single("Vocaloid 歌手元数据", Command::SetProjectExtension { key: "vocaloid_voice".into(), value: Some(value) }), cx);
+                                }
+                            }
+                            ed.integrations.report = remember_export_report(&mut ed.prefs, &report);
+                            ed.prefs_dirty = true;
+                            ed.notice(format!("已导出 {name} · {} 项格式报告（右侧只读面板）", report.issues.len()));
+                            ed.show_integration_report(cx);
+                        }
+                        Err(error) => {
+                            let _ = std::fs::remove_file(&staged);
+                            ed.notice(format!("乐谱导出失败：{error}"));
+                            cx.notify();
+                        }
+                    }
+                }));
+            } else if let Err(error) = picked {
+                let _ = this.update(cx, |ed, cx| {
+                    if format != verdant_exchange::Format::Vsqx || ed.document_generation == generation { ed.notice(error); cx.notify(); }
+                });
+            }
+        }).detach();
+        return;
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let directory=ed.prefs.last_export_dir.as_ref().map(PathBuf::from).unwrap_or_else(||PathBuf::from("."));
+        let rx=cx.prompt_for_new_path(&directory,Some(&name));
+        let executor=cx.background_executor().clone();
+        cx.spawn_in(window,async move|this,cx|{
+            let picked=rx.await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
+            if let Ok(Some(mut path))=picked{
+                // An entered singer replaces a discarded source table for this export only.
+                let remember_singer=if format==verdant_exchange::Format::Vsqx && !has_vsqx_voice_table(&project)
+                    && !project.extensions.contains_key("vocaloid_voice") {
+                    options.vocaloid_voice.clone()
+                } else { None };
+                if path.extension().is_none(){path.set_extension(format.extension());}let output=path.clone();let result=executor.spawn(async move{export_score_file(format,&project,&options,&output)}).await;
+                let _=cx.update(|_window,cx|this.update(cx,|ed,cx|{
+                    if format==verdant_exchange::Format::Vsqx && ed.document_generation!=generation { return; }
+                    match result {
+                        Ok(report)=>{
+                            if let Some(voice)=remember_singer {
+                                if !has_vsqx_voice_table(ed.project()) && !ed.project().extensions.contains_key("vocaloid_voice") {
+                                    use verdant_domain::{Command,CommandBatch};
+                                    let value=serde_json::to_value(voice).expect("serializable Vocaloid singer");
+                                    ed.commit(ed.revision(),CommandBatch::single("Vocaloid 歌手元数据",Command::SetProjectExtension{key:"vocaloid_voice".into(),value:Some(value)}),cx);
+                                }
+                            }
+                            ed.integrations.report=remember_export_report(&mut ed.prefs,&report);ed.prefs.last_export_dir=path.parent().map(|p|p.display().to_string());ed.prefs_dirty=true;ed.notice(format!("已导出 {} · {} 项格式报告（右侧只读面板）",path.display(),report.issues.len()));ed.show_integration_report(cx);
+                        }
+                        Err(error)=>{ed.notice(format!("乐谱导出失败：{error}"));cx.notify();}
+                    }
+                }));
+            }else if let Err(error)=picked{let _=this.update(cx,|ed,cx|{
+                if format!=verdant_exchange::Format::Vsqx || ed.document_generation==generation { ed.notice(error);cx.notify(); }
+            });}
+        }).detach();
+    }
 }
 
 fn export_score_file(format:verdant_exchange::Format,project:&verdant_domain::Project,options:&verdant_exchange::ExportOptions,path:&Path)->Result<verdant_exchange::ExchangeReport,String>{
@@ -499,6 +658,7 @@ fn remember_export_report(prefs:&mut Prefs,report:&verdant_exchange::ExchangeRep
     text
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 fn score_format_name(format:verdant_exchange::Format)->&'static str{
     use verdant_exchange::Format::*;
     match format{Midi=>"MIDI",Ust=>"UST",Ustx=>"USTX",Svp=>"SVP",Vsqx=>"VSQX",Vpr=>"VPR",Ufdata=>"UtaFormatix Data"}
@@ -506,6 +666,7 @@ fn score_format_name(format:verdant_exchange::Format)->&'static str{
 
 /// Blank MIDI PPQ keeps the exporter's source-resolution policy. An explicit
 /// value must fit SMF's metrical division; zero/SMPTE values are never clamped.
+#[cfg(any(not(target_os = "android"), test))]
 fn resolve_score_options(format:verdant_exchange::Format,mut options:verdant_exchange::ExportOptions,ppq:&str)->Result<verdant_exchange::ExportOptions,String>{
     if format==verdant_exchange::Format::Midi{
         options.midi_ppq=if ppq.trim().is_empty(){None}else{
@@ -515,9 +676,11 @@ fn resolve_score_options(format:verdant_exchange::Format,mut options:verdant_exc
     Ok(options)
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum ScoreOptionControl{Utf8,Cp932,Ppq,Preserve,Track(Option<usize>),Cancel,Export}
 
+#[cfg(any(not(target_os = "android"), test))]
 struct ScoreExportDialog {
     overlay: Option<(crate::ui::overlay::OverlayHandle, crate::ui::UiAuthority)>,
     options_generation: u64,
@@ -531,6 +694,7 @@ struct ScoreExportDialog {
     error: Option<String>,
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 impl ScoreExportDialog {
     fn new(format:verdant_exchange::Format, options:verdant_exchange::ExportOptions, tracks:Vec<String>, send:async_channel::Sender<verdant_exchange::ExportOptions>, window:&mut Window, cx:&mut Context<Self>) -> Self {
         use ScoreOptionControl::*;
@@ -695,6 +859,7 @@ impl ScoreExportDialog {
     }
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 impl Render for ScoreExportDialog {
     fn render(&mut self, _window:&mut Window, cx:&mut Context<Self>) -> impl IntoElement {
         let authority = self.authority(cx);

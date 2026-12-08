@@ -369,6 +369,19 @@ impl Editor {
             (WorkerStatus::SpawnFailed(s), _) => format!("后端无法启动：{s}"),
             _ => "正在连接后端…".into(),
         };
+        let (runtime_label, runtime_tone) = if self.scheduler.active().is_some() {
+            ("渲染中".to_string(), "info")
+        } else if errors > 0 {
+            (format!("{errors} 处错误"), "error")
+        } else if matches!(self.worker_status, WorkerStatus::Exited(_) | WorkerStatus::SpawnFailed(_)) {
+            ("后端离线".to_string(), "error")
+        } else if self.scheduler.capabilities.as_ref().is_some_and(|c| c.test_double) {
+            ("测试替身".to_string(), "warning")
+        } else if voice.starts_with("尚无") || voice.starts_with("正在连接") {
+            ("未就绪".to_string(), "warning")
+        } else {
+            ("就绪".to_string(), "success")
+        };
 
         let top_menu_btn = |id: &'static str, label: &'static str| {
             action(id, label)
@@ -482,6 +495,7 @@ impl Editor {
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleLoop, "repeat", "循环播放", "transport-loop", pb.looping, cx)))
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "bell", "节拍器", "transport-click", pb.metronome, cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
+            .when(medium_up, |bar| bar.child(crate::ui::runtime_status::chip(runtime_label, runtime_tone, th, cx)))
             // End: render (badge carries errors), primary menu, dock.
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", self.scheduler.active().is_some(), cx)
                 .relative()
