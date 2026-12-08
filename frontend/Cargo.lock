@@ -6689,12 +6689,16 @@ dependencies = [
 name = "verdant-app"
 version = "0.1.0"
 dependencies = [
+ "android-activity",
+ "android_logger",
  "async-channel",
  "chrono",
  "env_logger",
  "generated-gpui-verdant-runtime-status",
  "gpui",
+ "gpui_android",
  "gpui_platform",
+ "log",
  "proto-ui-gpui-support",
  "raw-window-handle",
  "semver",
@@ -6710,6 +6714,7 @@ dependencies = [
  "verdant-plugins",
  "verdant-service",
  "verdant-session",
+ "verdant-voice",
  "windows-sys 0.60.2",
 ]
 

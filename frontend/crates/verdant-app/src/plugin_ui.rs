@@ -13,8 +13,14 @@ use crate::ui_controls::AdwStates;
 use super::*;
 use verdant_audio::engine::{ChainInput, MASTER_BUS};
 use verdant_plugins::{InsertHandle, InsertSlot, InsertSpec, InsertStatus, ParamDesc, PluginClient, PluginClientOpts};
-use gpui::{Bounds, IntoElement, Render, SharedString, WindowBounds, WindowOptions, canvas, div, fill, prelude::*, px, size};
+#[cfg(not(target_os = "android"))]
+use gpui::{Bounds, WindowBounds, WindowOptions, size};
+#[cfg(not(target_os = "android"))]
+use gpui::Render;
+use gpui::{IntoElement, SharedString, canvas, div, fill, prelude::*, px};
+#[cfg(not(target_os = "android"))]
 use crate::ui::text_field::{Event as TextEvent, Field as TextField, Options as TextOptions};
+#[cfg(not(target_os = "android"))]
 use crate::ui::UiAuthority;
 use crate::devices::DeviceTarget;
 
@@ -36,6 +42,7 @@ impl From<InsertOwner> for DeviceTarget {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct PluginBrowserWindow {
     editor: gpui::WeakEntity<Editor>,
     generation: u64,
@@ -129,38 +136,85 @@ impl Editor {
 
     /// The mixer and command menu share this browser and its selected slot.
     pub fn open_plugin_browser(&mut self, track: TrackId, slot: usize, cx: &mut Context<Self>) {
-        let Some(client) = self.plugins.clone() else { self.notice("插件宿主不可用"); cx.notify(); return; };
-        let editor = cx.entity().downgrade();
-        let generation = self.document_generation;
-        let bounds = Bounds::centered(None, size(px(720.), px(580.)), cx);
-        if let Err(error) = cx.open_window(WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default()
-        }, move |window, cx| {
-            window.set_window_title("插入效果浏览器 — Verdant");
-            cx.new(|cx| {
-                let search = TextField::with_options("按名称、厂商或标识搜索插件", "", Theme::for_appearance(window.appearance()),
-                    TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
-                cx.subscribe_in(&search, window, |view: &mut PluginBrowserWindow, _, event, window, cx| {
-                    match event {
-                        TextEvent::Cancel => window.remove_window(),
-                        TextEvent::Navigation { key, value, shift, command } => {
-                            let field = view.search.read(cx);
-                            if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
-                            if let Some(source) = view.collection.clone() {
-                                source.filter_key_str(key, *shift, *command, false, &view.catalog_authority(), window, cx);
-                            }
-                        },
-                        TextEvent::Failure(error) => { view.message = error.clone(); cx.notify(); },
-                        _ => cx.notify(),
-                    }
-                }).detach();
-                PluginBrowserWindow { editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
-                    client, track, slot, search, scanning: false, selected:0, collection:None, collection_engine:None, message: String::new() }
+        #[cfg(target_os = "android")]
+        {
+            let _ = slot;
+            let editor = cx.entity();
+            if let Some(handle) = cx.active_window() {
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = editor.update(cx, |ed, cx| {
+                            ed.open_builtin_plugin_menu(track, window, cx);
+                        });
+                    });
+                });
+            } else {
+                self.notice("当前无可用活动窗口");
+                cx.notify();
+            }
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(client) = self.plugins.clone() else { self.notice("插件宿主不可用"); cx.notify(); return; };
+            let editor = cx.entity().downgrade();
+            let generation = self.document_generation;
+            let bounds = Bounds::centered(None, size(px(720.), px(580.)), cx);
+            if let Err(error) = cx.open_window(WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default()
+            }, move |window, cx| {
+                window.set_window_title("插入效果浏览器 — Verdant");
+                cx.new(|cx| {
+                    let search = TextField::with_options("按名称、厂商或标识搜索插件", "", Theme::for_appearance(window.appearance()),
+                        TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
+                    cx.subscribe_in(&search, window, |view: &mut PluginBrowserWindow, _, event, window, cx| {
+                        match event {
+                            TextEvent::Cancel => window.remove_window(),
+                            TextEvent::Navigation { key, value, shift, command } => {
+                                let field = view.search.read(cx);
+                                if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
+                                if let Some(source) = view.collection.clone() {
+                                    source.filter_key_str(key, *shift, *command, false, &view.catalog_authority(), window, cx);
+                                }
+                            },
+                            TextEvent::Failure(error) => { view.message = error.clone(); cx.notify(); },
+                            _ => cx.notify(),
+                        }
+                    }).detach();
+                    PluginBrowserWindow { editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
+                        client, track, slot, search, scanning: false, selected:0, collection:None, collection_engine:None, message: String::new() }
+                })
+            }) { self.notice(format!("无法打开插件浏览器：{error}")); cx.notify(); }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn open_builtin_plugin_menu(&mut self, track: TrackId, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::commands::AppCommand;
+        use crate::menu::MenuItem;
+        let mut items: Vec<MenuItem> = self
+            .plugin_catalog()
+            .into_iter()
+            .filter(|p| p.format == verdant_plugins::PluginFormat::Builtin)
+            .map(|plugin| {
+                MenuItem::action(
+                    format!("{} · 内置", plugin.name),
+                    AppCommand::AddInsert {
+                        track: track.clone(),
+                        format: plugin.format.tag().into(),
+                        id: plugin.id,
+                    },
+                )
             })
-        }) { self.notice(format!("无法打开插件浏览器：{error}")); cx.notify(); }
+            .collect();
+        if items.is_empty() {
+            items.push(MenuItem::disabled("没有可用的内置效果器"));
+        }
+        self.show_menu(window.mouse_position(), items, window, cx);
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl PluginBrowserWindow {
     fn rescan(&mut self, cx: &mut Context<Self>) {
         if self.scanning { return; }
@@ -191,6 +245,7 @@ fn browser_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>
         .text_sm().font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL }).child(label)
 }
 
+#[cfg(not(target_os = "android"))]
 impl PluginBrowserWindow {
     fn catalog_revision(&self) -> String {
         format!("{}:{}:{:?}:{:?}", self.generation, self.browser.query, self.browser.format,
@@ -240,6 +295,9 @@ impl PluginBrowserWindow {
         use crate::ui::collection::{CollectionEvent, CollectionMode, CollectionProps};
         let th=Theme::for_appearance(window.appearance());
         self.browser.query=self.search.read(cx).value().to_owned();
+        #[cfg(target_os = "android")]
+        let choices = [("全部", None), ("内置", Some(verdant_plugins::PluginFormat::Builtin))];
+        #[cfg(not(target_os = "android"))]
         let choices=[("全部",None),("CLAP",Some(verdant_plugins::PluginFormat::Clap)),("VST3",Some(verdant_plugins::PluginFormat::Vst3)),
             ("AUv2",Some(verdant_plugins::PluginFormat::Au)),("内置",Some(verdant_plugins::PluginFormat::Builtin))];
         let mut formats=div().id("plugin-browser-formats").role(gpui::Role::TabList).flex().gap(px(6.));
@@ -298,6 +356,7 @@ impl PluginBrowserWindow {
             .child(div().flex_1().min_h_0().child(collection)).child(div().text_xs().text_color(th.warning).child(self.message.clone())).into_any_element()
     }
 }
+#[cfg(not(target_os = "android"))]
 impl Render for PluginBrowserWindow {
     fn render(&mut self,_:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
         use crate::ui::overlay::{OverlayProps, overlay};
@@ -506,16 +565,24 @@ fn capture_chain(specs: &[InsertSpec], live_states: &[Option<String>], slots: &[
 
 impl Editor {
     pub(super) fn start_plugins(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
-        match PluginClient::new(PluginClientOpts {
+        let opts = PluginClientOpts {
             plughost_path: path.map(Path::to_path_buf),
             cache_dir: crate::files::state_dir().join("plugin-cache"),
             sample_rate: self.audio_info.sample_rate as f64,
             max_frames: verdant_audio::device::MAX_BLOCK,
-        }) {
+        };
+        #[cfg(target_os = "android")]
+        let client_result = PluginClient::builtin_only(opts);
+        #[cfg(not(target_os = "android"))]
+        let client_result = PluginClient::new(opts);
+        match client_result {
             Ok(client) => {
                 verdant_service::project_audio::set_instrument_host(Some(client.clone()));
                 self.plugins = Some(client);
+                #[cfg(not(target_os = "android"))]
                 self.rescan_plugins(cx);
+                #[cfg(target_os = "android")]
+                let _ = cx;
             }
             Err(e) => self.notice(format!("插件宿主不可用：{e}")),
         }
@@ -570,21 +637,41 @@ impl Editor {
     }
 
     pub fn plugin_catalog(&self) -> Vec<verdant_plugins::PluginDesc> {
-        self.plugins.as_ref().map(|c| c.catalog()).unwrap_or_default()
+        let catalog = self.plugins.as_ref().map(|c| c.catalog()).unwrap_or_default();
+        #[cfg(target_os = "android")]
+        {
+            return catalog
+                .into_iter()
+                .filter(|p| p.format == verdant_plugins::PluginFormat::Builtin)
+                .collect();
+        }
+        #[cfg(not(target_os = "android"))]
+        catalog
     }
 
     pub fn rescan_plugins(&mut self, cx: &mut Context<Self>) {
-        let Some(client) = self.plugins.clone() else { self.notice("插件宿主不可用"); cx.notify(); return };
-        cx.spawn(async move |this, cx| {
-            let summary = cx.background_spawn(async move { client.scan_default_dirs() }).await;
-            let _ = this.update(cx, |ed, cx| {
-                ed.notice(format!("插件扫描完成：{} 个可用插件", ed.plugin_catalog().len()));
-                let _ = summary;
-                ed.insert_runtime.retry_missing = true;
-                ed.restore_inserts(cx);
-                cx.notify();
-            });
-        }).detach();
+        #[cfg(target_os = "android")]
+        {
+            self.notice(format!("内置效果器已就绪：{} 个", self.plugin_catalog().len()));
+            self.insert_runtime.retry_missing = true;
+            self.restore_inserts(cx);
+            cx.notify();
+            return;
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let Some(client) = self.plugins.clone() else { self.notice("插件宿主不可用"); cx.notify(); return };
+            cx.spawn(async move |this, cx| {
+                let summary = cx.background_spawn(async move { client.scan_default_dirs() }).await;
+                let _ = this.update(cx, |ed, cx| {
+                    ed.notice(format!("插件扫描完成：{} 个可用插件", ed.plugin_catalog().len()));
+                    let _ = summary;
+                    ed.insert_runtime.retry_missing = true;
+                    ed.restore_inserts(cx);
+                    cx.notify();
+                });
+            }).detach();
+        }
     }
 
     /// The device worker already stopped rendering the old budget before

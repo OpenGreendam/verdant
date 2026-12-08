@@ -51,7 +51,12 @@ impl Editor {
                 let batch = crate::desktop_engine::singer_choice_batch(self.project(), &self.session.track, &reference, caps)?;
                 if !self.commit(self.revision(),batch,cx){return Err("歌手选择未提交".into());}
             }
-            A::InstallVoice=>self.install_voice_dialog(window,cx)?,
+            A::InstallVoice=>{
+                #[cfg(target_os = "android")]
+                self.install_voice_zip_android(window, cx)?;
+                #[cfg(not(target_os = "android"))]
+                self.install_voice_dialog(window,cx)?;
+            }
             A::Phonemizers=>self.phonemizer_menu(window,cx)?,
             A::ChoosePhonemizer(selected)=>{let mut settings=verdant_backend::phonemizer::settings_from_project(self.project())?;settings.selected=selected;self.set_phonemizer(settings,cx)?;}
             A::ChooseSingerPhonemizer(reference,selected)=>{let mut settings=verdant_backend::phonemizer::settings_from_project(self.project())?;if let Some(selected)=selected{settings.singer_selections.insert(reference,selected);}else{settings.singer_selections.remove(&reference);}self.set_phonemizer(settings,cx)?;}
@@ -195,7 +200,32 @@ impl Editor {
     }
     fn set_phonemizer(&mut self,settings:verdant_backend::phonemizer::PhonemizerSettings,cx:&mut Context<Self>)->Result<(),String>{let value=verdant_backend::phonemizer::settings_to_extension(&settings)?;if self.commit(self.revision(),CommandBatch::single("读音器与用户词典",Command::SetProjectExtension{key:verdant_backend::phonemizer::EXTENSION_KEY.into(),value:Some(value)}),cx){Ok(())}else{Err("读音配置未提交".into())}}
     fn dictionary_file_dialog(&mut self,export:bool,window:&mut Window,cx:&mut Context<Self>)->Result<(),String>{
-        if export{let settings=verdant_backend::phonemizer::settings_from_project(self.project())?;let bytes=verdant_backend::phonemizer::export_dictionary(&settings.dictionary)?.into_bytes();let rx=cx.prompt_for_new_path(&PathBuf::from("."),Some("verdant-dictionary.json"));cx.spawn(async move|this,cx|{if let Ok(Ok(Some(path)))=rx.await{let result=cx.background_spawn(async move{crate::files::atomic_bytes(&path,&bytes)}).await;let _=this.update(cx,|ed,cx|{match result{Ok(())=>ed.notice("已导出用户读音词典"),Err(error)=>ed.notice(error)}cx.notify();});}}).detach();}
+        if export{
+            let settings=verdant_backend::phonemizer::settings_from_project(self.project())?;let bytes=verdant_backend::phonemizer::export_dictionary(&settings.dictionary)?.into_bytes();
+            #[cfg(target_os = "android")]
+            {
+                let task = crate::android::create_document("verdant-dictionary.json", "application/json", cx);
+                cx.spawn(async move |this, cx| {
+                    if let Ok(Some(uri)) = task.await {
+                        let staged = crate::android::staged_cache_path("saf-export", "verdant-dictionary.json");
+                        let res = crate::files::atomic_bytes(&staged, &bytes).and_then(|()| {
+                            crate::android::write_path_to_saf_uri(&staged, &uri)?;
+                            let _ = std::fs::remove_file(&staged);
+                            Ok(())
+                        });
+                        let _ = this.update(cx, |ed, cx| {
+                            match res { Ok(()) => ed.notice("已导出用户读音词典"), Err(error) => ed.notice(error) }
+                            cx.notify();
+                        });
+                    }
+                }).detach();
+                return Ok(());
+            }
+            #[cfg(not(target_os = "android"))]
+            {
+                let rx=cx.prompt_for_new_path(&PathBuf::from("."),Some("verdant-dictionary.json"));cx.spawn(async move|this,cx|{if let Ok(Ok(Some(path)))=rx.await{let result=cx.background_spawn(async move{crate::files::atomic_bytes(&path,&bytes)}).await;let _=this.update(cx,|ed,cx|{match result{Ok(())=>ed.notice("已导出用户读音词典"),Err(error)=>ed.notice(error)}cx.notify();});}}).detach();
+            }
+        }
         else{
             let project_id=self.project().project_id.clone();let base=self.revision();
             let rx=cx.prompt_for_paths(gpui::PathPromptOptions{files:true,directories:false,multiple:false,prompt:Some("导入并替换工程用户词典（Verdant JSON，可撤销）".into())});
@@ -290,6 +320,59 @@ impl Editor {
     }
     pub fn recording_seconds(&self)->Option<f64>{self.integrations.recording.as_ref().map(|r|r.tempo.seconds_at(r.origin_tick as f64)+r.capture.timestamp_micros().saturating_sub(r.origin_micros)as f64/1e6)}
     pub fn audition_pitch(&mut self,pitch:i32){let rate=self.audio_info.sample_rate;let length=(f64::from(rate)*0.28)as usize;let frequency=verdant_domain::timing::midi_to_hz(pitch,0);let samples=(0..length).map(|i|{let t=i as f64/f64::from(rate);let envelope=(t/0.01).min(1.)*((0.28-t)/0.035).clamp(0.,1.);(0.14*envelope*(t*frequency*std::f64::consts::TAU).sin())as f32}).collect::<Vec<_>>();if !self.audio.audition(samples.into()){self.notice("参考音队列忙，请稍后重试");}}
+
+    #[cfg(target_os = "android")]
+    fn install_voice_zip_android(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
+        if self.worker.is_none() {
+            return Err("等待本地后端就绪，再安装声库".into());
+        }
+        let task = crate::android::pick_document(&["application/zip", "zip"], cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = task.await;
+            let uri = match picked {
+                Ok(Some(uri)) => uri,
+                Ok(None) => return,
+                Err(err) => {
+                    let _ = cx.update(|_, cx| this.update(cx, |ed, cx| {
+                        ed.notice(format!("声库选择失败：{err}"));
+                        cx.notify();
+                    }));
+                    return;
+                }
+            };
+            let staged = crate::android::staged_cache_path("saf-import", "voice-package.zip");
+            let staged_res = cx.update(|_, _| crate::android::read_saf_uri_to_path(&uri, &staged));
+            if let Ok(Err(err)) = staged_res {
+                let _ = cx.update(|_, cx| this.update(cx, |ed, cx| {
+                    ed.notice(format!("读取声库压缩包失败：{err}"));
+                    cx.notify();
+                }));
+                return;
+            }
+            let state_dir = crate::files::state_dir();
+            let voice_dir = verdant_backend::platform::data_dir().join("voices");
+            let install_res = cx.background_spawn(async move {
+                let result = verdant_voice::install_voice_zip(&staged, &state_dir, &voice_dir, true)
+                    .map_err(|e| e.to_string());
+                let _ = std::fs::remove_file(&staged);
+                result
+            }).await;
+            let _ = cx.update(|_, cx| this.update(cx, |ed, cx| {
+                match install_res {
+                    Ok(info) => {
+                        let reference = info.get("reference").and_then(|v| v.as_str()).unwrap_or("已安装声库");
+                        ed.notice(format!("已安装声库 {reference} 并设为默认；正在刷新歌手列表"));
+                        if let Some(worker) = ed.worker.as_ref() {
+                            let _ = worker.send(&verdant_backend::Request::capabilities(format!("voices-{}", NoteId::generate())));
+                        }
+                    }
+                    Err(err) => ed.notice(format!("安装声库失败：{err}")),
+                }
+                cx.notify();
+            }));
+        }).detach();
+        Ok(())
+    }
 }
 
 

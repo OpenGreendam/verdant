@@ -672,6 +672,14 @@ pub struct Editor {
     last_slow: Instant,
     /// Calendar sampling stays independent of autosave and the frame clock.
     last_pride_check: Instant,
+    #[cfg(target_os = "android")]
+    pub(crate) android_save_uri: Option<String>,
+    #[cfg(target_os = "android")]
+    pub(crate) pending_saf_audio_export: Option<(PathBuf, String)>,
+    #[cfg(target_os = "android")]
+    pub(crate) pending_saf_project_export: Option<(PathBuf, String)>,
+    #[cfg(target_os = "android")]
+    keep_screen_on: bool,
     #[cfg(test)]
     _native_test_document: Option<crate::native_test_support::TestDocument>,
 }
@@ -764,7 +772,12 @@ impl Editor {
                 }).unwrap_or(false)
             });
         }
-        let layout = crate::ui_controls::LayoutPrefs::from_prefs(&opts.prefs);
+        #[allow(unused_mut)]
+        let mut layout = crate::ui_controls::LayoutPrefs::from_prefs(&opts.prefs);
+        #[cfg(target_os = "android")]
+        if start_services && !opts.prefs.extra.contains_key(crate::ui_controls::LAYOUT_PREFS_KEY) {
+            layout.show_right_dock = false;
+        }
         let mut ed = Editor {
             persistence,
             project_path,
@@ -830,10 +843,10 @@ impl Editor {
             bottom: Bottom::Editor,
             width_class: Default::default(),
             drawer: None,
-            // Touch layout: a saved choice, or VERDANT_TOUCH=1 for tablets and
-            // testing; otherwise the first touch event switches it on.
+            // Touch layout: a saved choice, Android tablet default, or VERDANT_TOUCH=1;
+            // otherwise the first touch event switches it on.
             touch_ui: opts.prefs.extra.get("touch_layout").and_then(serde_json::Value::as_bool)
-                .unwrap_or_else(|| std::env::var("VERDANT_TOUCH").is_ok_and(|v| v == "1")),
+                .unwrap_or_else(|| cfg!(target_os = "android") || std::env::var("VERDANT_TOUCH").is_ok_and(|v| v == "1")),
             window_chrome: Default::default(),
             title_drag: false,
             device_band: 2,
@@ -884,6 +897,14 @@ impl Editor {
             recovered,
             last_slow: Instant::now(),
             last_pride_check: Instant::now(),
+            #[cfg(target_os = "android")]
+            android_save_uri: None,
+            #[cfg(target_os = "android")]
+            pending_saf_audio_export: None,
+            #[cfg(target_os = "android")]
+            pending_saf_project_export: None,
+            #[cfg(target_os = "android")]
+            keep_screen_on: false,
             #[cfg(test)]
             _native_test_document: None,
         };
@@ -1324,6 +1345,14 @@ impl Editor {
                     self.prefs.last_project_dir = Some(dir.display().to_string());
                     self.prefs_dirty = true;
                 }
+                #[cfg(target_os = "android")]
+                if let Some(uri) = self.android_save_uri.clone() {
+                    if let Err(err) = crate::android::write_path_to_saf_uri(&path, &uri) {
+                        self.notice(format!("已保存本地副本，但同步至系统位置失败：{err}"));
+                        cx.notify();
+                        return;
+                    }
+                }
                 self.notice(format!("已保存 {}", path.display()));
             }
             Err(e) => self.notice(format!("保存失败：{e}")),
@@ -1451,6 +1480,12 @@ impl Editor {
 
     fn finish_project_opened(&mut self, report: verdant_domain::RecoveryReport, window: &mut Window, cx: &mut Context<Self>) {
         self.document_generation = self.document_generation.wrapping_add(1);
+        #[cfg(target_os = "android")]
+        {
+            self.android_save_uri = None;
+            self.pending_saf_audio_export = None;
+            self.pending_saf_project_export = None;
+        }
         self.interaction = ActiveInteraction::None;
         self.device_anim.clear();
         let windows: Vec<_> = self.native_plugin_windows.drain().map(|(_, handle)| handle).collect();
@@ -1574,8 +1609,29 @@ impl Editor {
 
     fn finish_project_export(&mut self,dest:&Path,cx:&mut Context<Self>){
         match self.persistence.export_project(&dest) {
-            Ok(()) => self.notice(format!("已导出 {}", dest.display())),
-            Err(e) => self.notice(format!("导出失败：{e}")),
+            Ok(()) => {
+                #[cfg(target_os = "android")]
+                if let Some((staged, uri)) = self.pending_saf_project_export.take() {
+                    if staged == dest {
+                        match crate::android::write_path_to_saf_uri(&staged, &uri) {
+                            Ok(_) => self.notice("已导出 Verdant 工程副本 (.verp)"),
+                            Err(err) => self.notice(format!("导出写入系统位置失败：{err}")),
+                        }
+                        let _ = std::fs::remove_file(&staged);
+                        cx.notify();
+                        return;
+                    }
+                    self.pending_saf_project_export = Some((staged, uri));
+                }
+                self.notice(format!("已导出 {}", dest.display()));
+            }
+            Err(e) => {
+                #[cfg(target_os = "android")]
+                if self.pending_saf_project_export.as_ref().is_some_and(|(staged, _)| staged == dest) {
+                    self.pending_saf_project_export = None;
+                }
+                self.notice(format!("导出失败：{e}"));
+            }
         }
         cx.notify();
     }
@@ -2995,6 +3051,8 @@ impl Editor {
                 self.notice(format!("后端进程已退出（{status}），可重启"));
             }
         }
+        #[cfg(target_os = "android")]
+        self.sync_keep_screen_on();
         cx.notify();
     }
 
@@ -3220,6 +3278,8 @@ impl Editor {
         if self.scheduler.all_ready() && !self.auto_render {
             self.render_armed = false;
         }
+        #[cfg(target_os = "android")]
+        self.sync_keep_screen_on();
     }
 
     pub fn cancel_active(&mut self, cx: &mut Context<Self>) {
@@ -3328,6 +3388,8 @@ impl Editor {
                 }
             }
         }
+        #[cfg(target_os = "android")]
+        self.sync_keep_screen_on();
         cx.notify();
     }
 
@@ -3339,6 +3401,8 @@ impl Editor {
         // as the audio engine and the immediately sampled playhead.
         self.seek_insert_transport(self.audio.position());
         self.clock_sample_once();
+        #[cfg(target_os = "android")]
+        self.sync_keep_screen_on();
         cx.notify();
     }
 
@@ -3592,6 +3656,65 @@ impl Editor {
                 self.notice(format!("设置保存失败：{e}")); cx.notify();
             }
         }
+        #[cfg(target_os = "android")]
+        {
+            if !self.export_busy
+                && let Some((staged, uri)) = self.pending_saf_audio_export.take()
+            {
+                if staged.is_file() {
+                    match crate::android::write_path_to_saf_uri(&staged, &uri) {
+                        Ok(_) => self.notice("已导出 WAV 音频文件"),
+                        Err(err) => self.notice(format!("WAV 写入系统位置失败：{err}")),
+                    }
+                    let _ = std::fs::remove_file(&staged);
+                }
+                cx.notify();
+            }
+            self.sync_keep_screen_on();
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn sync_keep_screen_on(&mut self) {
+        let active = self.audio.transport() == Transport::Playing
+            || self.scheduler.active().is_some()
+            || self.export_busy;
+        if active != self.keep_screen_on {
+            self.keep_screen_on = active;
+            crate::android::set_keep_screen_on(active);
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn handle_android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.interaction.menu().is_some() {
+            self.close_menu(window, cx);
+            return true;
+        }
+        if self.interaction.text_prompt().is_some() {
+            self.finish_prompt(false, window, cx);
+            return true;
+        }
+        if self.interaction.modal().is_some() {
+            self.close_modal_dialog(false, window, cx);
+            return true;
+        }
+        if self.interaction.lyric().is_some() {
+            self.end_lyric(false, None, window, cx);
+            return true;
+        }
+        if self.drawer.take().is_some() {
+            cx.notify();
+            return true;
+        }
+        if self.width_class.docks_panels() && self.layout.show_right_dock {
+            self.layout.show_right_dock = false;
+            self.layout.store(&mut self.prefs);
+            self.prefs_dirty = true;
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     /// Admit a normal close only after pending UI and live insert state have
@@ -3615,6 +3738,11 @@ impl Editor {
         }
         self.shut_down = true;
         self.audio.stop();
+        #[cfg(target_os = "android")]
+        {
+            self.keep_screen_on = false;
+            crate::android::set_keep_screen_on(false);
+        }
         true
     }
 
