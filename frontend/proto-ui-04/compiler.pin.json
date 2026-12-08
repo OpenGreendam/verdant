@@ -1,0 +1,19 @@
+{
+  "format": "verdant-proto-ui-04-compiler-pin/1",
+  "upstream": {
+    "repository": "https://github.com/Proto-UI/Proto-UI",
+    "revision": "98184f2a4a3f3e70cb9d101313a1fbcfe9458c5d"
+  },
+  "toolchain": {
+    "node": "24.22.3",
+    "packageManager": "pnpm@10.32.1"
+  },
+  "target": "gpui",
+  "units": {
+    "runtime-status": {
+      "source": "proto-ui-04/src/runtime-status.proto.ts",
+      "name": "VerdantRuntimeStatus",
+      "generated": "proto-ui-04/generated/runtime-status/Component.rs"
+    }
+  }
+}

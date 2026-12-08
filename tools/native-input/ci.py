@@ -24,7 +24,7 @@ from controls import CONTROL_CASES, validate_control_trace
 
 PROGRAM_PATHS = {'verdant-gui': 'libexec/verdant/verdant-gui', 'verdant-worker': 'bin/verdant-worker'}
 PROGRAM_ROLES = {'verdant-gui': 'gpui', 'verdant-worker': 'worker'}
-SOURCE_FILES = ('frontend/Cargo.lock', 'frontend/proto-ui/compiler.pin.json',
+SOURCE_FILES = ('frontend/Cargo.lock', 'frontend/proto-ui-04/compiler.pin.json',
                 'tools/native-input/probe.py', 'tools/native-input/controls.py', 'tools/native-input/run-linux-isolated.py',
                 'tools/native-input/ci.py', 'tools/native-input/x11_screenshot.py', 'tools/native-input/x11_keymap.py',
                 'tools/a11y/run-isolated.py', 'tools/a11y/observe-atspi.py')
@@ -142,7 +142,7 @@ def prepare(args):
             raise RuntimeError(f'Installed OS dependencies do not satisfy {name}; see its ldd evidence')
     shutil.copyfile(manifest_path, evidence / 'RELEASE-ASSETS.json')
     shutil.copyfile(checksum, evidence / checksum.name)
-    pin = json.loads((repo / 'frontend/proto-ui/compiler.pin.json').read_text())
+    pin = json.loads((repo / 'frontend/proto-ui-04/compiler.pin.json').read_text())
     identity = {'format': 'verdant.native-input-package.v1', 'sourceCommit': expected,
                 'sourceSelectionSha256': selection_sha, 'compilerRevision': pin['upstream']['revision'],
                 'archive': {'path': str(archive), 'sha256': archive_sha},
