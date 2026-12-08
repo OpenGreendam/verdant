@@ -154,9 +154,11 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 
 所以 §1 的「整体生成会丢功能」判定的是「把控件的渲染与输入连接整体换成 0.4 生成物」，PR #37 接入的是「每个控件的类型化状态层」。§4 的逐控件判定因此不变：11 个族的 backing 仍然全部是宿主 Rust。
 
-### 7.3 §3.4 的「字节相同」需要重新核对（未验证）
+### 7.3 §3.4 的「字节相同」本次未复核
 
-§3.4 写「`8d7039de` 与 `98184f2` 对同一 `runtime-status.proto.ts` 生成字节相同的 Rust（已核对）」。仓库现状与这句不一致：同一份 `proto-ui-04/src/runtime-status.proto.ts`（与 `af08cb4` 的版本逐字节相同，`git show af08cb4:frontend/proto-ui-04/src/runtime-status.proto.ts | diff - frontend/proto-ui-04/src/runtime-status.proto.ts` 无输出）在固定 Compiler `98184f2` 下重新生成后，保留的 `generated/runtime-status/Component.rs` 与 `af08cb4` 的版本相差 370 行（`git show af08cb4:frontend/proto-ui-04/generated/runtime-status/Component.rs | diff - frontend/proto-ui-04/generated/runtime-status/Component.rs | grep -c '^[<>]'` = 370）。这句「已核对」在本次复查中没有得到证实，记为**未验证**；本节不把它当作结论。
+§3.4 写「`8d7039de` 与 `98184f2` 对同一 `runtime-status.proto.ts` 生成字节相同的 Rust（已核对）」。本次复查没有重跑这两个 revision（需要 Node 24 与两个 Compiler 检出），因此这句记为**未验证**，本节不把它当作结论。
+
+仓库现状可以确认的是：同一份 `proto-ui-04/src/runtime-status.proto.ts`（与 `af08cb4` 的版本逐字节相同，`git show af08cb4:frontend/proto-ui-04/src/runtime-status.proto.ts | diff - frontend/proto-ui-04/src/runtime-status.proto.ts` 无输出）在固定 Compiler `98184f2` 下重新生成后，保留的 `generated/runtime-status/Component.rs` 与 `af08cb4` 的版本相差 370 行（`git show af08cb4:frontend/proto-ui-04/generated/runtime-status/Component.rs | diff - frontend/proto-ui-04/generated/runtime-status/Component.rs | grep -c '^[<>]'` = 370）。也就是说 `af08cb4` 保留的 Rust 不是 `98184f2` 的输出；PR #38 的正文记录了同一观察（「两者都与旧的保留产物不同」）。
 
 ### 7.4 12/12 字节一致由谁保证
 
