@@ -5,8 +5,8 @@ Input bytes become an editable `verdant_domain::Project` and a conversion
 report. Compatible source extensions retain fields outside the editable score.
 
 This crate supports UtaFormatix Data (UFDATA), MIDI SMF, Synthesizer V SVP,
-VOCALOID VSQX 3/4 and VPR import and export, plus UST and USTX export. UST/USTX import remains exclusively in
-`verdant-import`. It does not implement a UTAU sample engine or execute UTAU
+VOCALOID VSQX 3/4, VPR, UST, and USTX import and export (`ust_import` for
+full UST/USTX score import). It does not implement a UTAU sample engine or execute UTAU
 sample controls, resamplers, Synthesizer V, VOCALOID, plugins or licensed voices.
 
 ## Library API
@@ -177,7 +177,7 @@ promotion, ambiguous pairing, duplicate maps, chunk truncation, channel-wide
 bend conflicts, real SVP group references and one-blick timing, VSQX 3/4 namespace
 fixtures and editable lyric escaping, actual imported voice metadata, DTD and
 namespace/duplicate rejection, real VPR archives and controller tails, path/size
-admission, both UTAU exporters through the actual `verdant-import` consumer, and
+admission, both UTAU exporters through the `verdant_exchange::ust_import` module, and
 CLI conversion/output protection. From `frontend/`:
 
 ```sh

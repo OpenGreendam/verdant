@@ -57,7 +57,7 @@ impl Processor for SumShaper {
         }
         let mut next = 0;
         for index in 0..left.len() {
-            while let Some(&(_, offset, value)) = events.get(next).filter(|event| event.1 as usize == index) {
+            while let Some(&(_, _offset, value)) = events.get(next).filter(|event| event.1 as usize == index) {
                 self.gain = value as f32;
                 next += 1;
             }

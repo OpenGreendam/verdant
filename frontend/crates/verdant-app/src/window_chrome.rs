@@ -18,9 +18,11 @@
 //! `VERDANT_WINDOW_DECORATIONS=server` keeps the system title bar everywhere.
 use gpui::{
     AnyElement, Bounds, Context, CursorStyle, Decorations, DispatchPhase, HitboxBehavior, IntoElement, MouseButton,
-    MouseDownEvent, Pixels, Point, ResizeEdge, SharedString, Tiling, TitlebarOptions, Window, WindowControlArea,
-    WindowOptions, canvas, div, point, prelude::*, px, svg,
+    MouseDownEvent, Pixels, Point, ResizeEdge, SharedString, Tiling, Window, WindowControlArea,
+    canvas, div, point, prelude::*, px, svg,
 };
+#[cfg(not(target_os = "android"))]
+use gpui::{TitlebarOptions, WindowOptions};
 
 use crate::assets::icon;
 use crate::editor::Editor;
@@ -102,6 +104,7 @@ fn custom_chrome_requested() -> bool {
 }
 
 /// Configure the main editor window for the unified title bar.
+#[cfg(not(target_os = "android"))]
 pub fn apply(options: &mut WindowOptions, toolbar_height: f32) {
     if !custom_chrome_requested() {
         return;

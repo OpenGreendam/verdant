@@ -193,7 +193,7 @@ impl Editor {
         cx.notify();
     }
 
-    pub fn curve_sample(&mut self, pointer: PointerId, mut tick: f64, mut value: f64, intent: &crate::ui::gesture_surface::MotionIntent) {
+    pub(crate) fn curve_sample(&mut self, pointer: PointerId, mut tick: f64, mut value: f64, intent: &crate::ui::gesture_surface::MotionIntent) {
         let Some(stroke) = self.interaction.lane_stroke().filter(|s| s.pointer == pointer) else { return };
         if intent.snap { tick = self.session.snap.snap(tick) as f64; }
         if let Some(note) = stroke.note.as_ref().and_then(|id| self.active_track().and_then(|t| self.index.note(t, id))) {

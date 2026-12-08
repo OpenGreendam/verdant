@@ -21,7 +21,7 @@ fn main() {
     let mut files = Vec::new();
     // The worker calls into verdant-backend (voice registry, artifact resolution),
     // so a backend change must change the burned-in source fingerprint too.
-    for name in ["frontend/crates/verdant-synthesis", "frontend/crates/verdant-worker", "frontend/crates/verdant-backend", "frontend/crates/verdant-voice-format", "frontend/Cargo.toml", "frontend/Cargo.lock",
+    for name in ["frontend/crates/verdant-synthesis", "frontend/crates/verdant-worker", "frontend/crates/verdant-backend", "frontend/crates/verdant-domain", "frontend/Cargo.toml", "frontend/Cargo.lock",
         "backend/worker-request.schema.json",
         // These frozen inputs are required even though their containing crate
         // directories are collected above. An incomplete checkout must fail.

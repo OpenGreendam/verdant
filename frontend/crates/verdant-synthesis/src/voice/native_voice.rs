@@ -3,7 +3,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use verdant_voice_format::{CONTEXT_CONTROLLER as RECURRENT, LOCAL_CONTROLLER as ACCEPTED, DECODER, PHONE_TABLE as PHONES};
+use verdant_domain::voice_format::{CONTEXT_CONTROLLER as RECURRENT, LOCAL_CONTROLLER as ACCEPTED, DECODER, PHONE_TABLE as PHONES};
 
 use crate::{Arrays, AudioResult, NativePlan, NumericArray, model::VoicePackage, graph::GraphSession};
 use super::{CONTROLS, RESOLVED_NEIGHBOR_ENCODING, neighbor_encoding_from_contracts,

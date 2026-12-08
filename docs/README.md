@@ -13,7 +13,7 @@
 | [worker 协议](../backend/README.md) | `ogd-worker/1` 请求、能力、任务终态与取消。 |
 | [效果器宿主](../frontend/docs/PLUGIN-HOST.md) | CLAP／VST3／AU、扫描、状态、离线与窗口限制。 |
 
-CLI 的命令、协议、工程交付与宿主验收见命令手册。独立的格式工具保留原入口。[CLI／DSH](../spec/CLI-DSH.md) · [UST／USTX](../frontend/crates/verdant-import/README.md) · [乐谱交换](../frontend/crates/verdant-exchange/README.md)
+CLI 的命令、协议、工程交付与宿主验收见命令手册。独立的格式工具保留原入口。[CLI／DSH](../spec/CLI-DSH.md) · [乐谱交换（含 UST／USTX）](../frontend/crates/verdant-exchange/README.md)
 
 ## 开发与验收
 

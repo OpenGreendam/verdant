@@ -4,7 +4,7 @@
 use std::{collections::BTreeMap, fs::{self, OpenOptions}, io::{Read, Write}, path::{Path,PathBuf}};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use verdant_voice_format::{self as format, Artifact, Manifest, PACKAGE_FILES};
+use verdant_domain::voice_format::{self as format, Artifact, Manifest, PACKAGE_FILES};
 use super::{Node, VoiceModel, merged_bank, source_pins::{KNOWN_TOKEN_SHA, KNOWN_MODEL_SHA}, voice_package};
 
 const MAX_RECORD: usize = 8 * 1024 * 1024;

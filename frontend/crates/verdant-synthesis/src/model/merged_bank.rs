@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use verdant_voice_format::{self as format, tensors::{self, Data, Dtype, Input, Tensor, Tensors}};
+use verdant_domain::voice_format::{self as format, tensors::{self, Data, Dtype, Input, Tensor, Tensors}};
 use super::{Node, VoiceModel, source_pins::{KNOWN_TOKEN_SHA, KNOWN_MODEL_SHA}};
 
 const METADATA_KEYS: &[&str] = &["schema", "merge.schema_version", "source.token_sha256", "source.model_sha256",

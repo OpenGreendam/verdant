@@ -11,6 +11,7 @@ pub struct VoiceImportDraft {
     pub evidence: SourceEvidence,
 }
 
+#[cfg(any(not(target_os = "android"), test))]
 pub fn selected_voice_assets(paths: &[PathBuf]) -> Result<VoiceImportDraft, String> {
     let mut assets = VoiceAssets::default();
     let (mut token, mut model) = (None, None);
@@ -56,6 +57,7 @@ pub fn new_project() -> Project {
 }
 
 impl Editor {
+    #[cfg(not(target_os = "android"))]
     pub(super) fn install_voice_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<(), String> {
         if self.worker.is_none() { return Err("等待本地后端就绪，再安装声库".into()); }
         // Native pickers often cannot select directories and regular files in
