@@ -316,3 +316,27 @@ fn embedded_fonts_are_admitted_only_beside_their_licence() {
         }
     }
 }
+
+#[test]
+fn android_java_sources_are_admitted_only_beside_their_crate() {
+    for (path, admitted) in [
+        ("frontend/crates/gpui_android/android/java/dev/opengreendam/verdant/VerdantActivity.java", true),
+        ("frontend/crates/gpui_android/android/VerdantActivity.java", false),
+        ("frontend/crates/verdant-app/android/java/dev/opengreendam/verdant/VerdantActivity.java", false),
+        ("tools/native-input/VerdantActivity.java", false),
+    ] {
+        let root = source_repository();
+        files::write_new(&root.path().join(path), b"synthetic Android activity\n", false).unwrap();
+        git(root.path(), &["add", "."]);
+        git(root.path(), &["commit", "--quiet", "-m", "Synthetic Android activity"]);
+        let result = source::select(root.path());
+        if admitted {
+            let selection = result.unwrap_or_else(|error| panic!("{path}: {error}"));
+            let selected = selection.files.iter().find(|file| file.path == path).unwrap();
+            assert_eq!(selected.bytes, b"synthetic Android activity\n".len() as u64, "{path}");
+        } else {
+            let error = result.unwrap_err().to_string();
+            assert!(error.contains("unclassified public source input") && error.contains(path), "{error}");
+        }
+    }
+}
