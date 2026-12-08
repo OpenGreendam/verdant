@@ -11,9 +11,11 @@ frontend/crates/verdant-worker/** -text
 frontend/Cargo.toml -text
 frontend/Cargo.lock -text
 backend/worker-request.schema.json -text
-# The compiler receipt hashes the authored source and every generated member.
-frontend/proto-ui/src/** -text
-frontend/proto-ui/generated/** -text
+# The pinned Proto-UI 0.4 compiler output is compared byte-for-byte with the
+# retained Rust, so the authored source and every generated member must
+# round-trip byte-exact regardless of core.autocrlf.
+frontend/proto-ui-04/src/** -text
+frontend/proto-ui-04/generated/** -text
 # Embedded test fixtures are consumed byte-exact by include_bytes!/include_str!
 # assertions, so CRLF checkout conversion would break them too.
 frontend/crates/*/tests/fixtures/** -text
