@@ -76,11 +76,6 @@ pub enum VerdantRuntimeStatusSignal {
 }
 impl ::gpui::EventEmitter<VerdantRuntimeStatusSignal> for VerdantRuntimeStatus {}
 #[allow(non_camel_case_types)]
-enum VerdantRuntimeStatusCommand {
-    Props(VerdantRuntimeStatusProps),
-    Action4(),
-}
-#[allow(non_camel_case_types)]
 pub struct VerdantRuntimeStatusActions<'a, 'app> {
     owner: &'a mut VerdantRuntimeStatus,
     cx: &'a mut ::gpui::Context<'app, VerdantRuntimeStatus>,
@@ -89,280 +84,118 @@ pub struct VerdantRuntimeStatusActions<'a, 'app> {
 impl VerdantRuntimeStatusActions<'_, '_> {
     ///Proto "openDock" at "proto-ui-04/src/runtime-status.proto.ts":1570-1659.
     pub fn openDock(&mut self) -> ::proto_ui_gpui_support::ActionOutcome {
-        self.owner.__pui_submit(VerdantRuntimeStatusCommand::Action4(), self.cx)
+        ::proto_ui_gpui_support::dispatch_action(
+            !self.owner.publication.is_publishing(),
+            self.owner,
+            self.cx,
+            (),
+            |view, cx, ()| view.__pui_submit(VerdantRuntimeStatusCommand::Action2(), cx),
+            |_, _| {},
+        )
     }
+}
+#[allow(non_camel_case_types)]
+enum VerdantRuntimeStatusCommand {
+    Props(VerdantRuntimeStatusProps),
+    Action2(),
 }
 #[allow(non_snake_case)]
 impl VerdantRuntimeStatus {
-    ///Proto "label" at "proto-ui-04/src/runtime-status.proto.ts":1302-1340.
-    #[allow(unused_variables)]
-    fn __pui_f0_b0(input_p0: &::std::string::String) -> ::std::string::String {
-        ::std::string::String::from((input_p0).as_str())
-    }
-    ///Proto "tone" at "proto-ui-04/src/runtime-status.proto.ts":1346-1382.
-    #[allow(unused_variables)]
-    fn __pui_f1_b0(input_p1: &::std::string::String) -> ::std::string::String {
-        ::std::string::String::from((input_p1).as_str())
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":126-189.
-    #[allow(unused_variables)]
-    fn __pui_f8_b1(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-chip"),
-                ::gpui::SharedString::new_static("verdant-runtime-chip-success"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":216-279.
-    #[allow(unused_variables)]
-    fn __pui_f8_b3(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-chip"),
-                ::gpui::SharedString::new_static("verdant-runtime-chip-warning"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":304-365.
-    #[allow(unused_variables)]
-    fn __pui_f8_b5(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-chip"),
-                ::gpui::SharedString::new_static("verdant-runtime-chip-error"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":389-449.
-    #[allow(unused_variables)]
-    fn __pui_f8_b7(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-chip"),
-                ::gpui::SharedString::new_static("verdant-runtime-chip-info"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":452-486.
-    #[allow(unused_variables)]
-    fn __pui_f8_b8(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-chip"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":368-449.
-    #[allow(unused_variables)]
-    fn __pui_f8_b6(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("info") {
-            Self::__pui_f8_b7(argument_0)
-        } else {
-            Self::__pui_f8_b8(argument_0)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":282-365.
-    #[allow(unused_variables)]
-    fn __pui_f8_b4(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("error") {
-            Self::__pui_f8_b5(argument_0)
-        } else {
-            Self::__pui_f8_b6(argument_0)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":192-279.
-    #[allow(unused_variables)]
-    fn __pui_f8_b2(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("warning") {
-            Self::__pui_f8_b3(argument_0)
-        } else {
-            Self::__pui_f8_b4(argument_0)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":102-189.
-    #[allow(unused_variables)]
-    fn __pui_f8_b0(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("success") {
-            Self::__pui_f8_b1(argument_0)
-        } else {
-            Self::__pui_f8_b2(argument_0)
-        }
-    }
-    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":1182-1213.
-    #[allow(unused_variables)]
-    fn __pui_f2_b0(
-        input_p1: &::std::string::String,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        Self::__pui_f8_b0((input_p1).as_str())
-    }
-    ///Proto "style" at "proto-ui-04/src/runtime-status.proto.ts":1813-1831.
-    #[allow(unused_variables)]
-    fn __pui_f5_b0(
-        input_p1: &::std::string::String,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        Self::__pui_f2_b0(input_p1)
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":550-611.
-    #[allow(unused_variables)]
-    fn __pui_f9_b1(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-dot"),
-                ::gpui::SharedString::new_static("verdant-runtime-dot-success"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":638-699.
-    #[allow(unused_variables)]
-    fn __pui_f9_b3(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-dot"),
-                ::gpui::SharedString::new_static("verdant-runtime-dot-warning"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":724-783.
-    #[allow(unused_variables)]
-    fn __pui_f9_b5(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-dot"),
-                ::gpui::SharedString::new_static("verdant-runtime-dot-error"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":807-865.
-    #[allow(unused_variables)]
-    fn __pui_f9_b7(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-dot"),
-                ::gpui::SharedString::new_static("verdant-runtime-dot-info"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":868-901.
-    #[allow(unused_variables)]
-    fn __pui_f9_b8(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        {
-            static TOKENS: &[::gpui::SharedString] = &[
-                ::gpui::SharedString::new_static("verdant-runtime-dot"),
-            ];
-            ::gpui::ArcCow::Borrowed(TOKENS)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":786-865.
-    #[allow(unused_variables)]
-    fn __pui_f9_b6(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("info") {
-            Self::__pui_f9_b7(argument_0)
-        } else {
-            Self::__pui_f9_b8(argument_0)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":702-783.
-    #[allow(unused_variables)]
-    fn __pui_f9_b4(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("error") {
-            Self::__pui_f9_b5(argument_0)
-        } else {
-            Self::__pui_f9_b6(argument_0)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":614-699.
-    #[allow(unused_variables)]
-    fn __pui_f9_b2(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("warning") {
-            Self::__pui_f9_b3(argument_0)
-        } else {
-            Self::__pui_f9_b4(argument_0)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":526-611.
-    #[allow(unused_variables)]
-    fn __pui_f9_b0(
-        argument_0: &::core::primitive::str,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        if (argument_0) == ("success") {
-            Self::__pui_f9_b1(argument_0)
-        } else {
-            Self::__pui_f9_b2(argument_0)
-        }
-    }
-    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":1265-1295.
-    #[allow(unused_variables)]
-    fn __pui_f3_b0(
-        input_p1: &::std::string::String,
-    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        Self::__pui_f9_b0((input_p1).as_str())
-    }
-    ///Proto "style" at "proto-ui-04/src/runtime-status.proto.ts":1871-1888.
+    ///Proto "chipStyle" at "proto-ui-04/src/runtime-status.proto.ts":65-488.
     #[allow(unused_variables)]
     fn __pui_f6_b0(
-        input_p1: &::std::string::String,
+        argument_0: &::core::primitive::str,
     ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
-        Self::__pui_f3_b0(input_p1)
+        if (argument_0) == ("success") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-chip"),
+                    ::gpui::SharedString::new_static("verdant-runtime-chip-success"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("warning") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-chip"),
+                    ::gpui::SharedString::new_static("verdant-runtime-chip-warning"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("error") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-chip"),
+                    ::gpui::SharedString::new_static("verdant-runtime-chip-error"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("info") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-chip"),
+                    ::gpui::SharedString::new_static("verdant-runtime-chip-info"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        {
+            static TOKENS: &[::gpui::SharedString] = &[
+                ::gpui::SharedString::new_static("verdant-runtime-chip"),
+            ];
+            ::gpui::ArcCow::Borrowed(TOKENS)
+        }
     }
-    ///Proto "text" at "proto-ui-04/src/runtime-status.proto.ts":1901-1926.
+    ///Proto "dotStyle" at "proto-ui-04/src/runtime-status.proto.ts":490-903.
     #[allow(unused_variables)]
-    fn __pui_f7_b0(input_p0: &::std::string::String) -> ::std::string::String {
-        ::std::string::String::from((input_p0).as_str())
-    }
-    ///Proto "openDock" at "proto-ui-04/src/runtime-status.proto.ts":1602-1658.
-    #[allow(unused_variables)]
-    fn __pui_f4_b0(signals: &mut ::std::vec::Vec<VerdantRuntimeStatusSignal>) -> () {
-        signals
-            .push(
-                VerdantRuntimeStatusSignal::openDockRequest(VerdantRuntimeStatusData0 {
-                    open: true,
-                }),
-            );
-        ()
+    fn __pui_f7_b0(
+        argument_0: &::core::primitive::str,
+    ) -> ::gpui::ArcCow<'static, [::gpui::SharedString]> {
+        if (argument_0) == ("success") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-dot"),
+                    ::gpui::SharedString::new_static("verdant-runtime-dot-success"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("warning") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-dot"),
+                    ::gpui::SharedString::new_static("verdant-runtime-dot-warning"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("error") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-dot"),
+                    ::gpui::SharedString::new_static("verdant-runtime-dot-error"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        if (argument_0) == ("info") {
+            return {
+                static TOKENS: &[::gpui::SharedString] = &[
+                    ::gpui::SharedString::new_static("verdant-runtime-dot"),
+                    ::gpui::SharedString::new_static("verdant-runtime-dot-info"),
+                ];
+                ::gpui::ArcCow::Borrowed(TOKENS)
+            };
+        }
+        {
+            static TOKENS: &[::gpui::SharedString] = &[
+                ::gpui::SharedString::new_static("verdant-runtime-dot"),
+            ];
+            ::gpui::ArcCow::Borrowed(TOKENS)
+        }
     }
     pub fn new(
         props: VerdantRuntimeStatusProps,
@@ -390,8 +223,8 @@ impl VerdantRuntimeStatus {
     }
     pub fn projection(&self) -> VerdantRuntimeStatusProjection {
         VerdantRuntimeStatusProjection {
-            label: Self::__pui_f0_b0(&self.props.label),
-            tone: Self::__pui_f1_b0(&self.props.tone),
+            label: ::std::string::String::from((&self.props.label).as_str()),
+            tone: ::std::string::String::from((&self.props.tone).as_str()),
         }
     }
     pub fn set_props(
@@ -451,15 +284,18 @@ impl VerdantRuntimeStatus {
                 self.__pui_props(props, cx);
                 ::proto_ui_gpui_support::ActionOutcome::Committed
             }
-            VerdantRuntimeStatusCommand::Action4() => {
-                let mut signals = ::std::vec::Vec::new();
-                Self::__pui_f4_b0(&mut signals);
-                if !signals.is_empty() {
-                    for signal in signals {
+            VerdantRuntimeStatusCommand::Action2() => {
+                let signal = VerdantRuntimeStatusSignal::openDockRequest(VerdantRuntimeStatusData0 {
+                    open: true,
+                });
+                ::proto_ui_gpui_support::publish_action(
+                    cx,
+                    |cx| {
                         cx.emit(signal);
-                    }
-                    self.publication.after_effects(cx, Self::__pui_resume);
-                }
+                        &mut self.publication
+                    },
+                    Self::__pui_resume,
+                );
                 ::proto_ui_gpui_support::ActionOutcome::Committed
             }
         }
@@ -477,14 +313,16 @@ impl ::gpui::Render for VerdantRuntimeStatus {
             StatefulInteractiveElement as _,
         };
         //Proto "text region" at "proto-ui-04/src/runtime-status.proto.ts":1901-1926.
-        let text_2 = ::gpui::SharedString::from(Self::__pui_f7_b0(&self.props.label));
+        let text_2 = ::gpui::SharedString::from(
+            ::std::string::String::from((&self.props.label).as_str()),
+        );
         {
             //Proto "button" at "proto-ui-04/src/runtime-status.proto.ts":1782-1936.
             let mut node = ::gpui::div()
                 .id(("VerdantRuntimeStatus", cx.entity_id()))
                 .role(::gpui::Role::Button);
             node = node.aria_label(text_2.clone());
-            for token in (Self::__pui_f5_b0(&self.props.tone)).iter() {
+            for token in (Self::__pui_f6_b0((&self.props.tone).as_str())).iter() {
                 (self.resolve_token)(token.as_str(), node.style());
             }
             if let ::core::option::Option::Some(appearance) = &self.appearance {
@@ -495,9 +333,16 @@ impl ::gpui::Render for VerdantRuntimeStatus {
                 .on_click(
                     cx
                         .listener(|view, _: &::gpui::ClickEvent, _, cx| {
-                            view.__pui_submit(
-                                VerdantRuntimeStatusCommand::Action4(),
+                            ::proto_ui_gpui_support::dispatch_action(
+                                !view.publication.is_publishing(),
+                                view,
                                 cx,
+                                (),
+                                |view, cx, ()| {
+                                    view
+                                        .__pui_submit(VerdantRuntimeStatusCommand::Action2(), cx)
+                                },
+                                |_, _| {},
                             );
                         }),
                 );
@@ -505,7 +350,8 @@ impl ::gpui::Render for VerdantRuntimeStatus {
                 .child({
                     //Proto "i" at "proto-ui-04/src/runtime-status.proto.ts":1845-1891.
                     let mut node = ::gpui::div().flex().flex_row();
-                    for token in (Self::__pui_f6_b0(&self.props.tone)).iter() {
+                    for token in (Self::__pui_f7_b0((&self.props.tone).as_str())).iter()
+                    {
                         (self.resolve_token)(token.as_str(), node.style());
                     }
                     node

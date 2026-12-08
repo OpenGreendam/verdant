@@ -19,6 +19,17 @@ path = "src/main.rs"
 gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
 verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui-04/generated/runtime-status" }
+verdant-action-control = { package = "generated-gpui-verdant-action-control", path = "../../proto-ui-04/generated/action-control" }
+verdant-collection-control = { package = "generated-gpui-verdant-collection-control", path = "../../proto-ui-04/generated/collection-control" }
+verdant-continuous-control = { package = "generated-gpui-verdant-continuous-control", path = "../../proto-ui-04/generated/continuous-control" }
+verdant-drag-source = { package = "generated-gpui-verdant-drag-source", path = "../../proto-ui-04/generated/drag-source" }
+verdant-gesture-surface = { package = "generated-gpui-verdant-gesture-surface", path = "../../proto-ui-04/generated/gesture-surface" }
+verdant-graph-point = { package = "generated-gpui-verdant-graph-point", path = "../../proto-ui-04/generated/graph-point" }
+verdant-normalized-knob = { package = "generated-gpui-verdant-normalized-knob", path = "../../proto-ui-04/generated/normalized-knob" }
+verdant-overlay-control = { package = "generated-gpui-verdant-overlay-control", path = "../../proto-ui-04/generated/overlay-control" }
+verdant-performance-key = { package = "generated-gpui-verdant-performance-key", path = "../../proto-ui-04/generated/performance-key" }
+verdant-scroll-region = { package = "generated-gpui-verdant-scroll-region", path = "../../proto-ui-04/generated/scroll-region" }
+verdant-text-field = { package = "generated-gpui-verdant-text-field", path = "../../proto-ui-04/generated/text-field" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
 verdant-backend = { path = "../verdant-backend" }
