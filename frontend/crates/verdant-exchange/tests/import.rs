@@ -1,4 +1,4 @@
-use verdant_import::{EventKind, FieldDisposition, ImportFormat, ImportOptions, LyricMode, UstEncoding, import};
+use verdant_exchange::ust_import::{EventKind, FieldDisposition, ImportFormat, ImportOptions, LyricMode, UstEncoding, import};
 
 fn ust(events: &str) -> String {
     format!("[#VERSION]\nUST Version1.2\n[#SETTING]\nTempo=120\nTracks=1\n{events}[#TRACKEND]\n")
@@ -12,7 +12,7 @@ fn ustx(notes: &str, extra: &str) -> String {
 fn one_note(extra: &str) -> String {
     format!("  - position: 0\n    duration: 480\n    tone: 60\n    lyric: ma\n{extra}")
 }
-fn parse_ustx(raw: &str) -> verdant_import::ImportResult {
+fn parse_ustx(raw: &str) -> verdant_exchange::ust_import::ImportResult {
     import(ImportFormat::Ustx, raw.as_bytes(), &ImportOptions::default()).unwrap()
 }
 
@@ -164,8 +164,8 @@ fn ustx_pitch_dyn_and_rich_vibrato_use_source_units_and_keep_voicebank_fields() 
     let raw_override = result.report.unsupported_fields().find(|f| f.location.ends_with("/phoneme_overrides")).unwrap();
     assert_eq!(raw_override.source_value[0]["index"], 2);
     assert_eq!(raw_override.source_value[0]["phoneme"], "bank-specific");
-    assert_eq!(result.report.events[0].source_reading_evidence, verdant_import::SourceReadingEvidence::VoicebankPhonemeAlias);
-    assert_eq!(result.report.events[0].reading, verdant_import::ReadingDisposition::Unresolved);
+    assert_eq!(result.report.events[0].source_reading_evidence, verdant_exchange::ust_import::SourceReadingEvidence::VoicebankPhonemeAlias);
+    assert_eq!(result.report.events[0].reading, verdant_exchange::ust_import::ReadingDisposition::Unresolved);
     assert!(note.pronunciation.phonemes.is_empty());
     assert_eq!(result.project.extensions["score_import"]["source"]["sha256"], result.report.source.sha256);
     let roundtrip = serde_json::to_string(&result.project).unwrap();
@@ -190,16 +190,16 @@ fn unnumbered_pinyin_is_only_admitted_by_explicit_option_or_override() {
     assert!(preserved.project.tracks[0].notes[0].pronunciation.pinyin.is_empty());
     let unresolved = preserved.report.unresolved_readings().next().unwrap();
     assert_eq!((&*unresolved.source_id, &*unresolved.source_lyric), ("t0/p0/n0", "ma"));
-    assert_eq!(unresolved.source_reading_evidence, verdant_import::SourceReadingEvidence::LyricOnly);
+    assert_eq!(unresolved.source_reading_evidence, verdant_exchange::ust_import::SourceReadingEvidence::LyricOnly);
     let explicit = import(ImportFormat::Ustx, raw.as_bytes(), &ImportOptions { lyric_mode: LyricMode::Pinyin, ..Default::default() }).unwrap();
     assert_eq!(explicit.project.tracks[0].notes[0].pronunciation.pinyin, "ma");
-    assert_eq!(explicit.report.events[0].reading, verdant_import::ReadingDisposition::DeclaredSourcePinyin);
+    assert_eq!(explicit.report.events[0].reading, verdant_exchange::ust_import::ReadingDisposition::DeclaredSourcePinyin);
     assert_eq!(explicit.report.unresolved_readings().count(), 0);
     let sidecar = br#"{"by_source_id":{"t0/p0/n0":{"pinyin":"ma3"}}}"#;
-    let readings = verdant_import::parse_readings_json(sidecar).unwrap();
+    let readings = verdant_exchange::ust_import::parse_readings_json(sidecar).unwrap();
     let overridden = import(ImportFormat::Ustx, raw.as_bytes(), &ImportOptions { readings, ..Default::default() }).unwrap();
     assert_eq!(overridden.project.tracks[0].notes[0].pronunciation.pinyin, "ma3");
-    assert!(verdant_import::parse_readings_json(br#"{"by_lyric":{"a":{"pinyin":"a1"},"a":{"pinyin":"a2"}}}"#).is_err());
+    assert!(verdant_exchange::ust_import::parse_readings_json(br#"{"by_lyric":{"a":{"pinyin":"a1"},"a":{"pinyin":"a2"}}}"#).is_err());
 }
 
 #[test]
@@ -303,7 +303,7 @@ fn changed_pitch_continuation_retains_each_notes_f0_dyn_identity_and_rejects_a_g
     assert_eq!(result.report.events[1].source_midi_note, Some(64));
     assert_eq!(result.report.events[1].source_start_tick, 240);
     assert_eq!(result.report.events[1].source_duration_tick, 240);
-    assert_eq!(result.report.events[1].reading, verdant_import::ReadingDisposition::Continuation);
+    assert_eq!(result.report.events[1].reading, verdant_exchange::ust_import::ReadingDisposition::Continuation);
     assert_eq!(result.report.tracks[0].source_event_count, 2);
     assert_eq!(result.report.tracks[0].project_note_count, 2);
     assert_eq!(result.report.tracks[0].continuation_count, 1);

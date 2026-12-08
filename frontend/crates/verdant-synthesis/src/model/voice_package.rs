@@ -54,20 +54,21 @@ const SOURCE_FILTER_CONTRACTS: &[u8] =
 /// Exact source statistics and admitted immutable source-package provenance.
 /// Source graph bytes are verified and released; execution uses the separately
 /// pinned native runtime graphs. Integrity admission is not a perceptual test.
+#[cfg(test)]
 #[derive(Debug)]
-pub(super) struct LegacyVoicePackage {
+struct LegacyVoicePackage {
     pub voice: VoiceModel,
     pub manifest: Value,
     pub export: Value,
     pub contracts: Value,
     pub voice_version: String,
-    pub runtime_manifest_sha256: String,
     /// Stable roles: voice_source_manifest, bank_json, bank_tensors, bank_topology,
     /// bank_token, source_controller, source_decoder, source_rights,
     /// source_export, source_contracts.
     pub hashes: BTreeMap<String, String>,
 }
 
+#[cfg(test)]
 impl LegacyVoicePackage {
     pub fn source_manifest_sha256(&self) -> &str {
         &self.hashes["voice_source_manifest"]
@@ -601,6 +602,7 @@ fn export_contract(
 }
 pub(super) struct LegacySourcePackage {
     pub voice: VoiceModel,
+    #[cfg(test)]
     pub manifest: Value,
     pub hashes: BTreeMap<String, String>,
 }
@@ -669,14 +671,24 @@ fn load_source_package_with_pins(directory: &Path, manifest_name: &str, token_pi
     voice.provenance["periodic_filter_phase"] = json!(phase);
     voice.provenance["export_provenance"] = json!({"trained_steps": export["trained_steps"], "checkpoint_sha256": export["checkpoint_sha256"], "quality_admission": export["quality_admission"], "training_clock": export_training_clock(&export)?, "training_noise_policy": export_training_noise_policy(&export)?, "periodic_filter_phase":phase});
     voice.provenance["quality_admission_independently_verified"] = json!(false);
-    Ok((LegacySourcePackage { voice, manifest, hashes }, export, contracts))
+    Ok((
+        LegacySourcePackage {
+            voice,
+            #[cfg(test)]
+            manifest,
+            hashes,
+        },
+        export,
+        contracts,
+    ))
 }
 
+#[cfg(test)]
 fn load_package_with_pins(directory: &Path, token_pin: &str, binary_pin: &str) -> Result<LegacyVoicePackage> {
     let (LegacySourcePackage { voice, manifest, hashes }, export, contracts) =
         load_source_package_with_pins(directory, "voice-source.json", token_pin, binary_pin)?;
-    let (runtime_manifest_sha256, voice_version) = crate::voice::manifest(&directory.join("verdant-voice"), &hashes["voice_source_manifest"])?;
-    Ok(LegacyVoicePackage { voice, manifest, export, contracts, voice_version, runtime_manifest_sha256, hashes })
+    let (_, voice_version) = crate::voice::manifest(&directory.join("verdant-voice"), &hashes["voice_source_manifest"])?;
+    Ok(LegacyVoicePackage { voice, manifest, export, contracts, voice_version, hashes })
 }
 
 /// Explicit migration admission. Every legacy source check still runs; the

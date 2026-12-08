@@ -10,10 +10,12 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Hsla, IntoElement, Menu, MenuItem as OsMenuItem, Render,
-    Role, SharedString, UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle,
-    WindowOptions, div, prelude::*, px, size, uniform_list,
+    App, AppContext, Bounds, Context, Hsla, IntoElement, Render, Role, SharedString,
+    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    prelude::*, px, size, uniform_list,
 };
+#[cfg(not(target_os = "android"))]
+use gpui::{Menu, MenuItem as OsMenuItem};
 use verdant_domain::automation::{AutomationTarget, Interpolation as AutomationInterpolation};
 use verdant_domain::editing::Interpolation;
 use verdant_domain::model::{NoteModulationParameter, VibratoPreset};
@@ -645,6 +647,7 @@ pub fn bind(cx: &mut App) {
     cx.bind_keys(crate::shortcuts::bindings(cx));
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn menus() -> Vec<Menu> {
     let prefs = crate::files::load_prefs();
     let mut file_items = vec![

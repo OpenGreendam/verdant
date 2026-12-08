@@ -155,4 +155,13 @@ mod tests {
         assert!(parse_json(br#"{"artifacts":{"decoder":{"bytes":1,"bytes":2}}}"#).is_err());
         assert!(parse_json(br#"{"a":1} {}"#).is_err());
     }
+
+    #[test]
+    fn voice_format_constants_and_sha256_validator_match_contract() {
+        assert_eq!(SCHEMA, "verdant-voice-package/2");
+        assert_eq!(PACKAGE_FILES.len(), 5);
+        assert!(valid_sha256(&"a".repeat(64)));
+        assert!(!valid_sha256(&"A".repeat(64)));
+        assert!(!valid_sha256(&"a".repeat(63)));
+    }
 }

@@ -47,7 +47,7 @@ mod presentation;
 mod source_selection_tests;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
-pub(crate) enum DeviceTarget { Track(TrackId), Master }
+pub enum DeviceTarget { Track(TrackId), Master }
 
 impl From<TrackId> for DeviceTarget {
     fn from(track: TrackId) -> Self { Self::Track(track) }

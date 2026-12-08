@@ -45,7 +45,7 @@ verdant skill install --all --agent generic --scope project
 
 CLI 与桌面共用工程和音频服务；插件、混音、预设、音频片段和分析均使用可发现的原子操作。`verdant-cli` 保留为兼容别名，`verdant worker --stdio` 是顺序执行的工作流 worker，与独立声库进程 `verdant-worker` 区分。离线技能随包提供，安装和更新保护用户修改。[入口、工作流与技能安装](frontend/docs/AGENT-AUTOMATION.md)。DeepSeek Harness 插件调用 `verdant-cli/1`，在受管会话中交付试听和工程。[命令与协议](spec/CLI-DSH.md) · [插件源码](plugins/dsh/)
 
-已有专用工具分别见 [UST／USTX 导入](frontend/crates/verdant-import/README.md)、[乐谱交换](frontend/crates/verdant-exchange/README.md)和 [worker 协议](backend/README.md)。DeepSeek Harness 插件与音频效果宿主 `verdant-plughost` 分别维护。
+已有专用工具分别见 [乐谱交换（含 UST／USTX 导入）](frontend/crates/verdant-exchange/README.md)和 [worker 协议](backend/README.md)。DeepSeek Harness 插件与音频效果宿主 `verdant-plughost` 分别维护。
 
 ## 开发与来源
 

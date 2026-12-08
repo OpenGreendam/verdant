@@ -6805,16 +6805,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "verdant-import"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "serde_json",
- "verdant-domain",
- "verdant-exchange",
-]
-
-[[package]]
 name = "verdant-media"
 version = "0.1.0"
 dependencies = [
@@ -6952,7 +6942,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "verdant-voice-format",
+ "verdant-domain",
  "zip 6.0.0",
 ]
 
@@ -6983,13 +6973,6 @@ dependencies = [
  "verdant-synthesis",
  "windows-sys 0.60.2",
  "zip 6.0.0",
-]
-
-[[package]]
-name = "verdant-voice-format"
-version = "0.1.0"
-dependencies = [
- "verdant-domain",
 ]
 
 [[package]]

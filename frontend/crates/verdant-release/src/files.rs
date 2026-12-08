@@ -179,14 +179,6 @@ pub(crate) fn parse_json<T: DeserializeOwned>(bytes: &[u8]) -> Result<T> {
     Ok(serde_json::from_value(value)?)
 }
 
-pub(crate) fn read_json<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let file = regular(path)?;
-    ensure!(file.metadata()?.len() <= MAX_JSON, "JSON exceeds admission limit: {}", path.display());
-    let mut bytes = Vec::new();
-    file.take(MAX_JSON + 1).read_to_end(&mut bytes)?;
-    parse_json(&bytes)
-}
-
 pub(crate) fn hash_bound<T: DeserializeOwned>(path: &Path, expected: &str) -> Result<T> {
     ensure!(valid_sha(expected), "expected a lowercase SHA256");
     let mut file = regular(path)?;
