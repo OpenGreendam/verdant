@@ -9,6 +9,9 @@
 //! `--worker real` launches the owned Rust `verdant-worker` executable on desktop,
 //! or runs the synthesis worker in-process on Android.
 
+// macOS and Windows keep their native alerts, so the in-window prompt is
+// only compiled where `open_editor_window` installs it.
+#[cfg(not(any(target_os = "macos", windows)))]
 mod alert;
 #[cfg(target_os = "android")]
 pub mod android;
