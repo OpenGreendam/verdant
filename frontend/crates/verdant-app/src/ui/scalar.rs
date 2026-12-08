@@ -8,10 +8,11 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, App, Bounds, Context, Entity, FocusHandle, Focusable, HitboxBehavior,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce, Role,
-    SharedString, WeakEntity, Window, canvas, div, prelude::*,
+    AccessibleAction, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable,
+    HitboxBehavior, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce,
+    Role, SharedString, WeakEntity, Window, canvas, div, prelude::*,
 };
+use verdant_continuous_control::{VerdantContinuousControl, VerdantContinuousControlProps};
 use verdant_session::{ControlEffect, ControlGesturePlanner, ControlGuards, GestureEvent, GesturePhase};
 
 use super::{
@@ -322,6 +323,10 @@ impl Actions {
             _ => None,
         };
         if let Some(val) = next {
+            let proto = ent.read(cx).proto.clone();
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).commitDirect(val);
+            });
             emit_to_editor(
                 &target,
                 Event {
@@ -385,6 +390,26 @@ impl Actions {
     }
 }
 
+fn to_proto_props(spec: &Spec, authority: &UiAuthority) -> VerdantContinuousControlProps {
+    VerdantContinuousControlProps {
+        label: spec.label.clone(),
+        value: spec.value,
+        min: spec.min,
+        max: spec.max,
+        defaultValue: spec.default_value,
+        step: spec.step,
+        fineStep: spec.fine_step,
+        dragMode: spec.drag_mode.to_owned(),
+        trackPress: spec.track_press.to_owned(),
+        doubleAction: spec.double_action.to_owned(),
+        tapAction: spec.tap_action.to_owned(),
+        keyMode: spec.key_mode.to_owned(),
+        previewEcho: spec.preview_echo,
+        disabled: spec.disabled,
+        authority: authority.key(),
+    }
+}
+
 struct ScalarState {
     focus: FocusHandle,
     target: RefCell<Target>,
@@ -401,6 +426,7 @@ struct ScalarState {
     bounds: RefCell<Option<Bounds<Pixels>>>,
     hitbox: RefCell<Option<gpui::HitboxId>>,
     lease: Option<Rc<MoveGestureLease>>,
+    proto: Entity<VerdantContinuousControl>,
 }
 
 impl Focusable for ScalarState {
@@ -563,7 +589,7 @@ impl MoveGestureBinding for ScalarBinding {
             GesturePhase::Armed
         };
 
-        ent.update(cx, |state, cx| {
+        let proto = ent.update(cx, |state, cx| {
             state.phase.set(next_phase);
             state.initial_value.set(spec.value);
             state.drag_origin.set(origin_val);
@@ -574,6 +600,10 @@ impl MoveGestureBinding for ScalarBinding {
                 }
             }
             cx.notify();
+            state.proto.clone()
+        });
+        proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).begin(origin_val, immediate_drag);
         });
 
         emit_to_editor(
@@ -645,14 +675,18 @@ impl MoveGestureBinding for ScalarBinding {
             mapped.value
         };
         let val = raw.clamp(spec.min, spec.max);
-        ent.update(cx, |state, cx| {
+        let proto = ent.update(cx, |state, cx| {
             state.phase.set(plan.next_phase);
             if plan.effects.contains(&ControlEffect::Preview) {
                 state.live_value.set(val);
             }
             cx.notify();
+            state.proto.clone()
         });
         if plan.effects.contains(&ControlEffect::Preview) {
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).preview(val, threshold);
+            });
             emit_to_editor(
                 &target,
                 Event {
@@ -727,10 +761,14 @@ impl MoveGestureBinding for ScalarBinding {
             mapped.value
         }
         .clamp(spec.min, spec.max);
-        ent.update(cx, |state, cx| {
+        let proto = ent.update(cx, |state, cx| {
             state.phase.set(GesturePhase::Idle);
             state.live_value.set(val);
             cx.notify();
+            state.proto.clone()
+        });
+        proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).finish(val, threshold);
         });
         if plan.effects.contains(&ControlEffect::Commit) {
             emit_to_editor(
@@ -774,7 +812,7 @@ impl MoveGestureBinding for ScalarBinding {
         let Some((window, cx)) = context else {
             return;
         };
-        let (target, initial, capture, was_active) = ent.update(cx, |state, cx| {
+        let (target, initial, capture, was_active, proto) = ent.update(cx, |state, cx| {
             let active = state.contact.input.replace(None).is_some()
                 || state.phase.get() != GesturePhase::Idle;
             state.phase.set(GesturePhase::Idle);
@@ -786,7 +824,11 @@ impl MoveGestureBinding for ScalarBinding {
                 initial,
                 state.capture.borrow_mut().take(),
                 active,
+                state.proto.clone(),
             )
+        });
+        proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).cancel("host-cancel".to_owned());
         });
         if let Some(cap) = capture {
             cap.release(window, cx);
@@ -885,6 +927,7 @@ impl RenderOnce for Scalar {
             contact.window.set(Some(window.window_handle()));
             let lease = MoveGestureLease::new(Box::new(ScalarBinding { state: weak }));
             *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
+            let proto = cx.new(|_| VerdantContinuousControl::new(to_proto_props(&spec, &authority)));
             ScalarState {
                 focus: cx.focus_handle(),
                 target: RefCell::new(target.clone()),
@@ -901,22 +944,50 @@ impl RenderOnce for Scalar {
                 bounds: RefCell::new(None),
                 hitbox: RefCell::new(None),
                 lease: Some(lease),
+                proto,
             }
         });
 
-        let cancel_needed = state.update(cx, |s, _| {
+        let (cancel_needed, proto, sync_live) = state.update(cx, |s, _| {
             let auth_changed = s.target.borrow().authority != authority
                 || s.target.borrow().dialog != target.dialog;
             *s.target.borrow_mut() = target;
             *s.geometry.borrow_mut() = self.geometry;
             *s.track_geometry.borrow_mut() = self.track_geometry;
             let active = s.phase.get() != GesturePhase::Idle;
-            if !active || (!spec.preview_echo && (s.spec.value - spec.value).abs() > 1e-12) {
+            let force_sync = !spec.preview_echo && (s.spec.value - spec.value).abs() > 1e-12;
+            if !active || force_sync {
                 s.live_value.set(spec.value);
             }
             s.spec = spec.clone();
-            (spec.disabled || auth_changed) && active
+            (
+                (spec.disabled || auth_changed) && active,
+                s.proto.clone(),
+                (!active, force_sync),
+            )
         });
+        let auth_key = authority.key();
+        let props_changed = {
+            let p = proto.read(cx).projection();
+            p.label() != spec.label.as_str()
+                || p.value().to_bits() != spec.value.to_bits()
+                || p.min().to_bits() != spec.min.to_bits()
+                || p.max().to_bits() != spec.max.to_bits()
+                || p.defaultValue().to_bits() != spec.default_value.to_bits()
+                || p.step().to_bits() != spec.step.to_bits()
+                || p.fineStep().to_bits() != spec.fine_step.to_bits()
+                || p.disabled() != spec.disabled
+                || p.authority() != auth_key.as_str()
+        };
+        if props_changed {
+            let next_props = to_proto_props(&spec, &authority);
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.set_props(next_props, cx);
+                if sync_live.0 || sync_live.1 {
+                    let _ = ctrl.actions(cx).syncExternalValue(spec.value, sync_live.1);
+                }
+            });
+        }
 
         if cancel_needed {
             if let Some(lease) = state.read(cx).lease.clone() {
