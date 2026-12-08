@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# Builds Verdant (`verdant-app` cdylib + `VerdantActivity.java`) into a signed arm64 APK.
+# Builds Verdant (`verdant-app` cdylib + `VerdantActivity.java`) into an arm64 APK.
 #
 # Requires: the aarch64-linux-android Rust target, the Android NDK (ANDROID_NDK_HOME),
 # SDK build-tools (ANDROID_BUILD_TOOLS, containing aapt2/d8/zipalign/apksigner), a platform
 # android.jar (ANDROID_JAR), and a JDK (javac/keytool).
+# Optional: UNSIGNED=1 skips keytool/apksigner and outputs $out/verdant-android-unsigned.apk.
 # Optional: ONNXRUNTIME_ANDROID_SO (or ANDROID_ONNXRUNTIME_SO / ONNXRUNTIME_SO) pointing to
 # arm64-v8a libonnxruntime.so to package neural synthesis support inside the APK.
 set -euo pipefail
@@ -16,6 +17,7 @@ verdant_activity_java="$gpui_android_dir/android/java/dev/opengreendam/verdant/V
 manifest="$app_crate_dir/android/AndroidManifest.xml"
 
 profile="${PROFILE:-release}"
+unsigned="${UNSIGNED:-0}"
 target="aarch64-linux-android"
 api="${ANDROID_API:-26}"
 
@@ -37,14 +39,16 @@ library="$target_dir/$target/$profile/libverdant_app.so"
 out="$target_dir/verdant-android-apk"
 # The APK output directory is replaced on every build. Keep private keys elsewhere.
 keystore="${DEBUG_KEYSTORE:-$HOME/.android/debug.keystore}"
-keystore_path="$(realpath -m -- "$keystore")"
-out_path="$(realpath -m -- "$out")"
-case "$keystore_path" in
-    "$out_path" | "$out_path"/*)
-        echo "DEBUG_KEYSTORE must be outside $out" >&2
-        exit 1
-        ;;
-esac
+if [ "$unsigned" != "1" ]; then
+    keystore_path="$(realpath -m -- "$keystore")"
+    out_path="$(realpath -m -- "$out")"
+    case "$keystore_path" in
+        "$out_path" | "$out_path"/*)
+            echo "DEBUG_KEYSTORE must be outside $out" >&2
+            exit 1
+            ;;
+    esac
+fi
 
 cargo_profile_flag=()
 [ "$profile" = release ] && cargo_profile_flag=(--release)
@@ -78,6 +82,12 @@ cp "$out/dex/classes.dex" "$out/stage/classes.dex"
 
 # 16 KiB page alignment keeps uncompressed native libraries loadable on Android 15+.
 "$ANDROID_BUILD_TOOLS/zipalign" -f -P 16 4 "$out/unaligned.apk" "$out/aligned.apk"
+
+if [ "$unsigned" = "1" ]; then
+    mv -f "$out/aligned.apk" "$out/verdant-android-unsigned.apk"
+    echo "$out/verdant-android-unsigned.apk"
+    exit 0
+fi
 
 if [ ! -f "$keystore" ]; then
     (
