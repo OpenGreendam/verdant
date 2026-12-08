@@ -10,6 +10,7 @@ use gpui::{
     Point, Render, RenderOnce, Role, ShapedLine, SharedString, TextInputConfiguration, TextRun,
     UTF16Selection, Window, canvas, div, fill, prelude::*, px,
 };
+use verdant_text_field::{VerdantTextField, VerdantTextFieldProps};
 
 use super::UiAuthority;
 use crate::theme::Theme;
@@ -107,6 +108,7 @@ pub(crate) struct Field {
     last_bounds: Option<Bounds<Pixels>>,
     was_focused: bool,
     callback: Option<Callback>,
+    proto: Entity<VerdantTextField>,
 }
 
 impl EventEmitter<Event> for Field {}
@@ -210,6 +212,9 @@ impl Field {
         }
         cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
             this.marked_range = None;
+            this.proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).blur();
+            });
             if this.options.commit_on_blur {
                 let val = this.value.clone();
                 this.publish(Event::Blur { value: val }, window, cx);
@@ -217,6 +222,26 @@ impl Field {
             cx.notify();
         })
         .detach();
+
+        let proto = cx.new(|_| {
+            VerdantTextField::new(VerdantTextFieldProps {
+                label: label.to_owned(),
+                initialValue: initial.clone(),
+                readOnly: false,
+                disabled: false,
+                submitOnEnter: options.submit_on_enter,
+                cancelOnEscape: options.cancel_on_escape,
+                advanceOnTab: options.advance_on_tab,
+                commitOnBlur: options.commit_on_blur,
+                searchNavigation: options.search_navigation,
+                hasNumeric: options.numeric.is_some(),
+            })
+        });
+        let init_s0 = byte_to_utf16(&initial, selection.start) as f64;
+        let init_s1 = byte_to_utf16(&initial, selection.end) as f64;
+        proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).setSelection(init_s0, init_s1, false);
+        });
 
         Self {
             focus,
@@ -234,6 +259,7 @@ impl Field {
             last_bounds: None,
             was_focused: false,
             callback: None,
+            proto,
         }
     }
 
@@ -264,6 +290,11 @@ impl Field {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.typing_coalescing = false;
+        let val = self.value.clone();
+        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).syncValue(val, 0.0, s1, false, false);
+        });
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
@@ -275,19 +306,33 @@ impl Field {
         let end = utf16_to_byte(&self.value, selection_utf16.end);
         self.selection = start.min(end)..start.max(end);
         self.selection_reversed = false;
+        let s0 = byte_to_utf16(&self.value, self.selection.start) as f64;
+        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).setSelection(s0, s1, false);
+        });
         cx.notify();
     }
 
     pub fn request_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).submit();
+        });
         let value = self.value.clone();
         self.publish(Event::Submit { value }, window, cx);
     }
 
     pub fn request_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).cancel();
+        });
         self.publish(Event::Cancel, window, cx);
     }
 
     pub fn request_advance(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).advance(forward);
+        });
         let value = self.value.clone();
         self.publish(Event::Advance { value, forward }, window, cx);
     }
@@ -356,6 +401,13 @@ impl Field {
         self.value = formatted.clone();
         self.selection = 0..self.value.len();
         self.selection_reversed = false;
+        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
+        let proto_val = formatted.clone();
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl
+                .actions(cx)
+                .editText(proto_val, 0.0, s1, false, false, false);
+        });
         self.publish(
             Event::Changed {
                 value: formatted,
@@ -698,6 +750,9 @@ impl gpui::EntityInputHandler for Field {
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.take().is_some() {
+            self.proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).endComposition();
+            });
             let val = self.value.clone();
             self.publish(Event::CompositionEnd { value: val }, window, cx);
             cx.notify();
@@ -734,6 +789,19 @@ impl gpui::EntityInputHandler for Field {
         self.selection_reversed = false;
 
         let val = self.value.clone();
+        let caret16 = byte_to_utf16(&self.value, caret) as f64;
+        let coalescing = self.typing_coalescing;
+        let proto_val = val.clone();
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).editText(
+                proto_val,
+                caret16,
+                caret16,
+                false,
+                was_composing,
+                coalescing,
+            );
+        });
         if was_composing {
             self.publish(Event::CompositionEnd { value: val.clone() }, window, cx);
         }
@@ -779,10 +847,19 @@ impl gpui::EntityInputHandler for Field {
         self.selection_reversed = false;
 
         let val = self.value.clone();
+        let is_composing = self.marked_range.is_some();
+        let s0 = byte_to_utf16(&self.value, self.selection.start) as f64;
+        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
+        let proto_val = val.clone();
+        self.proto.update(cx, |ctrl, cx| {
+            let _ = ctrl
+                .actions(cx)
+                .editText(proto_val, s0, s1, is_composing, false, false);
+        });
         self.publish(
             Event::Changed {
                 value: val,
-                composing: self.marked_range.is_some(),
+                composing: is_composing,
             },
             window,
             cx,
@@ -860,6 +937,11 @@ impl Render for Field {
         if focused && !self.was_focused && self.options.select_all {
             self.selection = 0..self.value.len();
             self.selection_reversed = false;
+        }
+        if focused != self.was_focused {
+            self.proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).setFocused(focused);
+            });
         }
         self.was_focused = focused;
 
