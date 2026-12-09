@@ -143,4 +143,4 @@ red/[en/xsampa:r\ E d]
 
 [项目入口](../README.md) · [构建与发行](../RELEASE.md) · [平台验收](docs/PLATFORM-ACCEPTANCE.md) · [内置插件与原生界面](docs/NATIVE-PLUGIN-SUITE.md) · [路线图](ROADMAP.md) · [规格](../SPEC.md) · [CLI／DSH 设计](../spec/CLI-DSH.md)
 
-开发使用现有开发容器与锁定工具链；Proto-UI 0.4 的 Compiler 固定身份见 `proto-ui-04/compiler.pin.json`，源位于 `proto-ui-04/src/`，生成物位于 `proto-ui-04/generated/`，用 `PROTO_UI_DIR=<Proto-UI 检出> PROTO_NODE=<Node 24> scripts/compile-proto04.sh` 重新生成。
+开发使用现有开发容器与锁定工具链；Proto-UI 0.4 的 Compiler 固定身份见 `proto-ui-04/compiler.pin.json`，源位于 `proto-ui-04/src/`，生成物位于 `proto-ui-04/generated/`。在 `frontend/` 下用 `PROTO_UI_DIR=<Proto-UI 检出> PROTO_NODE=<Node 24> scripts/compile-proto04.sh --all` 重新生成全部单元；`PROTO_UI_DIR` 指向固定 revision 的 Proto-UI 检出，该检出的 `node_modules` 须已安装。
