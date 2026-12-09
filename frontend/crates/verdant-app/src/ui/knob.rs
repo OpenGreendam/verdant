@@ -899,6 +899,13 @@ impl RenderOnce for Knob {
                 let fine = if event.keystroke.modifiers.shift { 0.1 } else { 1.0 };
                 let key = event.keystroke.key.as_str();
                 match key {
+                    "escape" => {
+                        let contact = ent.read(cx).contact.clone();
+                        if contact.cancel_in_window(window, cx) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
                     "tab"
                         if !event.keystroke.modifiers.control
                             && !event.keystroke.modifiers.alt
