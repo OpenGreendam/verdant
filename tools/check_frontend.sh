@@ -6,41 +6,13 @@ repo=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 : "${VERDANT_ONNXRUNTIME_LIBRARY:?Set the native ONNX Runtime 1.23.2 library for package validation}"
 : "${VERDANT_ONNXRUNTIME_WHEEL:?Set the pinned ONNX Runtime 1.23.2 wheel for packaging}"
 cd "$repo/frontend"
-# Fresh compilation is the default production gate. A retained-only Rust lane
-# must opt in explicitly, and CI makes that lane depend on proto-fresh. Missing
-# upstream sources are never silently accepted as fresh-compilation evidence.
-proto_ui_producer="$repo/frontend/proto-ui/tools/build-proto-ui.mjs"
-proto_ui_rules="$repo/frontend/proto-ui/tools/check-proto-ui-rules.mjs"
-if command -v node >/dev/null 2>&1; then
-    node "$proto_ui_rules"
-    case "${VERDANT_PROTO_UI_MODE:-fresh}" in
-        fresh)
-            if [ -n "${VERDANT_PROTO_UI_UPSTREAM:-}" ]; then
-                node "$proto_ui_producer" --check --upstream "$VERDANT_PROTO_UI_UPSTREAM"
-            else
-                node "$proto_ui_producer" --check
-            fi ;;
-        retained)
-            printf 'Checking retained Proto-UI artifacts; this lane does not prove fresh compilation.\n'
-            node "$proto_ui_producer" --check-retained ;;
-        *) printf 'VERDANT_PROTO_UI_MODE must be fresh or retained.\n' >&2
-           exit 4 ;;
-    esac
-else
-    printf 'Proto UI artifact validation requires node.\n' >&2
-    exit 5
-fi
+# The retained Proto-UI 0.4 Rust (proto-ui-04/generated/) is recompiled from
+# the pinned compiler by the frontend workflow's proto04 job before this gate
+# runs; here it is only compiled, tested and packaged as an ordinary crate.
 # A cold CI cache must be populated explicitly before offline compilation.
 # Pre-provisioned disconnected containers may set CARGO_NET_OFFLINE=true.
 cargo fetch --locked
-# Full metadata includes build/dev/target-specific edges. It also proves that
-# the real session/protocol closure reaches the std-only data crates without
-# reaching the native components, SDK, GPUI or image support in this workspace.
 mkdir -p "${CARGO_TARGET_DIR:-target}"
-proto_ui_graph="${CARGO_TARGET_DIR:-target}/proto-ui-gpui-graph.json"
-node "$repo/frontend/proto-ui/tools/check-cargo-gpui.mjs" --offline > "$proto_ui_graph"
-cat "$proto_ui_graph"
-cargo build --offline --locked --workspace --features verdant-test-worker/protocol-fixture
 worker_target=$(CDPATH= cd -- "${CARGO_TARGET_DIR:-target}" && pwd)
 reject_package_target() {
     printf 'Refusing package cleanup in a root or source directory: %s\n' "$worker_target" >&2
@@ -55,12 +27,10 @@ case "$worker_target/" in
         reject_package_target;;
 esac
 export VERDANT_WORKER_BINARY="$worker_target/debug/verdant-worker"
-export VERDANT_TEST_WORKER_BINARY="$worker_target/debug/verdant-test-worker"
-cargo test --offline --locked --workspace --features verdant-test-worker/protocol-fixture
-cargo test --offline --locked -p proto-ui-gpui-native --features test-support,gpui/test-support --lib -- --test-threads=1
-cargo test --offline --locked -p proto-ui-gpui-native --features test-support,gpui/test-support,gpui-modern-element-api,gpui-text-selection-notification --lib -- --test-threads=1
+cargo build --offline --locked --workspace
+cargo test --offline --locked --workspace
 # Packages need the optimized DSP host: debug oversampling can miss realtime deadlines.
-cargo build --offline --locked --release -p verdant-app -p verdant-cli -p verdant-launcher \
+cargo build --offline --locked --release -p verdant-app -p verdant-cli \
     -p verdant-worker -p verdant-plughost -p verdant-voice -p verdant-release
 # CI caches the target directory and uploads package-smoke.*. Remove only
 # these generated smoke outputs so an older cached package cannot be uploaded

@@ -92,6 +92,10 @@ fn source_kind(path: &str) -> bool {
         // Embedded OFL fonts ship in their preferred form for modification;
         // admitted only beside their bundled licence, never elsewhere.
         || (path.starts_with("frontend/crates/verdant-app/assets/fonts/") && name.ends_with(".otf"))
+        // The Android activity is the only Java authoring source; it is
+        // admitted only beside the crate that builds the APK, never as a
+        // blanket `.java` permission across the public source scope.
+        || (path.starts_with("frontend/crates/gpui_android/android/java/") && name.ends_with(".java"))
         || Path::new(path).extension().and_then(|s| s.to_str()).is_some_and(|ext| matches!(ext,
             "rs" | "toml" | "lock" | "json" | "md" | "txt" | "html" | "css" | "js" | "mjs" | "ts"
             | "sh" | "ps1" | "cmd" | "bat" | "sha256" | "verp" | "ufdata" | "vsqx" | "desktop"

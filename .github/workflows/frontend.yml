@@ -15,26 +15,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  proto-retained:
-    name: Proto-UI retained artifacts and regression tests
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10.32.1'
-      - name: Install locked producer dependencies
-        run: pnpm --dir frontend/proto-ui install --frozen-lockfile --ignore-scripts
-      - name: Check retained artifacts without an upstream checkout
-        run: node frontend/proto-ui/tools/build-proto-ui.mjs --check-retained
-      - name: Regress TOML, pin, and publication boundaries
-        run: pnpm --dir frontend/proto-ui test
-
-  proto-fresh:
-    name: Proto-UI fresh pinned compilation
+  # Proto-UI 0.3 (frontend/proto-ui/) was removed in Wave 2b. The only retained
+  # generated source is frontend/proto-ui-04/generated/, so one job now proves
+  # that it is exactly what the pinned 0.4 compiler produces.
+  proto04:
+    name: Proto-UI 0.4 pinned compilation matches retained Rust
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -46,18 +31,25 @@ jobs:
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync, readFileSync } from 'node:fs';
-          const pin = JSON.parse(readFileSync('frontend/proto-ui/compiler.pin.json', 'utf8'));
-          const input = JSON.parse(readFileSync('frontend/proto-ui/src/upstream-input/provenance.json', 'utf8'));
+          const pin = JSON.parse(readFileSync('frontend/proto-ui-04/compiler.pin.json', 'utf8'));
           if (pin.upstream.repository !== 'https://github.com/Proto-UI/Proto-UI'
             || !/^[0-9a-f]{40}$/.test(pin.upstream.revision)
-            || !/^pnpm@\d+\.\d+\.\d+$/.test(pin.packageVersions.packageManager)) {
-            throw new Error('Unsupported compiler repository, revision, or package-manager pin');
+            || !/^pnpm@\d+\.\d+\.\d+$/.test(pin.toolchain.packageManager)
+            || !/^24\.\d+\.\d+$/.test(pin.toolchain.node)
+            || pin.target !== 'gpui') {
+            throw new Error('Unsupported compiler repository, revision, toolchain, or target pin');
           }
-          if (input.repository !== pin.upstream.repository || !/^[0-9a-f]{40}$/.test(input.revision)) {
-            throw new Error('Unsupported vendored Input repository or source revision');
+          const units = Object.entries(pin.units ?? {});
+          if (units.length === 0) throw new Error('The compiler pin declares no units');
+          for (const [unit, entry] of units) {
+            if (!/^[a-z0-9-]+$/.test(unit) || !/^[A-Z][A-Za-z0-9]*$/.test(entry.name)
+              || entry.source !== `proto-ui-04/src/${unit}.proto.ts`
+              || entry.generated !== `proto-ui-04/generated/${unit}/Component.rs`) {
+              throw new Error(`Unsupported unit pin: ${unit}`);
+            }
           }
           appendFileSync(process.env.GITHUB_OUTPUT,
-            `revision=${pin.upstream.revision}\npnpm=${pin.packageVersions.packageManager.slice(5)}\ninput-revision=${input.revision}\n`);
+            `revision=${pin.upstream.revision}\npnpm=${pin.toolchain.packageManager.slice(5)}\n`);
           JS
       - uses: actions/checkout@v4
         with:
@@ -65,49 +57,37 @@ jobs:
           ref: ${{ steps.compiler-pin.outputs.revision }}
           path: .ci/proto-ui-upstream
           persist-credentials: false
-      - name: Fetch the recorded official Input source for identity checks
-        env:
-          INPUT_SOURCE_REVISION: ${{ steps.compiler-pin.outputs.input-revision }}
-        # Keep the compiler checkout at its pin; the source identity test also
-        # compares the vendored bytes with this separately recorded Git commit.
-        run: git -C .ci/proto-ui-upstream fetch --no-tags --depth=1 origin "$INPUT_SOURCE_REVISION"
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ steps.compiler-pin.outputs.pnpm }}
-      - name: Install full pinned compiler and producer dependency closures
-        run: |
-          pnpm --dir frontend/proto-ui install --frozen-lockfile --ignore-scripts
-          pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts
-      - name: Recompile every unit with the pinned compiler
-        run: node frontend/proto-ui/tools/build-proto-ui.mjs --check --upstream .ci/proto-ui-upstream
-      - name: Verify source-graph changes and producer boundaries
+      - name: Install the pinned compiler dependency closure
+        run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts --filter "@proto.ui/compiler..."
+      - name: Recompile every unit with the pinned compiler and compare with the retained Rust
+        working-directory: frontend
         env:
-          PROTO_UI_UPSTREAM: ${{ github.workspace }}/.ci/proto-ui-upstream
-        run: pnpm --dir frontend/proto-ui test
-      - name: Prepare a native consumer source-mutation experiment
-        run: node frontend/proto-ui/tools/check-native-source-mutation.mjs --prepare .ci/proto-ui-source-mutation --upstream .ci/proto-ui-upstream
-      - name: Pass verbatim compiler outputs to the native Rust lane
-        uses: actions/upload-artifact@v4
-        with:
-          name: proto-ui-source-mutation-fixtures
-          path: .ci/proto-ui-source-mutation/
-          include-hidden-files: true
-          if-no-files-found: error
+          PROTO_UI_DIR: ${{ github.workspace }}/.ci/proto-ui-upstream
+        run: |
+          set -eu
+          pin=proto-ui-04/compiler.pin.json
+          units=$(node -e 'process.stdout.write(Object.keys(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).units).join(" "))' "$pin")
+          for unit in $units; do
+            name=$(node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).units[process.argv[2]].name)' "$pin" "$unit")
+            fresh=$(mktemp -d)/Component.rs
+            ./scripts/compile-proto04.sh "proto-ui-04/src/$unit.proto.ts" "$fresh" "$name"
+            if ! cmp -s "$fresh" "proto-ui-04/generated/$unit/Component.rs"; then
+              echo "::error::Retained $unit Rust differs from the pinned compiler output"
+              diff -u "proto-ui-04/generated/$unit/Component.rs" "$fresh" | head -200
+              exit 1
+            fi
+            echo "$unit: retained Rust matches the pinned compiler output"
+          done
 
   headless-session:
     name: Session build without native UI libraries
-    needs: [proto-retained, proto-fresh]
+    needs: [proto04]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10.32.1'
-      - name: Install the locked graph checker
-        run: pnpm --dir frontend/proto-ui install --frozen-lockfile --ignore-scripts
       - uses: actions/cache@v4
         with:
           path: |
@@ -131,9 +111,25 @@ jobs:
             '
       - name: Prove session dependencies exclude native components and support
         run: |
-          node frontend/proto-ui/tools/check-cargo-gpui.mjs --metadata .ci/headless-metadata.json > .ci/headless-graph.json
-          cat .ci/headless-graph.json
-      - name: Compile and test the real session and typed planners without native UI libraries
+          rust_image=$(sed -n 's/^ARG RUST_IMAGE=//p' frontend/Dockerfile)
+          docker run --rm --memory=8g --cpus=2 \
+            --mount type=bind,src="$PWD",dst=/workspace \
+            --mount type=bind,src="$PWD/.ci/headless-cargo",dst=/cargo-cache \
+            --mount type=bind,src="$PWD/.ci/headless-target",dst=/build \
+            --env CARGO_HOME=/cargo-cache --env CARGO_TARGET_DIR=/build \
+            --env CARGO_BUILD_JOBS=2 --env CARGO_INCREMENTAL=0 \
+            --env CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_PROFILE_TEST_DEBUG=0 \
+            --workdir /workspace/frontend "$rust_image" sh -eu -c '
+              cargo tree --locked --offline --all-features -p verdant-session -e normal --prefix none \
+                > /build/headless-session-tree.txt
+              cat /build/headless-session-tree.txt
+              if grep -Eq "^(gpui|gpui_platform|gpui_wgpu|proto-ui-gpui-support|verdant-app|verdant-audio|verdant-voice|verdant-plugins|verdant-plughost) " \
+                /build/headless-session-tree.txt; then
+                echo "The headless session closure reaches native components or GPUI support" >&2
+                exit 1
+              fi
+            '
+      - name: Compile and test the real session and its headless planners without native UI libraries
         run: |
           rust_image=$(sed -n 's/^ARG RUST_IMAGE=//p' frontend/Dockerfile)
           # Use the unmodified Rust base image, not verdant-dev; no GPUI apt
@@ -146,35 +142,21 @@ jobs:
             --env CARGO_BUILD_JOBS=2 --env CARGO_INCREMENTAL=0 \
             --env CARGO_PROFILE_DEV_DEBUG=0 --env CARGO_PROFILE_TEST_DEBUG=0 \
             --workdir /workspace/frontend "$rust_image" \
-            cargo test --locked --offline --all-features \
-              -p verdant-session -p verdant-ui-protocol \
-              -p verdant-note-gesture-data -p verdant-control-gesture-data
+            cargo test --locked --offline --all-features -p verdant-session
       - name: Retain complete headless graph evidence
         uses: actions/upload-artifact@v4
         with:
-          name: proto-ui-headless-session
+          name: headless-session
           path: |
             .ci/headless-metadata.json
-            .ci/headless-graph.json
+            .ci/headless-target/headless-session-tree.txt
           if-no-files-found: error
 
   linux:
-    needs: [proto-retained, proto-fresh, headless-session]
+    needs: [proto04, headless-session]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10.32.1'
-      - name: Install locked retained-artifact checker
-        run: pnpm --dir frontend/proto-ui install --frozen-lockfile --ignore-scripts
-      - uses: actions/download-artifact@v4
-        with:
-          name: proto-ui-source-mutation-fixtures
-          path: .ci/proto-ui-source-mutation
       - uses: actions/cache@v4
         with:
           path: |
@@ -185,35 +167,16 @@ jobs:
           restore-keys: ${{ runner.os }}-verdant-
       - name: Build the development image
         run: docker build --tag verdant-dev --file frontend/Dockerfile frontend
-      - name: Validate retained artifacts, resolve Cargo identities, build, test, and package
+      - name: Resolve the Cargo identities, build, test, and package
         run: |
           mkdir -p .ci/cargo .ci/target
           docker run --rm --memory=8g --cpus=2 \
             --mount type=bind,src="$PWD",dst=/workspace \
             --mount type=bind,src="$PWD/.ci/cargo",dst=/cargo-cache \
             --mount type=bind,src="$PWD/.ci/target",dst=/build \
-            --env VERDANT_PROTO_UI_MODE=retained \
             --env CARGO_HOME=/cargo-cache --env GIT_CONFIG_COUNT=1 \
             --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/workspace verdant-dev \
             sh /workspace/tools/check_frontend.sh
-      - name: Execute baseline and mutated source in compiled Rust consumers
-        run: |
-          docker run --rm --memory=8g --cpus=2 \
-            --mount type=bind,src="$PWD",dst=/workspace \
-            --mount type=bind,src="$PWD/.ci/cargo",dst=/cargo-cache \
-            --mount type=bind,src="$PWD/.ci/target",dst=/build \
-            --env CARGO_HOME=/cargo-cache --env GIT_CONFIG_COUNT=1 \
-            --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/workspace verdant-dev \
-            node /workspace/frontend/proto-ui/tools/check-native-source-mutation.mjs --run /workspace/.ci/proto-ui-source-mutation
-      - name: Retain native source-mutation observations
-        uses: actions/upload-artifact@v4
-        with:
-          name: proto-ui-native-source-mutation
-          path: |
-            .ci/proto-ui-source-mutation/experiment.json
-            .ci/proto-ui-source-mutation/result.json
-            .ci/proto-ui-source-mutation/*-cargo-graph.json
-          if-no-files-found: error
       - name: Retain the guarded Linux package
         uses: actions/upload-artifact@v4
         with:
@@ -221,12 +184,6 @@ jobs:
           path: |
             .ci/target/package-smoke.*/*.tar.gz
             .ci/target/package-smoke.*/*.sha256
-          if-no-files-found: error
-      - name: Retain Cargo graph evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: proto-ui-cargo-linux
-          path: .ci/target/proto-ui-gpui-graph.json
           if-no-files-found: error
 
   native-input:
@@ -318,7 +275,7 @@ jobs:
           retention-days: 14
 
   native:
-    needs: [proto-retained, proto-fresh, headless-session]
+    needs: [proto04, headless-session]
     strategy:
       fail-fast: false
       matrix:
@@ -336,61 +293,33 @@ jobs:
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24.22.3'
-      - uses: pnpm/action-setup@v4
-        with:
-          version: '10.32.1'
-      - name: Install locked retained-artifact checker
-        run: pnpm --dir frontend/proto-ui install --frozen-lockfile --ignore-scripts
-      - name: Validate retained Proto-UI artifacts on this platform
-        run: node frontend/proto-ui/tools/build-proto-ui.mjs --check-retained
       - name: Fetch locked build inputs
         working-directory: frontend
         run: cargo fetch --locked
-      - name: Check complete Cargo GPUI and shared SDK identities
-        run: |
-          mkdir -p .ci
-          node frontend/proto-ui/tools/check-cargo-gpui.mjs --offline > .ci/proto-ui-gpui-graph.json
-          cat .ci/proto-ui-gpui-graph.json
-      - name: Retain Cargo graph evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: proto-ui-cargo-${{ matrix.target }}
-          path: .ci/proto-ui-gpui-graph.json
-          if-no-files-found: error
       - name: Build and test native executables
         working-directory: frontend
         env:
           VERDANT_VOICE_BANK_SHA256: e2415c3917dd102861ce8043b0c0daf497b18a0903f7255f314baf72cb73bbc1
         run: |
           # Check filesystem and launcher portability before the full GUI build.
-          cargo test --offline --locked --release -p verdant-agent-skills -p verdant-launcher
+          cargo test --offline --locked --release -p verdant-agent-skills
           cargo test --offline --locked --release -p verdant-cli --test entrypoints
           # Exercise real shared-memory attachment before the full GUI build.
           cargo test --offline --locked --release -p verdant-plugins --lib shm::tests
-          cargo build --offline --locked --release -p verdant-app -p verdant-cli -p verdant-launcher -p verdant-worker -p verdant-plughost -p verdant-voice -p verdant-release
+          cargo build --offline --locked --release -p verdant-app -p verdant-cli -p verdant-worker -p verdant-plughost -p verdant-voice -p verdant-release
           cargo test --offline --locked --release -p verdant-cli --test native_studio
           cargo test --offline --locked --release -p verdant-media --test advanced_edits
           cargo test --offline --locked --release -p verdant-service audio_edit::
           cargo test --offline --locked --release -p verdant-service studio::tests
-          cargo test --offline --locked --release -p verdant-plughost factory_library_is_complete_distinct_and_audible
+          cargo test --offline --locked --release -p verdant-plugins --test factory_presets factory_library_is_complete_distinct_and_audible
           host="$PWD/target/release/verdant-plughost"
           if [ "$RUNNER_OS" = Windows ]; then host="$host.exe"; fi
-          VERDANT_PLUGIN_HOST="$host" cargo test --offline --locked --release -p verdant-plugins --test builtin_signal export_hosts_process_at_each_admitted_rate -- --ignored
-          cargo test --offline --locked --release -p verdant-ui-protocol -p verdant-session
-          # The compiler migration spans text, collections, overlays and editing
-          # surfaces as well as knobs. Exercise the complete application suite
-          # on every native runner, including the generated SDK regressions.
+          VERDANT_PLUGIN_HOST="$host" cargo test --offline --locked --release -p verdant-plugins --test builtin_signal export_hosts_process_at_each_admitted_rate_without_entering_the_live_graph
+          cargo test --offline --locked --release -p verdant-session
+          # Exercise the complete application suite on every native runner,
+          # including the compiled Proto-UI 0.4 runtime-status regressions.
           cargo test --offline --locked --release -p verdant-app --bin verdant-gui -- --test-threads=1
-          cargo test --offline --locked --release -p proto-ui-gpui-native --features test-support,gpui/test-support --lib -- --test-threads=1
-          # Exercise the selection notification path enabled by the app itself.
-          cargo test --offline --locked --release -p proto-ui-gpui-native --features test-support,gpui/test-support,gpui-modern-element-api,gpui-text-selection-notification --lib -- --test-threads=1
           cargo test --offline --locked --release -p verdant-worker --bin verdant-worker --test voice_package
-          if [ "$RUNNER_OS" = Windows ]; then
-            cargo test --offline --locked --release -p verdant-cli windows_path_tests
-          fi
       - name: Assemble and check the native package
         env:
           VERDANT_PACKAGE_TARGET: ${{ matrix.target }}
