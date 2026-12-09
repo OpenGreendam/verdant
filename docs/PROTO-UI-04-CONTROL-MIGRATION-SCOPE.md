@@ -7,9 +7,9 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 ## 1. 结论
 
 1. `frontend/crates/verdant-app/src/ui/` 下除 `mod.rs`（接缝核心）外有 12 个控件模块。其中 `runtime_status.rs` 已经是 0.4 生成物的宿主；其余 11 个原生控件族，在固定 Compiler `98184f2` 下**没有一个能整体生成而不丢功能**。
-2. 阻塞全部落在 GPUI target 的 `host-lowering`（退出码 2）：焦点与键盘输入连接、button 元素以外的指针与按压连接、`asFocusable` / `asAccessible` / `asTrigger`、观察器、`onUnmounted`、动态 controlled 输入、`text-control`、`def.rule`，以及 presentation（overlay / focusScope / scroll / axis / geometry / window）。
-3. 现在就能编译的形态只有一种：`button` 元素 + `press.commit` + 静态 `tw()` token + 类型化 props / state + 单位结果的暴露 action（可再加 `disabled`、子组件组合、context、task）。它有 role、`aria_label` 与 tab stop，但没有键盘激活和焦点管理。`runtime-status` chip 就是这个形态。
-4. 所以「挑一个现在就能编译的控件族接入」不能从现有 11 个族里挑：任何替换都会去掉焦点、键盘、无障碍或拖拽、滚动、绘制，并会被 `native-input` 的 controls 套件或现有测试观察到。若确实要增加 0.4 生成物，只能新增一个与 `runtime-status` 同形态的指针标签型控件，那是新增功能而不是迁移。
+2. 阻塞主要落在 GPUI target 的 `host-lowering`（退出码 2）：焦点与键盘输入连接、button 元素以外的指针与按压连接、`asFocusable` / `asAccessible` / `asTrigger`、观察器、`onUnmounted`、动态 controlled 输入、`text-control`、`def.rule`，以及 presentation（overlay / focusScope / scroll / axis / geometry / window）。此外还有 number→text、`/`、`%` 等当前 lowering 不支持的表达式限制；这些也需要逐项保留或先扩展 compiler，不能只补齐 `host-lowering` 就宣称解锁全部控件。
+3. 当前唯一已挂载且具备指针交互的生成控件形态是：`button` 元素 + `press.commit` + 静态 `tw()` token + 类型化 props / state + 单位结果的暴露 action（可再加 `disabled`、子组件组合、context、task）。它有 role、`aria_label` 与 tab stop，但没有键盘激活和焦点管理。`runtime-status` chip 就是这个形态。另有 8 个非 button 的 `div` / 文本投影也能编译，但不具备这套指针交互。
+4. 所以「挑一个现在就能编译的控件族接入」不能从现有 11 个族里挑：任何替换都会去掉焦点、键盘、无障碍或拖拽、滚动、绘制，并会被 `native-input` 的 controls 套件或现有测试观察到。若确实要增加 0.4 生成物，沿用当前唯一已挂载且具备指针交互的形态只能新增一个与 `runtime-status` 同形态的指针标签型控件，那是新增功能而不是迁移；非 button 的 `div` / 文本投影形态虽可编译，但不能直接替代这些宿主控件。
 5. 已合并的 PR #37（`2ed688c`）标题是「migrate all 12 controls to compiled Proto-UI 0.4 GPUI components」，与第 1–4 条不矛盾：它没有替换任何控件的 backing，而是给每个宿主控件旁加了一层编译出的类型化状态机。逐实体的实测范围见 §7。
 
 ## 2. 方法
@@ -21,8 +21,8 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
     frontend/scripts/compile-proto04.sh <源.proto.ts> <输出.rs> <Name>
   ```
 
-  脚本会拒绝 Node < 24（退出码 65）和与 pin 不一致的检出（退出码 66）。这两个守卫由 PR #38 与 `--all` 批量模式合并后的脚本提供；`2ed688c` 上的脚本已被 PR #37 改写为 `--all` 批量模式，没有这两个守卫。
-- 判定依据是退出码与诊断：0 = 生成；1 = 源无效；2 = `host-lowering` / `backend-missing`（`requires a native realization for X`）；64 = 调用无效。
+  脚本在 `PROTO_UI_DIR` / 内置 generator 路径执行时会拒绝 Node < 24（退出码 65）；只有在 `PROTO_UI_DIR` 是 detached-HEAD checkout（`.git/HEAD` 为 40 位 SHA）且存在 `compiler.pin.json` 时才比对 pin，普通 clone / worktree 会跳过该比对；pin 不一致退出 66。这两个守卫由 PR #38 与 `--all` 批量模式合并后的脚本提供；`2ed688c` 上的脚本已被 PR #37 改写为 `--all` 批量模式，没有这两个守卫。
+- 判定依据是退出码与诊断：0 = 生成；1 = 源无效或其他编译错误；2 = unavailable compilation（包括 `compiler-missing`、`backend-missing` / `host-lowering`、`extern-unbound` 等）；64 = 无效调用。
 - 探针包括上游 `packages/compiler/test/fixtures/authoring-*` 的固定用例，以及针对 GPUI target 的最小自定义原型（每个能力一个）。
 - 探针是最小用例，不是穷举：没有测到的组合记为「未验证」，不写成「支持」。
 - **本次复查（2026-12-09）没有重跑 §3 的探针**：重跑需要 Node 24 与固定 Compiler 检出，本次只复核了仓库现状。§3.1 与 §7.1 的实测一致，但 12 个已合并的生成物还用了下面补充的字面量分支三元表达式；§3.2 与 §7.1 一致（11 个新单元避开了 §3.2 列出的能力）；§3.3 的结论按保留生成物与 main 的 `proto04` 编译比对结果更正，未重跑其余探针。
@@ -44,7 +44,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | `view.child(Comp, {key, props})` 组合 | 子槽位是 `Option<(SharedString, Entity<Child>)>`，只能放已编译子组件 |
 | context provide / consume、`def.lifecycle.onCreated`、`controlMode: 'fixed-instance'`、`equals` | `ContextScope` 等 |
 | `def.task` 策略 + `--extern` / bindings | `declared_task` |
-| 元素 `div` / `span` / `i` / `section` / `button` | 全部生成 `gpui::div`；`section` 得到 `Role::Section`；button 额外得到 `Role::Button`、`tab_index(0)`、`on_click` |
+| 元素 `div` / `span` / `i` / `section` / `button` | 全部生成 `gpui::div`；`section` 得到 `Role::Section`；button 额外得到 `Role::Button`、`tab_index(0)`，但只有存在 `activate` / `press.commit` 时才生成 `on_click` |
 | 宿主 API | `new(props, resolve_token)`、`with_appearance`、`projection`、`set_props`、`actions` |
 
 ### 3.2 `host-lowering`（退出码 2）
@@ -63,16 +63,16 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | presentation：geometry、scroll、axis、window、overlay、positioning、focusScope、boundary、presence、material | |
 | `def.meta.preference`、SVG 几何、默认内容槽 | |
 
-### 3.3 硬错误（退出码 1 或 64）
+### 3.3 当前不能生成的能力（退出码 1、2 或 64）
 
-这些不是「等待上游」，而是当前 authoring 表面不接受：
+这些能力当前不能生成，但原因不只是「等待上游」：源无效或其他编译错误、无效调用对应退出码 1 / 64；`compiler-missing`、`backend-missing` / `host-lowering`、`extern-unbound` 等对应退出码 2。迁移时必须逐项保留这些宿主职责，或先扩展 compiler / lowering，不能把它们都当成同一类阻塞。
 
 - 数字子键；`div` / `span` / `i` / `section` / `button` 以外的标签。
-- 条件元素子节点（元素的三元表达式）、`.map`、数组字面量、字符串列表索引、`??`。
+- 条件元素子节点（元素的三元表达式）、`.map`、字符串列表索引、`??`。
 - number → text：`String()`、模板字符串、`toString`、`toFixed`。
 - `/`、`%`、`<` `>` `<=` `>=`、动态 `tw()`。
 - 非 button 元素上的 `button_availability`（press 的 lowering 见 §3.2）。
-- 非单位结果的暴露 action（`action-result`）、数组 state。
+- 非单位结果的暴露 action（`action-result`）；`number[]` 等数组 state。`string[]` 会降为受支持的 `text-list`，不属于这一类缺失能力。
 
 ### 3.4 与 §2.3（`8d7039de`）对照
 
@@ -84,25 +84,25 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 
 | 模块 | 职责 | 需要的 0.4 能力 | 现在能否生成 | 阻塞项 |
 | --- | --- | --- | --- | --- |
-| `controls.rs` | `Action`：button / toggle / switch / checkbox / radio / tab / combobox / menu item；焦点跟踪、tab stop、aria role / selected / expanded / position-in-set / description、右键菜单、键盘导航、辅助激活、bounds 捕获 | `asFocusable`、`asAccessible`、`asTrigger`、非 button 的 `press.*`、`key.down`、动态 controlled `selected`、`pointer.down`（右键）、geometry（bounds） | 否 | 焦点、键盘、无障碍全部 `host-lowering`。可生成子集只有指针点击的 button；`ui/` 之外有 29 个文件、45 处引用 `ui::controls`（其中 15 处直接构造 `action(...)`），替换会回退 |
+| `controls.rs` | `Action`：button / toggle / switch / checkbox / radio / tab / combobox / menu item；焦点跟踪、tab stop、aria role / selected / expanded / position-in-set / description、右键菜单、键盘导航、辅助激活、bounds 捕获 | `asFocusable`、`asAccessible`、`asTrigger`、非 button 的 `press.*`、`key.down`、动态 controlled `selected`、`pointer.down`（右键）、geometry（bounds） | 否 | 焦点、键盘、无障碍全部 `host-lowering`；键盘导航还用了当前不支持的 `%`。可生成子集只有指针点击的 button；`ui/` 之外有 29 个文件、45 处引用 `ui::controls`（其中 15 处直接构造 `action(...)`），替换会回退 |
 | `collection.rs` | 菜单、listbox、虚拟化表格；`ScrollHandle`、`UniformListScrollHandle`、`Role::Table` / `Menu` / `ListBox`、`on_key_down`、canvas | scroll / window presentation、`asFocusable`、`asAccessible`、`key.down` | 否 | 虚拟化滚动与表格角色 `host-lowering`；虚拟化本身是宿主职责 |
 | `drag.rs` | 调制源拖拽：`DragSourceProps<P>`、`DragLease`、键盘选择器 | 指针连接、`key.down`、拖拽传输 | 否 | 0.4 没有拖拽传输；租约校验是宿主职责 |
-| `gesture_surface.rs` | 编辑表面：`TouchId`、`Hitbox`、滚轮／双指缩放、延迟提交；手势规划由 `verdant-session/src/gesture.rs:116` 的 `NoteGesturePlanner` 承担 | 无（0.4 范围外） | 否 | 命中测试、触控竞技场、手势规划属宿主职责（见 `PROTO-UI-04-MIGRATION-SEAM.md` §3 的 DAW 缺口清单） |
-| `graph_point.rs` | 双轴控制点；`MoveGestureLease`、canvas | `pointer.down` / `move` / `up` / `cancel`、geometry、canvas 绘制 | 否 | 指针连接与 geometry `host-lowering`；canvas 绘制不在 0.4 内 |
-| `knob.rs` | 连续控件：`ContinuousProps` / `Projection` / `Event`、`ControlGesturePlanner`、`MoveGestureLease`、canvas quad / polyline、`Role::Slider` | 指针连接、`asFocusable`、`asAccessible`、axis | 否 | 指针连接、焦点、无障碍、axis `host-lowering`；曲线绘制不在 0.4 内 |
+| `gesture_surface.rs` | 编辑表面：`TouchId`、`Hitbox`、滚轮／双指缩放、延迟取消；手势规划由 `verdant-session/src/gesture.rs:116` 的 `NoteGesturePlanner` 承担 | 无（0.4 范围外） | 否 | 命中测试、触控竞技场、手势规划属宿主职责（见 `PROTO-UI-04-MIGRATION-SEAM.md` §3 的 DAW 缺口清单） |
+| `graph_point.rs` | 双轴控制点；`MoveGestureLease`、canvas | `pointer.down` / `move` / `up` / `cancel`、geometry、canvas 绘制 | 否 | 指针连接与 geometry `host-lowering`；拖拽计算还用了当前不支持的 `/`；canvas 绘制不在 0.4 内 |
+| `knob.rs` | 连续控件：`ContinuousProps` / `Projection` / `Event`、`ControlGesturePlanner`、`MoveGestureLease`、canvas quad / polyline、`Role::Slider` | 指针连接、`asFocusable`、`asAccessible`、axis | 否 | 指针连接、焦点、无障碍、axis `host-lowering`；步进与绘制计算还用了当前不支持的 `/`；曲线绘制不在 0.4 内 |
 | `overlay.rs` | 浮层：焦点陷阱、Escape／外部点击关闭、`Role::Dialog`、modal | overlay / positioning / focusScope / boundary / presence、`key.down`、`pointer.down` | 否 | 浮层与焦点域 `host-lowering` |
 | `performance_key.rs` | 复音琴键：`TouchId`、鼠标／触摸／键盘重叠、卸载时 note-off | 指针与键盘连接、`onUnmounted` | 否 | 输入连接与 `onUnmounted` `host-lowering`；复音与触控竞技场属宿主职责 |
 | `runtime_status.rs` | 已编译的 0.4 chip 宿主（`VerdantRuntimeStatus`），`view.rs` 状态栏调用 | 已满足 | **已生成** | 无；作为其余控件的接入模板 |
 | `scalar.rs` | 推子、声像、分隔条；`ControlGesturePlanner`、`MoveGestureLease` | 同 `knob.rs` | 否 | 同 `knob.rs` |
 | `scroll.rs` | `ScrollHandle` / `UniformListScrollHandle` 绑定、`ScrollAxis` | scroll / window / axis presentation | 否 | 滚动与轴 `host-lowering` |
-| `text_field.rs` | `EntityInputHandler`、IME、UTF-16 选区、剪贴板、数值步进、`Role::TextInput` | `text-control`、`asFocusable`、`key.down` / `key.up`、动态 controlled 输入 | 否 | 原生文本控件与键盘连接 `host-lowering` |
+| `text_field.rs` | `EntityInputHandler`、IME、UTF-16 选区、剪贴板、数值步进、`Role::TextInput` | `text-control`、`asFocusable`、`key.down` / `key.up`、动态 controlled 输入 | 否 | 原生文本控件与键盘连接 `host-lowering`；数值格式化还用了当前不支持的 number→text |
 
 ## 5. 接入建议
 
 1. 上游 GPUI target 补齐 lowering 之前，不替换任何现有控件的 backing。需要跟踪的最小集合：`asFocusable` / `asAccessible`、`key.down` / `key.up`、非 button 的指针与按压连接、`text-control`、scroll / axis presentation、overlay / focusScope。
-2. 补齐顺序建议按可回退的粒度：先 `asFocusable` + `key.down` + `asAccessible`，并同时补齐 `asTrigger`、非 button 的 `press.*`、动态 controlled `selected`、`pointer.down` 与 geometry，才可能解锁 §4 列出的 `controls.rs` 能力；再 scroll / axis（解锁 `scroll.rs`、`collection.rs`），再 `text-control`（解锁 `text_field.rs`），最后 overlay / focusScope（解锁 `overlay.rs`）。
+2. 补齐顺序建议按可回退的粒度：先 `asFocusable` + `key.down` + `asAccessible`，并同时补齐 `asTrigger`、非 button 的 `press.*`、动态 controlled `selected`、`pointer.down` 与 geometry；还要保留或扩展 `controls.rs` 的 `%`、`graph_point.rs` / `knob.rs` / `scalar.rs` 的 `/`、`text_field.rs` 的 number→text 等非 `host-lowering` 限制，才能解锁对应控件。随后再补 scroll / axis（解锁 `scroll.rs`、`collection.rs`），再补 `text-control`（配合 number→text 解锁 `text_field.rs`），最后补 overlay / focusScope（解锁 `overlay.rs`）。
 3. `gesture_surface.rs`、`performance_key.rs`、`drag.rs`、`graph_point.rs`、`knob.rs`、`scalar.rs` 的手势租约、命中测试与 canvas 绘制按 seam §3 留在 Rust 宿主，不作为迁移目标。
-4. 如果需要立刻增加 0.4 生成物：只新增与 `runtime-status` 同形态的指针标签型控件（`button` + `press.commit` + 静态 token），放在 `frontend/proto-ui-04/src/` 与 `generated/` 下，并在 `compiler.pin.json` 的 `units` 里登记；不要改动现有 11 个族的实现。
+4. 如果需要立刻增加 0.4 生成物：沿用当前唯一已挂载且具备指针交互的形态，只新增与 `runtime-status` 同形态的指针标签型控件（`button` + `press.commit` + 静态 token），放在 `frontend/proto-ui-04/src/` 与 `generated/` 下，并在 `compiler.pin.json` 的 `units` 里登记；不要改动现有 11 个族的实现。8 个非 button 的 `div` / 文本投影也能编译，但不具备这套指针交互，不能直接替代现有控件。
 
 ## 6. 复现
 
@@ -149,7 +149,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 | 无障碍角色 | 10 个模块 import `Role`（如 `controls.rs:188` 的 `role: Role::Button`）；`gesture_surface.rs:1363` 不 import，直接用 `gpui::Role::Group` |
 | 文本输入／IME | `text_field.rs:1`（`EntityInputHandler`） |
 | 滚动 | `collection.rs:11`、`scroll.rs`（`ScrollHandle`、`UniformListScrollHandle`） |
-| canvas 绘制与指针接线 | 实际绘制：`knob.rs:1034`（`:1080 / :1093` 的 `window.paint_quad`）、`scalar.rs`、`graph_point.rs`、`text_field.rs:1113`（`:1136 / :1152 / :1165` 的 `window.paint_quad`、`:1146` 的 `shaped.paint`，以及 IME 下划线）；`controls.rs:519-534` 的 canvas 只捕获 bounds（`:522`），paint 闭包为空（`:534`）；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:547-560`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
+| canvas 绘制与指针接线 | 实际 canvas paint：`knob.rs:1034`（`:1080 / :1093` 的 `window.paint_quad`）、`text_field.rs:1113`（`:1136 / :1152 / :1165` 的 `window.paint_quad`、`:1146` 的 `shaped.paint`，以及 IME 下划线）；`scalar.rs` 的 canvas 只做 hitbox、租约与指针接线，视觉来自 `scalar.rs:1022` 的 `visual` 回调；`graph_point.rs` 的 canvas 同样只做接线，视觉来自 `graph_point.rs:512` 的 `draw` 回调；`controls.rs:519-534` 的 canvas 只捕获 bounds（`:522`），paint 闭包为空（`:534`）；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:547-560`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
 | 拖拽与手势租约 | `drag.rs:1`（`DragLease`）、`mod.rs:204`（`MoveGestureLease`） |
 | 命中测试 | `mod.rs`、`graph_point.rs`、`knob.rs`、`scalar.rs`、`gesture_surface.rs`（`Hitbox`） |
 
