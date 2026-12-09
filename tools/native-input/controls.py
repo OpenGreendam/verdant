@@ -82,7 +82,7 @@ class ControlCases:
     def rename_prompt(self):
         # The inspector button is a real reachable production entry. The
         # devices knob's focus is outside the workspace-only chord context.
-        self.click(self.node("重命名", "toggle button"))
+        self.click(self.node("重命名", "push button"))
         self.node("轨道名称", "dialog")
         field = self.node("输入文字…", "entry")
         self.wait(lambda: self.observer.read(tuple(field["reference"])),

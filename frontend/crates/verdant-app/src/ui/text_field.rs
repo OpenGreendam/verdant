@@ -2,13 +2,17 @@
 //! composition, UTF-16 selection & bounds mapping, clipboard, text undo/redo,
 //! and optional numeric stepping.
 
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
 
 use gpui::{
-    App, AppContext, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler,
-    EventEmitter, FocusHandle, Focusable, FontRun, Hsla, IntoElement, KeyDownEvent, Pixels,
-    Point, Render, RenderOnce, Role, ShapedLine, SharedString, TextInputConfiguration, TextRun,
-    UTF16Selection, Window, canvas, div, fill, prelude::*, px,
+    AccessibleAction, App, AppContext, Bounds, Context, ElementInputHandler, Entity,
+    EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontRun, Hsla, IntoElement,
+    KeyDownEvent, Pixels, Point, Render, RenderOnce, Role, ShapedLine, SharedString,
+    TextInputConfiguration, TextRun, UTF16Selection, Window, canvas, div, fill, prelude::*, px,
 };
 use verdant_text_field::{VerdantTextField, VerdantTextFieldProps};
 
@@ -139,6 +143,47 @@ fn byte_to_utf16(text: &str, byte_offset: usize) -> usize {
     text[..clamped].encode_utf16().count()
 }
 
+fn byte_to_char_offset(text: &str, byte_offset: usize) -> usize {
+    text[..clamp_char_boundary(text, byte_offset)].chars().count()
+}
+
+fn char_to_byte_offset(text: &str, character_offset: usize) -> usize {
+    text.char_indices()
+        .nth(character_offset)
+        .map_or(text.len(), |(byte_offset, _)| byte_offset)
+}
+
+fn accessibility_text_run(value: &str) -> gpui::accesskit::Node {
+    let mut run = gpui::accesskit::Node::new(Role::TextRun);
+    run.set_value(value.to_owned());
+    run.set_character_lengths(
+        value
+            .chars()
+            .map(|character| character.len_utf8() as u8)
+            .collect::<Vec<_>>(),
+    );
+    run
+}
+
+fn accessibility_text_selection(
+    run_id: gpui::accesskit::NodeId,
+    start: usize,
+    end: usize,
+    reversed: bool,
+) -> gpui::accesskit::TextSelection {
+    let (anchor, focus) = if reversed { (end, start) } else { (start, end) };
+    gpui::accesskit::TextSelection {
+        anchor: gpui::accesskit::TextPosition {
+            node: run_id,
+            character_index: anchor,
+        },
+        focus: gpui::accesskit::TextPosition {
+            node: run_id,
+            character_index: focus,
+        },
+    }
+}
+
 fn clamp_char_boundary(text: &str, mut idx: usize) -> usize {
     idx = idx.min(text.len());
     while idx > 0 && !text.is_char_boundary(idx) {
@@ -202,7 +247,7 @@ impl Field {
         let initial = sanitize_single_line(value);
         let len = initial.len();
         let selection = if options.select_all { 0..len } else { len..len };
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         if options.auto_focus {
             let f = focus.clone();
             window.defer(cx, move |window, cx| {
@@ -963,6 +1008,11 @@ impl Render for Field {
         let selection = self.selection.clone();
         let marked = self.marked_range.clone();
         let empty = is_placeholder;
+        let a11y_value = self.value.clone();
+        let a11y_selection_start = byte_to_char_offset(&a11y_value, selection.start);
+        let a11y_selection_end = byte_to_char_offset(&a11y_value, selection.end);
+        let a11y_selection_reversed = self.selection_reversed;
+        let a11y_text_node = Rc::new(Cell::new(None));
         let entity = cx.entity();
         let entity_paint = entity.clone();
         let font_size = px(15.0);
@@ -976,6 +1026,56 @@ impl Render for Field {
             .aria_value(self.value.clone())
             .track_focus(&self.focus)
             .tab_index(0)
+            .a11y_synthetic_children({
+                let text_node = a11y_text_node.clone();
+                move |builder| {
+                    let run_id = builder.synthetic_node_id("text-run");
+                    builder.push_child(run_id, accessibility_text_run(&a11y_value));
+                    text_node.set(Some(run_id));
+                    builder.parent_node().set_text_selection(accessibility_text_selection(
+                        run_id,
+                        a11y_selection_start,
+                        a11y_selection_end,
+                        a11y_selection_reversed,
+                    ));
+                }
+            })
+            .on_a11y_action(
+                AccessibleAction::SetTextSelection,
+                {
+                    let text_node = a11y_text_node.clone();
+                    let entity = entity.clone();
+                    move |data, window, cx| {
+                        let Some(gpui::accesskit::ActionData::SetTextSelection(selection)) = data
+                        else {
+                            return;
+                        };
+                        let Some(run_id) = text_node.get() else {
+                            return;
+                        };
+                        if selection.anchor.node != run_id || selection.focus.node != run_id {
+                            return;
+                        }
+                        let _ = entity.update(cx, |this, cx| {
+                            let value = this.value.clone();
+                            let anchor =
+                                char_to_byte_offset(&value, selection.anchor.character_index);
+                            let focus =
+                                char_to_byte_offset(&value, selection.focus.character_index);
+                            this.selection = anchor.min(focus)..anchor.max(focus);
+                            this.selection_reversed = anchor > focus;
+                            let reversed = this.selection_reversed;
+                            let start = byte_to_utf16(&value, this.selection.start) as f64;
+                            let end = byte_to_utf16(&value, this.selection.end) as f64;
+                            this.proto.update(cx, |ctrl, cx| {
+                                let _ = ctrl.actions(cx).setSelection(start, end, reversed);
+                            });
+                            window.notify_text_selection_changed(&this.focus);
+                            cx.notify();
+                        });
+                    }
+                },
+            )
             .w_full()
             .overflow_hidden()
             .text_color(th.text)
@@ -1258,6 +1358,51 @@ mod tests {
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
         window
+    }
+
+    #[test]
+    fn unicode_offsets_distinguish_characters_utf16_and_bytes() {
+        let text = "音😀AB";
+        assert_eq!(byte_to_char_offset(text, 0), 0);
+        assert_eq!(byte_to_char_offset(text, "音".len()), 1);
+        assert_eq!(byte_to_char_offset(text, "音😀".len()), 2);
+        assert_eq!(char_to_byte_offset(text, 0), 0);
+        assert_eq!(char_to_byte_offset(text, 1), "音".len());
+        assert_eq!(char_to_byte_offset(text, 2), "音😀".len());
+        assert_eq!(char_to_byte_offset(text, 4), text.len());
+        assert_eq!(byte_to_utf16(text, "音😀".len()), 3);
+    }
+
+    #[test]
+    fn accessibility_text_run_and_selection_use_unicode_character_offsets() {
+        let value = "音😀AB";
+        let run = accessibility_text_run(value);
+        assert_eq!(run.role(), Role::TextRun);
+        assert_eq!(run.value(), Some(value));
+        assert_eq!(run.character_lengths(), &[3, 4, 1, 1]);
+
+        let run_id = gpui::accesskit::NodeId(7);
+        let selection = accessibility_text_selection(run_id, 1, 3, false);
+        assert_eq!(selection.anchor.node, run_id);
+        assert_eq!(selection.anchor.character_index, 1);
+        assert_eq!(selection.focus.node, run_id);
+        assert_eq!(selection.focus.character_index, 3);
+
+        let reversed = accessibility_text_selection(run_id, 1, 3, true);
+        assert_eq!(reversed.anchor.character_index, 3);
+        assert_eq!(reversed.focus.character_index, 1);
+    }
+
+    #[gpui::test]
+    fn native_text_field_participates_in_tab_order(cx: &mut TestAppContext) {
+        let window = open(cx, "text", false);
+        window
+            .update(cx, |host, _, cx| {
+                let field = host.field.read(cx);
+                assert!(field.focus.tab_stop);
+                assert_eq!(field.focus.tab_index, 0);
+            })
+            .unwrap();
     }
 
     #[gpui::test]

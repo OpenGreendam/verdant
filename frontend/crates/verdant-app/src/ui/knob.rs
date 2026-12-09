@@ -29,6 +29,28 @@ use crate::{
     theme::Theme,
 };
 
+/// Full-range drag distance for the normalized knob. The gain control exposes
+/// 30 dB, so this preserves the public 180 px / 30 dB interaction contract.
+const KNOB_DRAG_TRAVEL: f64 = 180.0;
+
+fn keyboard_step_norm(step_count: i64) -> f64 {
+    if step_count > 0 {
+        1.0 / step_count as f64
+    } else {
+        0.01
+    }
+}
+
+fn accessible_step_norm(step_count: i64) -> f64 {
+    // Continuous parameters accept arbitrary pointer and AT-SPI values. Do
+    // not advertise the keyboard's default increment as an accessibility floor.
+    if step_count > 0 {
+        keyboard_step_norm(step_count)
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 #[derive(Default)]
 struct TestKnobBounds(std::collections::HashMap<(gpui::WindowId, String), Bounds<Pixels>>);
@@ -225,6 +247,7 @@ struct KnobState {
     bounds: RefCell<Option<Bounds<Pixels>>>,
     hitbox: RefCell<Option<gpui::HitboxId>>,
     lease: Option<Rc<MoveGestureLease>>,
+    _blur_sub: gpui::Subscription,
     proto: Entity<VerdantNormalizedKnob>,
 }
 
@@ -497,7 +520,7 @@ impl MoveGestureBinding for KnobBinding {
                 if let Ok(next) = ControlGesturePlanner::drag_normalized(
                     start_norm,
                     -sample.total_delta.y,
-                    150.0,
+                    KNOB_DRAG_TRAVEL,
                     sample.modifiers.shift,
                 ) {
                     state.live_norm.set(next);
@@ -563,7 +586,7 @@ impl MoveGestureBinding for KnobBinding {
             ControlGesturePlanner::drag_normalized(
                 start_norm,
                 -sample.total_delta.y,
-                150.0,
+                KNOB_DRAG_TRAVEL,
                 sample.modifiers.shift,
             )
             .ok()
@@ -682,18 +705,29 @@ impl RenderOnce for Knob {
             target.track, self.key.0, self.slot, desc.id
         ));
 
-        let step_norm_init = if desc.step_count > 0 {
-            1.0 / desc.step_count as f64
-        } else {
-            0.01
-        };
+        let step_norm_init = keyboard_step_norm(desc.step_count);
         let b_key = basis_key(basis.as_ref());
         let state = window.use_keyed_state(key.clone(), cx, |window, cx| {
             let weak = cx.entity().downgrade();
             let contact = Rc::new(Contact::default());
             contact.window.set(Some(window.window_handle()));
+            let focus = cx.focus_handle().tab_stop(!disabled).tab_index(0);
             let lease = MoveGestureLease::new(Box::new(KnobBinding { state: weak }));
             *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
+            let blur_lease = lease.clone();
+            let blur_contact = contact.clone();
+            let blur_sub = cx.on_blur(&focus, window, move |_, window, cx| {
+                let generation = blur_contact.generation.get();
+                let blur_lease = blur_lease.clone();
+                let blur_contact = blur_contact.clone();
+                window.defer(cx, move |window, cx| {
+                    // Focus changes can be delivered from inside an entity update.
+                    // Cancel after that update unwinds, without retiring a newer drag.
+                    if blur_contact.generation.get() == generation && blur_contact.is_active() {
+                        blur_lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
+                    }
+                });
+            });
             let proto = cx.new(|_| {
                 VerdantNormalizedKnob::new(VerdantNormalizedKnobProps {
                     label: self.label.clone(),
@@ -705,7 +739,7 @@ impl RenderOnce for Knob {
                 })
             });
             KnobState {
-                focus: cx.focus_handle().tab_stop(!disabled).tab_index(0),
+                focus,
                 target: Rc::new(RefCell::new(target.clone())),
                 basis: Rc::new(RefCell::new(basis.clone())),
                 accepted_norm: Cell::new(norm),
@@ -721,6 +755,7 @@ impl RenderOnce for Knob {
                 bounds: RefCell::new(None),
                 hitbox: RefCell::new(None),
                 lease: Some(lease),
+                _blur_sub: blur_sub,
                 proto,
             }
         });
@@ -789,11 +824,7 @@ impl RenderOnce for Knob {
         let th = self.theme;
         let size = self.size;
         let value_text = format_value(&desc, from_norm(&desc, display_norm));
-        let step_norm = if desc.step_count > 0 {
-            1.0 / desc.step_count as f64
-        } else {
-            0.01
-        };
+        let step_norm = keyboard_step_norm(desc.step_count);
 
         let dial_state = state_weak.clone();
         let kb_state = state_weak.clone();
@@ -867,7 +898,7 @@ impl RenderOnce for Knob {
             .aria_numeric_value(display_norm)
             .aria_min_numeric_value(0.0)
             .aria_max_numeric_value(1.0)
-            .aria_numeric_value_step(step_norm)
+            .aria_numeric_value_step(accessible_step_norm(desc.step_count))
             .track_focus(&focus)
             .when(!disabled, |d| d.tab_index(0))
             .flex()
@@ -885,6 +916,13 @@ impl RenderOnce for Knob {
                 let fine = if event.keystroke.modifiers.shift { 0.1 } else { 1.0 };
                 let key = event.keystroke.key.as_str();
                 match key {
+                    "escape" => {
+                        let contact = ent.read(cx).contact.clone();
+                        if contact.cancel_in_window(window, cx) {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
                     "tab"
                         if !event.keystroke.modifiers.control
                             && !event.keystroke.modifiers.alt
@@ -1109,5 +1147,32 @@ impl RenderOnce for Knob {
                     open_exact_value(&tgt, b_opt.as_ref(), cx);
                 }),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_drag_preserves_180_pixels_for_the_full_30_db_range() {
+        let initial = (-8.0 - (-24.0)) / 30.0;
+        let dragged =
+            ControlGesturePlanner::drag_normalized(initial, 54.0, KNOB_DRAG_TRAVEL, false)
+                .expect("finite knob drag");
+        assert!((dragged - 5.0 / 6.0).abs() < 1e-12);
+
+        let fine =
+            ControlGesturePlanner::drag_normalized(initial, 54.0, KNOB_DRAG_TRAVEL, true)
+                .expect("finite fine knob drag");
+        assert!(((-24.0 + fine * 30.0) - (-7.1)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn accessibility_step_is_continuous_without_changing_keyboard_steps() {
+        assert_eq!(accessible_step_norm(0), 0.0);
+        assert_eq!(keyboard_step_norm(0), 0.01);
+        assert_eq!(accessible_step_norm(48), 1.0 / 48.0);
+        assert_eq!(keyboard_step_norm(48), 1.0 / 48.0);
     }
 }
