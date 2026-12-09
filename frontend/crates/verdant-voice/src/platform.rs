@@ -1,4 +1,4 @@
-use std::{ffi::{OsStr, OsString}, fs::{self, File, Metadata}, path::{Path, PathBuf}};
+use std::{ffi::OsString, fs::{self, File, Metadata}, path::{Path, PathBuf}};
 use crate::{Error, Result, files, require};
 
 fn environment(name: &str) -> Option<OsString> { std::env::var_os(name).filter(|value| !value.is_empty()) }
@@ -30,7 +30,7 @@ pub(crate) fn expand_user(path: &Path) -> Result<PathBuf> {
 
 #[cfg(unix)]
 fn unix_home(user: Option<&[u8]>) -> Result<PathBuf> {
-    use std::{ffi::{CStr, CString}, os::unix::ffi::OsStrExt};
+    use std::{ffi::{CStr, CString, OsStr}, os::unix::ffi::OsStrExt};
     let name = user.map(CString::new).transpose().map_err(|_| Error::Invalid("home username contains NUL".into()))?;
     let mut buffer = vec![0_u8; 4096];
     loop {

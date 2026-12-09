@@ -536,6 +536,7 @@ pub struct Channel {
     /// Parent-side raw endpoints consumed by `insert::spawn` to wire the
     /// child's inherited descriptors (Unix `(shm_fd, in_r, out_w)`; `()` on
     /// Windows where children open objects by name).
+    #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) parent_fds: imp::ParentFds,
     /// Keep child wake endpoints owned until spawn has inherited them.
     #[cfg(unix)]
@@ -1299,6 +1300,12 @@ mod tests {
             ring.header().magic.store(0, Ordering::Relaxed);
             assert!(Ring::attach(&ShmConn::Fd(ring.imp)).is_err());
         }
+        // The assertion needs `ShmConn::Fd(ring.imp)`; on Windows `ring.imp`
+        // is a HANDLE and `Ring::create` discards the object name, so there is
+        // no token to re-attach with. Keep the created ring alive for the
+        // duration of the test instead of leaving it unused.
+        #[cfg(not(unix))]
+        drop(ring);
     }
 
     #[cfg(unix)]

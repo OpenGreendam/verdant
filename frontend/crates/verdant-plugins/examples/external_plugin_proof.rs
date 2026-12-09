@@ -795,6 +795,8 @@ fn run(options: &Options, supervisor: &Supervisor, report: &mut Report) -> Resul
     report.require("crash", block.identical(&dry) && realtime.handle.xruns() > xruns,
         json!({"pid": killed_pid, "detail": detail, "exact_dry": block.identical(&dry), "xruns": realtime.handle.xruns()}))?;
     drop(realtime);
+    // Only the Unix stall branch pushes a second retired key.
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut retired = vec![key];
     if options.stall {
         #[cfg(unix)]
