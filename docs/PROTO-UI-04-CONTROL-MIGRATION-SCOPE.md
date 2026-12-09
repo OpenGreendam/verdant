@@ -119,7 +119,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 
 ## 7. PR #37 的实际范围：12 个编译实体与宿主职责
 
-§1 的结论是「没有一个原生控件族能整体生成而不丢功能」；已合并的 PR #37（`2ed688c`）的标题是「migrate all 12 controls to compiled Proto-UI 0.4 GPUI components」。两者说的不是同一件事：PR #37 没有替换任何控件的 backing，而是在每个宿主控件旁增加了一层编译出的类型化状态机。本节的所有结论都来自仓库现状（`2ed688c`）的实测，行号可用 `grep -n` 复核。
+§1 的结论是「没有一个原生控件族能整体生成而不丢功能」；已合并的 PR #37（`2ed688c`）的标题是「migrate all 12 controls to compiled Proto-UI 0.4 GPUI components」。两者说的不是同一件事：PR #37 没有替换任何控件的 backing，而是在每个宿主控件旁增加了一层编译出的类型化状态机。本节的所有结论都来自仓库现状（`2ed345a8`）的实测，行号可用 `grep -n` 复核。
 
 ### 7.1 12 个编译实体各自承担什么
 
