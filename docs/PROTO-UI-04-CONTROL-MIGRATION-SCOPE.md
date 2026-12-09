@@ -149,7 +149,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 | 无障碍角色 | 10 个模块 import `Role`（如 `controls.rs:188` 的 `role: Role::Button`）；`gesture_surface.rs:1363` 不 import，直接用 `gpui::Role::Group` |
 | 文本输入／IME | `text_field.rs:1`（`EntityInputHandler`） |
 | 滚动 | `collection.rs:11`、`scroll.rs`（`ScrollHandle`、`UniformListScrollHandle`） |
-| canvas 绘制与指针接线 | 实际绘制：`knob.rs:996`、`scalar.rs`、`graph_point.rs`、`text_field.rs:1028-1081`（`:1036 / :1052 / :1065` 的 `window.paint_quad`、`:1046` 的 `shaped.paint`，以及 IME 下划线）；`controls.rs:519-534` 的 canvas 只捕获 bounds（`:522`），paint 闭包为空（`:534`）；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:547-560`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
+| canvas 绘制与指针接线 | 实际绘制：`knob.rs:1034`（`:1080 / :1093` 的 `window.paint_quad`）、`scalar.rs`、`graph_point.rs`、`text_field.rs:1113`（`:1136 / :1152 / :1165` 的 `window.paint_quad`、`:1146` 的 `shaped.paint`，以及 IME 下划线）；`controls.rs:519-534` 的 canvas 只捕获 bounds（`:522`），paint 闭包为空（`:534`）；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:547-560`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
 | 拖拽与手势租约 | `drag.rs:1`（`DragLease`）、`mod.rs:204`（`MoveGestureLease`） |
 | 命中测试 | `mod.rs`、`graph_point.rs`、`knob.rs`、`scalar.rs`、`gesture_surface.rs`（`Hitbox`） |
 
