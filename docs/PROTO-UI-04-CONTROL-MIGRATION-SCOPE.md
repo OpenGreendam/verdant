@@ -8,7 +8,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 
 1. `frontend/crates/verdant-app/src/ui/` 下除 `mod.rs`（接缝核心）外有 12 个控件模块。其中 `runtime_status.rs` 已经是 0.4 生成物的宿主；其余 11 个原生控件族，在固定 Compiler `98184f2` 下**没有一个能整体生成而不丢功能**。
 2. 阻塞主要落在 GPUI target 的 `host-lowering`（退出码 2）：焦点与键盘输入连接、独立 `tabIndex`、button 元素以外的指针与按压连接、`asFocusable` / `asAccessible` / `asTrigger`、观察器、`onUnmounted`、动态 controlled 输入、`text-control`、`def.rule`，以及 presentation（overlay / focusScope / scroll / axis / geometry / window）。此外还有 number→text、`/`、`%` 等当前 lowering 不支持的表达式限制；这些也需要逐项保留或先扩展 compiler，不能只补齐 `host-lowering` 就宣称解锁全部控件。
-3. 当前唯一已挂载且具备指针交互的生成控件形态是：`button` 元素 + `press.commit` + 静态 `tw()` token + 类型化 props / state + 单位结果的暴露 action（可再加 `disabled`、子组件组合、context、task）。它有 role、`aria_label` 与 tab stop；GPUI 会为 `tab_index(0)` 自动建 focus handle / tab stop，并在 focused 且带 `on_click` 的元素上于 Enter / Space keyup 合成 `ClickEvent::Keyboard`。它仍缺少自定义键盘处理和焦点管理。一旦加入 context / task / 子组件组合等使单元转为 scoped 的能力，公共 API 会切换为 `ContextScope` + `mount` + `set_appearance`，不能再按 unscoped 的 `new(...).with_appearance(...)` 调用。`runtime-status` chip 就是这个形态。另有 8 个非 button 静态元素 / 文本投影（7 个 `div`、1 个 `section`）也能编译，但不具备这套指针交互。
+3. 当前唯一已挂载且具备指针交互的生成控件形态是：`button` 元素 + `press.commit` + 静态 `tw()` token + 类型化 props / state + 单位结果的暴露 action（可再加 `disabled`、子组件组合、context、task）。它有 role、`aria_label` 与 tab stop；GPUI 会为 `tab_index(0)` 自动建 focus handle / tab stop，并在 focused 且带 `on_click` 的元素上于 Enter / Space keyup 合成 `ClickEvent::Keyboard`。它仍缺少自定义键盘处理和焦点管理。生成 button 在非 disabled 时设置 `tab_index(0)` 与 click listener；disabled 时二者都不设置，`button_availability` 只补 AccessKit disabled，不会恢复焦点或 tab stop，因此不能把这种 disabled 形态当作保留 tab stop 的禁用控件。一旦加入 context / task / 子组件组合等使单元转为 scoped 的能力，公共 API 会切换为 `ContextScope` + `mount` + `set_appearance`，不能再按 unscoped 的 `new(...).with_appearance(...)` 调用。`runtime-status` chip 就是这个形态。另有 8 个非 button 静态元素 / 文本投影（7 个 `div`、1 个 `section`）也能编译，但不具备这套指针交互。
 4. 所以「挑一个现在就能编译的控件族接入」不能从现有 11 个族里挑：任何替换都会去掉焦点、键盘、无障碍或拖拽、滚动、绘制，并会被 `native-input` 的 controls 套件或现有测试观察到。若确实要增加 0.4 生成物，沿用当前唯一已挂载且具备指针交互的形态只能新增一个与 `runtime-status` 同形态的指针标签型控件，那是新增功能而不是迁移；非 button 静态元素 / 文本投影形态虽可编译，但不能直接替代这些宿主控件。
 5. 已合并的 PR #37（`2ed688c`）标题是「migrate all 12 controls to compiled Proto-UI 0.4 GPUI components」，与第 1–4 条不矛盾：它没有替换任何控件的 backing，而是给每个宿主控件旁加了一层编译出的类型化状态机。逐实体的实测范围见 §7。
 
@@ -44,7 +44,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | `view.child(Comp, {key, props})` 组合 | 子槽位是 `Option<(SharedString, Entity<Child>)>`，只能放已编译子组件 |
 | context provide / consume、`def.lifecycle.onCreated`、`controlMode: 'fixed-instance'`、`equals` | `ContextScope` 等 |
 | `def.task` 策略 + `--extern` / bindings | `declared_task` |
-| 元素 `div` / `span` / `i` / `section` / `button` | 全部生成 `gpui::div`；`section` 得到 `Role::Section`；button 额外得到 `Role::Button`、`tab_index(0)`，但只有存在 `activate` / `press.commit` 时才生成 `on_click` |
+| 元素 `div` / `span` / `i` / `section` / `button` | 全部生成 `gpui::div`；`section` 得到 `Role::Section`；button 得到 `Role::Button`，非 disabled 时设置 `tab_index(0)`，只有存在 `activate` / `press.commit` 时才生成 `on_click`；disabled 时 `tab_index(0)` 与 `on_click` 都不设置 |
 | 宿主 API | unscoped：有样式时 `new(props, resolve_token)`，无样式时 `new(props)`，并可有 `with_appearance`；scoped：`mount(props, &ContextScope, app)`、`set_appearance(..., cx)`。`projection` / `set_props` 通用，`actions` 只在存在 exposed actions 时生成。多 body / context key / task / creation hook 会使单元转为 scoped，此时不再生成 unscoped 构造器（compiler `targets/gpui/src/component.rs:172-226`、`:403-427`、`logical.rs:145-148`、`check.rs:238-240`；`action-control/Component.rs:363` 与 `runtime-status/Component.rs:200-206` 分别对应两种 unscoped 构造器） |
 
 ### 3.2 `host-lowering`（退出码 2）
@@ -57,7 +57,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | `def.observe`、`def.lifecycle.onUnmounted` | 观察器与视图纪元清理 |
 | 动态 controlled 输入、`type: 'enum'` 输入 | |
 | `asFocusable`、`asAccessible`、`asTrigger`、`asControlLabel` | 可移植 trait |
-| `tabIndex` | 独立 `host-lowering`，不等同于 `asFocusable`（compiler `producer/component-view.ts:291-300`、`targets/gpui/src/check.rs:717-720`）；GPUI 当前只给 button 无条件 `tab_index(0)`，条件 tab stop 仍需宿主接线 |
+| `tabIndex` | 独立 `host-lowering`，不等同于 `asFocusable`（compiler `producer/component-view.ts:291-300`、`targets/gpui/src/check.rs:717-720`）；button 先加 `tab_index(0)`，但存在 disabled / availability 时会把 `tab_index` 与 `on_click` 一起包进 `if !disabled`，disabled 时二者都不设置；`proto-ui-gpui-support/src/disabled.rs:36-39` 只补 AccessKit disabled，不恢复焦点 / tab stop。条件 tab stop 仍需宿主接线 |
 | `def.rule`、anatomy role claim、`text.fold` / `text.contains` | |
 | `text-control`、`image-view`、`file-picker` | 原生控件 |
 | owned `delay`、单调时钟 `run.now()` | |
@@ -85,13 +85,13 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 
 | 模块 | 职责 | 需要的 0.4 能力 | 现在能否生成 | 阻塞项 |
 | --- | --- | --- | --- | --- |
-| `controls.rs` | `Action`：button / toggle / switch / checkbox / radio / tab / combobox / menu item；焦点跟踪、tab stop、aria role / selected / expanded / position-in-set / description、右键菜单、键盘导航、辅助激活、bounds 捕获 | `asFocusable`、`tabIndex`、`asAccessible`、`asTrigger`、非 button 的 `press.*`、`key.down`、动态 controlled `selected`、`pointer.down`（右键）、geometry（bounds） | 否 | 焦点、键盘、无障碍与独立 `tabIndex` 均为 `host-lowering`；宿主按 `tab_stop` / `disabled` 条件切换 tab stop / tab index，生成物只给 button 无条件 `tab_index(0)`；键盘导航还用了当前不支持的 `%`。可生成子集只有指针点击的 button；`ui/` 之外有 29 个文件、45 处引用 `ui::controls`（其中 15 处直接构造 `action(...)`），替换会回退 |
+| `controls.rs` | `Action`：button / toggle / switch / checkbox / radio / tab / combobox / menu item；焦点跟踪、tab stop、aria role / selected / expanded / position-in-set / description、右键菜单、键盘导航、辅助激活、bounds 捕获 | `asFocusable`、`tabIndex`、`asAccessible`、`asTrigger`、非 button 的 `press.*`、`key.down`、动态 controlled `selected`、`pointer.down`（右键）、geometry（bounds） | 否 | 焦点、键盘、无障碍与独立 `tabIndex` 均为 `host-lowering`；宿主按 `tab_stop` / `disabled` 条件切换 tab stop / tab index；生成 button 只在非 disabled 时设置 `tab_index(0)` 与 click listener，disabled 时二者都不设置，`button_availability` 只补 AccessKit disabled，不恢复焦点 / tab stop；键盘导航还用了当前不支持的 `%`。可生成子集只有指针点击的 button；`ui/` 之外有 29 个文件、45 处引用 `ui::controls`（其中 15 处直接构造 `action(...)`），替换会回退 |
 | `collection.rs` | 菜单、listbox、虚拟化表格；`ScrollHandle`、`UniformListScrollHandle`、`Role::Table` / `Menu` / `ListBox`、`on_key_down`、canvas | scroll / window presentation、`asFocusable`、`asAccessible`、`key.down` | 否 | 虚拟化滚动与表格角色 `host-lowering`；虚拟化本身是宿主职责 |
 | `drag.rs` | 调制源拖拽：`DragSourceProps<P>`、`DragLease`、键盘选择器 | 指针连接、`key.down`、`tabIndex`、拖拽传输 | 否 | 0.4 没有拖拽传输；租约校验是宿主职责，且宿主按 `disabled` 条件添加 `tab_index(0)` 并处理 Enter / Space |
 | `gesture_surface.rs` | 编辑表面：`TouchId`、`Hitbox`、滚轮／双指缩放、延迟取消；手势规划由 `verdant-session/src/gesture.rs:116` 的 `NoteGesturePlanner` 承担 | 无（0.4 范围外） | 否 | 命中测试、触控竞技场、手势规划属宿主职责（见 `PROTO-UI-04-MIGRATION-SEAM.md` §3 的 DAW 缺口清单） |
 | `graph_point.rs` | 双轴控制点；`MoveGestureLease`、canvas | `pointer.down` / `move` / `up` / `cancel`、geometry、`tabIndex`、canvas 绘制 | 否 | 指针连接与 geometry `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)` / `tab_stop(true)`；拖拽计算还用了当前不支持的 `/`；canvas 绘制不在 0.4 内 |
 | `knob.rs` | 连续控件：`ContinuousProps` / `Projection` / `Event`、`ControlGesturePlanner`、`MoveGestureLease`、canvas quad / polyline、`Role::Slider` | 指针连接、`asFocusable`、`tabIndex`、`asAccessible`、axis | 否 | 指针连接、焦点、无障碍、axis 与独立 `tabIndex` 均为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)`；步进与绘制计算还用了当前不支持的 `/`；曲线绘制不在 0.4 内 |
-| `overlay.rs` | 浮层：焦点陷阱、Escape／外部点击关闭、`Role::Dialog`、modal | overlay / positioning / focusScope / boundary / presence、`key.down`、`pointer.down`、`tabIndex` | 否 | 浮层与焦点域 `host-lowering`；宿主显式使用 `tab_index(0)` + `tab_stop(false)` 把浮层排除在顺序 tab order 之外 |
+| `overlay.rs` | 浮层：焦点陷阱、Escape／外部点击关闭、`Role::Dialog`、modal、卸载期 retire 与焦点恢复 | overlay / positioning / focusScope / boundary / presence、`key.down`、`pointer.down`、`tabIndex`、`onUnmounted`（视图纪元清理） | 否 | 浮层、焦点域与 `onUnmounted` 均为 `host-lowering`；宿主显式使用 `tab_index(0)` + `tab_stop(false)` 把浮层排除在顺序 tab order 之外；`OverlayState::drop` 必须 retire 生成实体，并在窗口无焦点时恢复 `previous_focus`（`overlay.rs:199-221`），否则视图纪元与焦点生命周期不完整 |
 | `performance_key.rs` | 复音琴键：`TouchId`、鼠标／触摸／键盘重叠、卸载时 note-off | 指针与键盘连接、`tabIndex`、`onUnmounted` | 否 | 输入连接、独立 `tabIndex` 与 `onUnmounted` 为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)` / `tab_stop(true)`；复音与触控竞技场属宿主职责 |
 | `runtime_status.rs` | 已编译的 0.4 chip 宿主（`VerdantRuntimeStatus`），`view.rs` 状态栏调用 | 已满足 | **已生成** | 无；作为其余控件的接入模板 |
 | `scalar.rs` | 推子、声像、分隔条；`ControlGesturePlanner`、`MoveGestureLease` | 同 `knob.rs`（含独立 `tabIndex`） | 否 | 指针连接、焦点、无障碍、axis 与独立 `tabIndex` 均为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)`；步进与绘制计算还用了当前不支持的 `/`；视觉由宿主 `visual` 回调绘制 |
@@ -100,8 +100,8 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 
 ## 5. 接入建议
 
-1. 上游 GPUI target 补齐 lowering 之前，不替换任何现有控件的 backing。需要跟踪的最小集合：`asFocusable` / `tabIndex` / `asAccessible`、`key.down` / `key.up`、非 button 的指针与按压连接、`text-control`、scroll / axis presentation、overlay / focusScope。
-2. 补齐顺序建议按可回退的粒度：先 `asFocusable` + `tabIndex` + `key.down` + `asAccessible`，并同时补齐 `asTrigger`、非 button 的 `press.*`、动态 controlled `selected`、`pointer.down` 与 geometry；还要保留或扩展 `controls.rs` 的 `%`、`graph_point.rs` / `knob.rs` / `scalar.rs` 的 `/`、`text_field.rs` 的 number→text 等非 `host-lowering` 限制，才可能部分解锁 `controls.rs`。`tabIndex` 是独立 lowering；只补 `asFocusable` 会让 `tab_stop=false` 的控件仍进入 tab order，因此迁移时必须保留宿主的条件 tab-stop / tab-index 接线，或单独扩展 generator。随后补 scroll / axis / window / focus / accessibility / keyboard（部分解锁 `collection.rs`），再补 `text-control` + `key.up` + 动态 controlled 输入 + number→text（部分解锁 `text_field.rs`），最后补 overlay / focusScope / positioning / boundary / presence（部分解锁 `overlay.rs`）。
+1. 上游 GPUI target 补齐 lowering 之前，不替换任何现有控件的 backing。需要跟踪的最小集合：`asFocusable` / `tabIndex` / `asAccessible`、`key.down` / `key.up`、非 button 的指针与按压连接、`text-control`、`onUnmounted` / view-epoch cleanup、scroll / axis presentation、overlay / focusScope。
+2. 补齐顺序建议按可回退的粒度：先 `asFocusable` + `tabIndex` + `key.down` + `asAccessible`，并同时补齐 `asTrigger`、非 button 的 `press.*`、动态 controlled `selected`、`pointer.down` 与 geometry；还要保留或扩展 `controls.rs` 的 `%`、`graph_point.rs` / `knob.rs` / `scalar.rs` 的 `/`、`text_field.rs` 的 number→text 等非 `host-lowering` 限制，才可能部分解锁 `controls.rs`。`tabIndex` 是独立 lowering；只补 `asFocusable` 会让 `tab_stop=false` 的控件仍进入 tab order，因此迁移时必须保留宿主的条件 tab-stop / tab-index 接线，或单独扩展 generator。随后补 scroll / axis / window / focus / accessibility / keyboard（部分解锁 `collection.rs`），再补 `text-control` + `key.up` + 动态 controlled 输入 + number→text（部分解锁 `text_field.rs`），最后补 overlay / focusScope / positioning / boundary / presence 与 `onUnmounted`（部分解锁 `overlay.rs`）；解锁时必须保留卸载期 retire 生成实体及窗口无焦点时恢复 `previous_focus` 的焦点恢复逻辑。
 3. `gesture_surface.rs`、`performance_key.rs`、`drag.rs`、`graph_point.rs`、`knob.rs`、`scalar.rs` 的手势租约、命中测试与 canvas 绘制按 seam §3 留在 Rust 宿主，不作为迁移目标。
 4. 如果需要立刻增加 0.4 生成物：沿用当前唯一已挂载且具备指针交互的形态，新增与 `runtime-status` 同形态的指针标签型控件（`button` + `press.commit` + 静态 token），放在 `frontend/proto-ui-04/src/` 与 `generated/` 下，在 `compiler.pin.json` 的 `units` 与 `frontend/scripts/compile-proto04.sh` 的 `ALL_CONTROLS` 中登记，并补 generated crate 的 `Cargo.toml` 与 `verdant-app` 的 dependency；不要改动现有 11 个族的实现。8 个非 button 静态元素 / 文本投影（7 个 `div`、1 个 `section`）也能编译，但不具备这套指针交互，不能直接替代现有控件。
 
@@ -128,7 +128,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 
 | 形态 | 单元 | 生成物证据 |
 | --- | --- | --- |
-| `button` + `press.commit`：生成 `Role::Button` + `tab_index(0)` + `on_click` | `runtime-status`、`action-control`、`drag-source`、`performance-key` | `runtime-status/Component.rs:321-345`、`action-control/Component.rs:762-771`、`drag-source/Component.rs:857-866`、`performance-key/Component.rs:1192-1201` |
+| `button` + `press.commit`：生成 `Role::Button`；非 disabled 时生成 `tab_index(0)` 与 `on_click`，disabled 时二者都不设置 | `runtime-status`、`action-control`、`drag-source`、`performance-key` | `runtime-status/Component.rs:321-345`、`action-control/Component.rs:762-771`、`drag-source/Component.rs:857-866`、`performance-key/Component.rs:1192-1201` |
 | 非 button 元素 + 文本子节点：没有 `Role::Button` / `tab_index` / `on_click`；8 个静态元素 / 文本投影为 7 个 `div` + 1 个 `section`，`overlay-control` 的根元素有 `Role::Section` | 其余 8 个：`collection-control`、`continuous-control`、`gesture-surface`、`graph-point`、`normalized-knob`、`overlay-control`、`scroll-region`、`text-field` | `text-field/Component.rs:1012-1040`、`overlay-control/Component.rs:844-846` |
 
 每个实体实际承担的是「类型化状态 + 派生投影 + 由宿主调用的动作」三件事：
