@@ -247,7 +247,7 @@ impl Field {
         let initial = sanitize_single_line(value);
         let len = initial.len();
         let selection = if options.select_all { 0..len } else { len..len };
-        let focus = cx.focus_handle();
+        let focus = cx.focus_handle().tab_stop(true);
         if options.auto_focus {
             let f = focus.clone();
             window.defer(cx, move |window, cx| {
@@ -1391,6 +1391,18 @@ mod tests {
         let reversed = accessibility_text_selection(run_id, 1, 3, true);
         assert_eq!(reversed.anchor.character_index, 3);
         assert_eq!(reversed.focus.character_index, 1);
+    }
+
+    #[gpui::test]
+    fn native_text_field_participates_in_tab_order(cx: &mut TestAppContext) {
+        let window = open(cx, "text", false);
+        window
+            .update(cx, |host, _, cx| {
+                let field = host.field.read(cx);
+                assert!(field.focus.tab_stop);
+                assert_eq!(field.focus.tab_index, 0);
+            })
+            .unwrap();
     }
 
     #[gpui::test]

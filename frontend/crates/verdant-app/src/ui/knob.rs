@@ -247,6 +247,7 @@ struct KnobState {
     bounds: RefCell<Option<Bounds<Pixels>>>,
     hitbox: RefCell<Option<gpui::HitboxId>>,
     lease: Option<Rc<MoveGestureLease>>,
+    _blur_sub: gpui::Subscription,
     proto: Entity<VerdantNormalizedKnob>,
 }
 
@@ -710,8 +711,23 @@ impl RenderOnce for Knob {
             let weak = cx.entity().downgrade();
             let contact = Rc::new(Contact::default());
             contact.window.set(Some(window.window_handle()));
+            let focus = cx.focus_handle().tab_stop(!disabled).tab_index(0);
             let lease = MoveGestureLease::new(Box::new(KnobBinding { state: weak }));
             *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
+            let blur_lease = lease.clone();
+            let blur_contact = contact.clone();
+            let blur_sub = cx.on_blur(&focus, window, move |_, window, cx| {
+                let generation = blur_contact.generation.get();
+                let blur_lease = blur_lease.clone();
+                let blur_contact = blur_contact.clone();
+                window.defer(cx, move |window, cx| {
+                    // Focus changes can be delivered from inside an entity update.
+                    // Cancel after that update unwinds, without retiring a newer drag.
+                    if blur_contact.generation.get() == generation && blur_contact.is_active() {
+                        blur_lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
+                    }
+                });
+            });
             let proto = cx.new(|_| {
                 VerdantNormalizedKnob::new(VerdantNormalizedKnobProps {
                     label: self.label.clone(),
@@ -723,7 +739,7 @@ impl RenderOnce for Knob {
                 })
             });
             KnobState {
-                focus: cx.focus_handle().tab_stop(!disabled).tab_index(0),
+                focus,
                 target: Rc::new(RefCell::new(target.clone())),
                 basis: Rc::new(RefCell::new(basis.clone())),
                 accepted_norm: Cell::new(norm),
@@ -739,6 +755,7 @@ impl RenderOnce for Knob {
                 bounds: RefCell::new(None),
                 hitbox: RefCell::new(None),
                 lease: Some(lease),
+                _blur_sub: blur_sub,
                 proto,
             }
         });
