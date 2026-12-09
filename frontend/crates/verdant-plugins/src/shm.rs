@@ -1300,8 +1300,9 @@ mod tests {
             ring.header().magic.store(0, Ordering::Relaxed);
             assert!(Ring::attach(&ShmConn::Fd(ring.imp)).is_err());
         }
-        // Windows children attach by object name rather than by descriptor, so
-        // there is no magic to corrupt; keep the created ring alive for the
+        // The assertion needs `ShmConn::Fd(ring.imp)`; on Windows `ring.imp`
+        // is a HANDLE and `Ring::create` discards the object name, so there is
+        // no token to re-attach with. Keep the created ring alive for the
         // duration of the test instead of leaving it unused.
         #[cfg(not(unix))]
         drop(ring);
