@@ -133,10 +133,10 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 每个实体实际承担的是「类型化状态 + 派生投影 + 由宿主调用的动作」三件事：
 
 - **props 同步**：宿主把自己的 props 转成实体的类型化 props 再 `set_props`。定义与调用证据：`collection.rs:111 / 973`、`graph_point.rs:122 / 790`、`overlay.rs:74 / 307`、`scalar.rs:393 / 985`（前者为 `to_proto_props` 定义，后者为 `set_props` 调用）；`controls.rs:436-447` 同时包含转换与调用。
-- **动作派发**：宿主把输入事件派发成实体的暴露 action。证据：`controls.rs:553 / 562 / 587 / 618 / 658 / 668 / 699 / 737 / 761 / 451`（依次为 `pointerDown`、`pointerUp`、`activate("pointer")`、`activate("keyboard")`、`contextActivate("keyboard")`、`submit`、`navigate`、`setFocused`、`activate("assistive")`）；`text_field.rs:243 / 296 / 312 / 319 / 327 / 334 / 754 / 796`（`setSelection`、`syncValue`、`submit`、`cancel`、`advance`、`endComposition`、`editText`）。
+- **动作派发**：宿主把输入事件派发成实体的暴露 action。证据：`controls.rs:451 / 553 / 562 / 587 / 618 / 658 / 668 / 699 / 737 / 761`（依次为 `setFocused(focused)`、`pointerDown()`、`pointerUp()`、`activate(origin_name(origin))`、`contextActivate("pointer")`、`submit()`、`activate("keyboard")`、`contextActivate("keyboard")`、`navigate(idx as f64)`、`activate("assistive")`）；`text_field.rs:243 / 296 / 312 / 319 / 327 / 334 / 754 / 796`（`setSelection`、`syncValue`、`submit`、`cancel`、`advance`、`endComposition`、`editText`）。
 - **投影回读**：宿主读回派生投影来驱动自己的外观。证据：`controls.rs:425-459` 读 `projection()` 的 `visualPressed` / `selected` / `disabled` / `effectiveTabStop` / `authority`。
 
-只有 `runtime-status` 的实体被真正挂进视图树：`view.rs:498` 调用 `crate::ui::runtime_status::chip(...)`。其余 11 个实体的 `Render` 输出（一个 `gpui::div()` 加文本子节点）在 `ui/*.rs` 里没有被当作子元素挂载——`grep -n -E 'child\((self\.)?proto' crates/verdant-app/src/ui/*.rs` 无匹配。把 `proto.clone()` 作为返回值传出的只有 `knob.rs:603` 与 `scroll.rs:508`；其他模块（如 `collection.rs:166`、`scalar.rs:965`）的 `proto.clone()` 用于内部字段，不是返回值。也就是说，11 个新实体的渲染输出当前不参与界面。
+只有 `runtime-status` 的实体被真正挂进视图树：`view.rs:498` 调用 `crate::ui::runtime_status::chip(...)`。其余 11 个实体的 `Render` 输出（一个 `gpui::div()` 加文本子节点）在 `ui/*.rs` 里没有被当作子元素挂载——`grep -n -E 'child\((self\.)?proto' crates/verdant-app/src/ui/*.rs` 无匹配。8 个模块共有 45 处 `proto.clone()`，多用于从 `update` 闭包取出实体后存入局部变量、元组或字段（如 `collection.rs:163-167`、`scalar.rs:963-968`、`overlay.rs:277-289`）；这些 clone 本身不构成 `Render` 输出挂载。也就是说，11 个新实体的渲染输出当前不参与界面。
 
 ### 7.2 宿主 `ui/*.rs` 仍然承担什么
 
@@ -149,7 +149,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 | 无障碍角色 | 10 个模块 import `Role`（如 `controls.rs:188` 的 `role: Role::Button`）；`gesture_surface.rs:1363` 不 import，直接用 `gpui::Role::Group` |
 | 文本输入／IME | `text_field.rs:1`（`EntityInputHandler`） |
 | 滚动 | `collection.rs:11`、`scroll.rs`（`ScrollHandle`、`UniformListScrollHandle`） |
-| canvas 绘制与指针接线 | 实际绘制：`knob.rs:996`、`scalar.rs`、`graph_point.rs`；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:519`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
+| canvas 绘制与指针接线 | 实际绘制：`knob.rs:996`、`scalar.rs`、`graph_point.rs`、`text_field.rs:1028-1081`（`:1036 / :1052 / :1065` 的 `window.paint_quad`、`:1046` 的 `shaped.paint`，以及 IME 下划线）；`controls.rs:519-534` 的 canvas 只捕获 bounds（`:522`），paint 闭包为空（`:534`）；hitbox / 指针接线：`scalar.rs`、`graph_point.rs`、`controls.rs:547-560`；`collection.rs:1037`、`drag.rs:291` 的 paint 闭包为空 |
 | 拖拽与手势租约 | `drag.rs:1`（`DragLease`）、`mod.rs:204`（`MoveGestureLease`） |
 | 命中测试 | `mod.rs`、`graph_point.rs`、`knob.rs`、`scalar.rs`、`gesture_surface.rs`（`Hitbox`） |
 
@@ -157,7 +157,7 @@ cmp /tmp/fresh.rs proto-ui-04/generated/runtime-status/Component.rs
 
 ### 7.3 §3.4 的「字节相同」本次未复核
 
-§3.4 写「`8d7039de` 与 `98184f2` 对同一 `runtime-status.proto.ts` 生成字节相同的 Rust（已核对）」。本次复查没有重跑这两个 revision（需要 Node 24 与两个 Compiler 检出），因此这句记为**未验证**，本节不把它当作结论。
+§3.4 原先写「`8d7039de` 与 `98184f2` 对同一 `runtime-status.proto.ts` 生成字节相同的 Rust（已核对）」，现已改为「但本次复查未验证这一字节一致结论（见 §7.3）」。本次复查没有重跑这两个 revision（需要 Node 24 与两个 Compiler 检出），因此这句记为**未验证**，本节不把它当作结论。
 
 仓库现状可以确认的是：同一份 `proto-ui-04/src/runtime-status.proto.ts`（与 `af08cb4` 的版本逐字节相同，`git show af08cb4:frontend/proto-ui-04/src/runtime-status.proto.ts | diff - frontend/proto-ui-04/src/runtime-status.proto.ts` 无输出）在固定 Compiler `98184f2` 下重新生成后，保留的 `generated/runtime-status/Component.rs` 与 `af08cb4` 的版本相差 370 行（`git show af08cb4:frontend/proto-ui-04/generated/runtime-status/Component.rs | diff - frontend/proto-ui-04/generated/runtime-status/Component.rs | grep -c '^[<>]'` = 370）。也就是说 `af08cb4` 保留的 Rust 不是 `98184f2` 的输出；PR #38 的正文记录了同一观察（「两者都与旧的保留产物不同」）。
 
