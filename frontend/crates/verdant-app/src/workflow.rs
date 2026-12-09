@@ -36,7 +36,7 @@ pub(crate) enum PartOp {
     Delete,
 }
 #[derive(Clone, Debug)]
-pub struct TextPrompt { pub instance:String, pub title:String, pub purpose:PromptPurpose, pub state:TextEditState, pub base:Revision }
+pub struct TextPrompt { pub instance:String, pub title:String, pub purpose:PromptPurpose, pub state:TextEditState, pub base:Revision, pub return_focus:Option<gpui::FocusHandle> }
 #[derive(Clone, Debug)]
 pub struct NoteCreation { pub pointer:PointerId, pub base:Revision, pub origin_tick:i64, pub note:Note }
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -111,12 +111,14 @@ impl Editor {
             return;
         }
         self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
+        let return_focus = window.focused(cx);
         self.interaction = ActiveInteraction::TextPrompt(TextPrompt {
             instance: NoteId::generate().to_string(),
             title: title.into(),
             purpose,
             state: TextEditState::new(current),
             base: self.revision(),
+            return_focus,
         });
         window.focus(&self.focus_lyric, cx);
         cx.notify();
@@ -145,8 +147,9 @@ impl Editor {
         let Some(prompt) = self.interaction.take_text_prompt() else {
             return;
         };
+        let restore_focus = prompt.return_focus.clone().unwrap_or_else(|| self.focus_arrange.clone());
         if !confirm {
-            window.focus(&self.focus_roll, cx);
+            window.focus(&restore_focus, cx);
             cx.notify();
             return;
         }
@@ -159,7 +162,7 @@ impl Editor {
         let frozen_export = matches!(&prompt.purpose, PromptPurpose::Integration(super::integrations::IntegrationPrompt::VsqxExportSinger(_)));
         if prompt.base != self.revision() && !frozen_export {
             self.notice("工程已改变，请重新打开编辑窗口");
-            window.focus(&self.focus_roll, cx);
+            window.focus(&restore_focus, cx);
             cx.notify();
             return;
         }
@@ -168,7 +171,7 @@ impl Editor {
             self.notice(error);
             self.interaction = ActiveInteraction::TextPrompt(prompt);
         } else {
-            window.focus(&self.focus_roll, cx);
+            window.focus(&restore_focus, cx);
         }
         cx.notify();
     }

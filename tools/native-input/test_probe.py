@@ -38,6 +38,28 @@ class CollectionEntrySelected(Exception):
 
 
 class ProbeHelpers(unittest.TestCase):
+    def test_rename_entry_is_the_inspector_push_button(self):
+        frame = [':1.3', '/frame/0']
+        rename = {'reference': [':1.3', '/rename'], 'name': '重命名',
+                  'role': 'push button', 'roleNumber': 43, 'windowReference': frame}
+        dialog = {'reference': [':1.3', '/dialog'], 'name': '轨道名称',
+                  'role': 'dialog', 'windowReference': frame}
+        field = {'reference': [':1.3', '/input'], 'name': '输入文字…', 'role': 'entry',
+                 'states': ['focused'], 'windowReference': frame}
+        snapshot = {'nodes': [rename, dialog, field,
+            {**rename, 'reference': [':1.3', '/wrong-role'], 'role': 'toggle button'},
+        ]}
+        probe = object.__new__(Probe)
+        probe.active_frame_reference = frame
+        probe.snapshot = lambda: snapshot
+        probe.args = SimpleNamespace(timeout=0)
+        probe.process = None
+        probe.click = Mock()
+        probe.observer = SimpleNamespace(read=lambda reference: field)
+
+        self.assertIs(probe.rename_prompt(), field)
+        probe.click.assert_called_once_with(rename)
+
     def test_collection_entry_uses_the_native_push_button_in_its_own_window(self):
         main, other = [':1.3', '/frame/0'], [':1.3', '/frame/1']
         selected = {'reference': [':1.3', '/library'], 'name': '预设库',
