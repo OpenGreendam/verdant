@@ -1,0 +1,74 @@
+{
+  "format": "verdant-proto-ui-04-compiler-pin/1",
+  "upstream": {
+    "repository": "https://github.com/Proto-UI/Proto-UI",
+    "revision": "98184f2a4a3f3e70cb9d101313a1fbcfe9458c5d"
+  },
+  "toolchain": {
+    "node": "24.22.3",
+    "packageManager": "pnpm@10.32.1"
+  },
+  "target": "gpui",
+  "units": {
+    "runtime-status": {
+      "source": "proto-ui-04/src/runtime-status.proto.ts",
+      "name": "VerdantRuntimeStatus",
+      "generated": "proto-ui-04/generated/runtime-status/Component.rs"
+    },
+    "action-control": {
+      "source": "proto-ui-04/src/action-control.proto.ts",
+      "name": "VerdantActionControl",
+      "generated": "proto-ui-04/generated/action-control/Component.rs"
+    },
+    "collection-control": {
+      "source": "proto-ui-04/src/collection-control.proto.ts",
+      "name": "VerdantCollectionControl",
+      "generated": "proto-ui-04/generated/collection-control/Component.rs"
+    },
+    "continuous-control": {
+      "source": "proto-ui-04/src/continuous-control.proto.ts",
+      "name": "VerdantContinuousControl",
+      "generated": "proto-ui-04/generated/continuous-control/Component.rs"
+    },
+    "drag-source": {
+      "source": "proto-ui-04/src/drag-source.proto.ts",
+      "name": "VerdantDragSource",
+      "generated": "proto-ui-04/generated/drag-source/Component.rs"
+    },
+    "gesture-surface": {
+      "source": "proto-ui-04/src/gesture-surface.proto.ts",
+      "name": "VerdantGestureSurface",
+      "generated": "proto-ui-04/generated/gesture-surface/Component.rs"
+    },
+    "graph-point": {
+      "source": "proto-ui-04/src/graph-point.proto.ts",
+      "name": "VerdantGraphPoint",
+      "generated": "proto-ui-04/generated/graph-point/Component.rs"
+    },
+    "normalized-knob": {
+      "source": "proto-ui-04/src/normalized-knob.proto.ts",
+      "name": "VerdantNormalizedKnob",
+      "generated": "proto-ui-04/generated/normalized-knob/Component.rs"
+    },
+    "overlay-control": {
+      "source": "proto-ui-04/src/overlay-control.proto.ts",
+      "name": "VerdantOverlayControl",
+      "generated": "proto-ui-04/generated/overlay-control/Component.rs"
+    },
+    "performance-key": {
+      "source": "proto-ui-04/src/performance-key.proto.ts",
+      "name": "VerdantPerformanceKey",
+      "generated": "proto-ui-04/generated/performance-key/Component.rs"
+    },
+    "scroll-region": {
+      "source": "proto-ui-04/src/scroll-region.proto.ts",
+      "name": "VerdantScrollRegion",
+      "generated": "proto-ui-04/generated/scroll-region/Component.rs"
+    },
+    "text-field": {
+      "source": "proto-ui-04/src/text-field.proto.ts",
+      "name": "VerdantTextField",
+      "generated": "proto-ui-04/generated/text-field/Component.rs"
+    }
+  }
+}
