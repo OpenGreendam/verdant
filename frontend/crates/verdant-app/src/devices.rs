@@ -1581,6 +1581,35 @@ mod native_tests {
     }
 
     #[gpui::test]
+    fn suite_knob_focus_handoff_cancels_preview_and_rejects_late_release(cx: &mut TestAppContext) {
+        let window = open(cx, true);
+        let (contact, start, before, accepted_gain) = window.update(cx, |host, window, cx| {
+            let before = host.editor.read(cx).revision();
+            let accepted_gain = gain(host, cx);
+            let (contact, start) = hold_suite_knob(&host.editor, window, cx);
+            (contact, start, before, accepted_gain)
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            assert!(window.focused(cx).is_some(), "the production knob takes focus on press");
+            assert!(!host.outside.is_focused(window));
+            window.focus(&host.outside, cx);
+            assert!(host.outside.is_focused(window), "the handoff target takes focus");
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            assert!(!contact.is_active(), "moving platform focus cancels the held knob");
+            assert!(!host.editor.read(cx).has_control_contact());
+            assert_eq!(host.editor.read(cx).revision(), before);
+            assert_eq!(gain(host, cx), accepted_gain);
+            release_suite_knob(start, window, cx);
+            assert!(!contact.is_active());
+            assert_eq!(host.editor.read(cx).revision(), before, "late release cannot commit a canceled focus handoff");
+            assert_eq!(gain(host, cx), accepted_gain);
+        }).unwrap();
+    }
+
+    #[gpui::test]
     fn suite_commands_cancel_preview_before_comparison_copy_and_reset(cx: &mut TestAppContext) {
         for action in [SuiteCommand::Compare(1), SuiteCommand::CopyComparison, SuiteCommand::Reset, SuiteCommand::SelectBand(2)] {
             let window = open(cx, true);

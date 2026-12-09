@@ -1975,6 +1975,83 @@ impl Render for Editor {
 }
 
 #[cfg(test)]
+mod prompt_focus_tests {
+    use super::*;
+    use crate::editor::PromptPurpose;
+    use gpui::{AppContext, Context, Render, TestAppContext, size};
+
+    struct Harness { editor: Entity<Editor> }
+
+    impl Render for Harness {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.editor.update(cx, |editor, cx| editor.render(window, cx).into_any_element())
+        }
+    }
+
+    fn file_identity(path: &std::path::Path) -> (u128, Option<u64>) {
+        let metadata = std::fs::metadata(path).unwrap();
+        let modified = metadata.modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        #[cfg(unix)]
+        let inode = Some(std::os::unix::fs::MetadataExt::ino(&metadata));
+        #[cfg(not(unix))]
+        let inode = None;
+        (modified, inode)
+    }
+
+    #[gpui::test]
+    fn submitted_prompt_restores_the_devices_save_shortcut(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(1480.0), px(920.0)), |window, cx| {
+            let bindings = crate::shortcuts::bindings(cx);
+            cx.bind_keys(bindings);
+            let editor = cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx));
+            editor.update(cx, |ed, _| {
+                ed.project_path = Some(ed.persistence.project_path().to_path_buf());
+            });
+            Harness { editor }
+        });
+        window.update(cx, |host, window, cx| {
+            window.activate_window();
+            host.editor.update(cx, |editor, cx| {
+                editor.bottom = Bottom::Devices;
+                window.focus(&editor.focus_devices, cx);
+            });
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            assert!(host.editor.read(cx).focus_devices.is_focused(window));
+            assert!(window.context_stack().iter().any(|context| {
+                context.primary().is_some_and(|entry| entry.key == "Verdant")
+            }), "Devices must already dispatch through the app root: {:?}", window.context_stack());
+            let track = host.editor.read(cx).session.track.clone();
+            host.editor.update(cx, |editor, cx| {
+                editor.prompt_text("轨道名称", PromptPurpose::RenameTrack(track), "原名称", window, cx);
+            });
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        cx.simulate_input(window.into(), "音😺乐");
+        cx.simulate_keystrokes(window.into(), "tab shift-tab enter");
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            let editor = host.editor.read(cx);
+            assert!(editor.focus_devices.is_focused(window), "submitting the prompt restores the real Devices focus");
+            assert!(!window.context_stack().iter().any(|context| context.primary().is_some_and(|entry| entry.key == "TextPrompt")),
+                "the removed prompt must not retain the text key context: {:?}", window.context_stack());
+            assert!(window.context_stack().iter().any(|context| context.primary().is_some_and(|entry| entry.key == "Verdant")),
+                "the restored focus must be in the rendered dispatch tree: {:?}", window.context_stack());
+        }).unwrap();
+        let path = window.update(cx, |host, _, cx| host.editor.read(cx).project_path.clone().unwrap()).unwrap();
+        let before = file_identity(&path);
+        cx.simulate_keystrokes(window.into(), "ctrl-s");
+        crate::native_test_support::frames(window, cx);
+        assert_ne!(before, file_identity(&path),
+            "Ctrl+S after the real prompt round trip atomically replaces the project");
+        let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(saved["revision"], 1);
+        assert_eq!(saved["tracks"][0]["name"], "音😺乐");
+    }
+}
+
+#[cfg(test)]
 mod right_dock_tests {
     use super::*;
     use gpui::{AppContext, Bounds, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, point, size};
