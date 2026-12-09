@@ -45,7 +45,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | context provide / consume、`def.lifecycle.onCreated`、`controlMode: 'fixed-instance'`、`equals` | `ContextScope` 等 |
 | `def.task` 策略 + `--extern` / bindings | `declared_task` |
 | 元素 `div` / `span` / `i` / `section` / `button` | 全部生成 `gpui::div`；`section` 得到 `Role::Section`；button 额外得到 `Role::Button`、`tab_index(0)`，但只有存在 `activate` / `press.commit` 时才生成 `on_click` |
-| 宿主 API | unscoped：`new(props, resolve_token)`、`with_appearance`；scoped：`mount(props, &ContextScope, app)`、`set_appearance(..., cx)`；两者都提供 `projection` / `set_props` / `actions`。多 body / context key / task / creation hook 会使单元转为 scoped，此时不再生成 unscoped 构造器（compiler `targets/gpui/src/component.rs:172-226`、`logical.rs:145-148`、`check.rs:238-240`） |
+| 宿主 API | unscoped：有样式时 `new(props, resolve_token)`，无样式时 `new(props)`，并可有 `with_appearance`；scoped：`mount(props, &ContextScope, app)`、`set_appearance(..., cx)`。`projection` / `set_props` 通用，`actions` 只在存在 exposed actions 时生成。多 body / context key / task / creation hook 会使单元转为 scoped，此时不再生成 unscoped 构造器（compiler `targets/gpui/src/component.rs:172-226`、`:403-427`、`logical.rs:145-148`、`check.rs:238-240`；`action-control/Component.rs:363` 与 `runtime-status/Component.rs:200-206` 分别对应两种 unscoped 构造器） |
 
 ### 3.2 `host-lowering`（退出码 2）
 
@@ -87,16 +87,16 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
 | --- | --- | --- | --- | --- |
 | `controls.rs` | `Action`：button / toggle / switch / checkbox / radio / tab / combobox / menu item；焦点跟踪、tab stop、aria role / selected / expanded / position-in-set / description、右键菜单、键盘导航、辅助激活、bounds 捕获 | `asFocusable`、`tabIndex`、`asAccessible`、`asTrigger`、非 button 的 `press.*`、`key.down`、动态 controlled `selected`、`pointer.down`（右键）、geometry（bounds） | 否 | 焦点、键盘、无障碍与独立 `tabIndex` 均为 `host-lowering`；宿主按 `tab_stop` / `disabled` 条件切换 tab stop / tab index，生成物只给 button 无条件 `tab_index(0)`；键盘导航还用了当前不支持的 `%`。可生成子集只有指针点击的 button；`ui/` 之外有 29 个文件、45 处引用 `ui::controls`（其中 15 处直接构造 `action(...)`），替换会回退 |
 | `collection.rs` | 菜单、listbox、虚拟化表格；`ScrollHandle`、`UniformListScrollHandle`、`Role::Table` / `Menu` / `ListBox`、`on_key_down`、canvas | scroll / window presentation、`asFocusable`、`asAccessible`、`key.down` | 否 | 虚拟化滚动与表格角色 `host-lowering`；虚拟化本身是宿主职责 |
-| `drag.rs` | 调制源拖拽：`DragSourceProps<P>`、`DragLease`、键盘选择器 | 指针连接、`key.down`、拖拽传输 | 否 | 0.4 没有拖拽传输；租约校验是宿主职责 |
+| `drag.rs` | 调制源拖拽：`DragSourceProps<P>`、`DragLease`、键盘选择器 | 指针连接、`key.down`、`tabIndex`、拖拽传输 | 否 | 0.4 没有拖拽传输；租约校验是宿主职责，且宿主按 `disabled` 条件添加 `tab_index(0)` 并处理 Enter / Space |
 | `gesture_surface.rs` | 编辑表面：`TouchId`、`Hitbox`、滚轮／双指缩放、延迟取消；手势规划由 `verdant-session/src/gesture.rs:116` 的 `NoteGesturePlanner` 承担 | 无（0.4 范围外） | 否 | 命中测试、触控竞技场、手势规划属宿主职责（见 `PROTO-UI-04-MIGRATION-SEAM.md` §3 的 DAW 缺口清单） |
-| `graph_point.rs` | 双轴控制点；`MoveGestureLease`、canvas | `pointer.down` / `move` / `up` / `cancel`、geometry、canvas 绘制 | 否 | 指针连接与 geometry `host-lowering`；拖拽计算还用了当前不支持的 `/`；canvas 绘制不在 0.4 内 |
-| `knob.rs` | 连续控件：`ContinuousProps` / `Projection` / `Event`、`ControlGesturePlanner`、`MoveGestureLease`、canvas quad / polyline、`Role::Slider` | 指针连接、`asFocusable`、`asAccessible`、axis | 否 | 指针连接、焦点、无障碍、axis `host-lowering`；步进与绘制计算还用了当前不支持的 `/`；曲线绘制不在 0.4 内 |
-| `overlay.rs` | 浮层：焦点陷阱、Escape／外部点击关闭、`Role::Dialog`、modal | overlay / positioning / focusScope / boundary / presence、`key.down`、`pointer.down` | 否 | 浮层与焦点域 `host-lowering` |
-| `performance_key.rs` | 复音琴键：`TouchId`、鼠标／触摸／键盘重叠、卸载时 note-off | 指针与键盘连接、`onUnmounted` | 否 | 输入连接与 `onUnmounted` `host-lowering`；复音与触控竞技场属宿主职责 |
+| `graph_point.rs` | 双轴控制点；`MoveGestureLease`、canvas | `pointer.down` / `move` / `up` / `cancel`、geometry、`tabIndex`、canvas 绘制 | 否 | 指针连接与 geometry `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)` / `tab_stop(true)`；拖拽计算还用了当前不支持的 `/`；canvas 绘制不在 0.4 内 |
+| `knob.rs` | 连续控件：`ContinuousProps` / `Projection` / `Event`、`ControlGesturePlanner`、`MoveGestureLease`、canvas quad / polyline、`Role::Slider` | 指针连接、`asFocusable`、`tabIndex`、`asAccessible`、axis | 否 | 指针连接、焦点、无障碍、axis 与独立 `tabIndex` 均为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)`；步进与绘制计算还用了当前不支持的 `/`；曲线绘制不在 0.4 内 |
+| `overlay.rs` | 浮层：焦点陷阱、Escape／外部点击关闭、`Role::Dialog`、modal | overlay / positioning / focusScope / boundary / presence、`key.down`、`pointer.down`、`tabIndex` | 否 | 浮层与焦点域 `host-lowering`；宿主显式使用 `tab_index(0)` + `tab_stop(false)` 把浮层排除在顺序 tab order 之外 |
+| `performance_key.rs` | 复音琴键：`TouchId`、鼠标／触摸／键盘重叠、卸载时 note-off | 指针与键盘连接、`tabIndex`、`onUnmounted` | 否 | 输入连接、独立 `tabIndex` 与 `onUnmounted` 为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)` / `tab_stop(true)`；复音与触控竞技场属宿主职责 |
 | `runtime_status.rs` | 已编译的 0.4 chip 宿主（`VerdantRuntimeStatus`），`view.rs` 状态栏调用 | 已满足 | **已生成** | 无；作为其余控件的接入模板 |
-| `scalar.rs` | 推子、声像、分隔条；`ControlGesturePlanner`、`MoveGestureLease` | 同 `knob.rs` | 否 | 同 `knob.rs` |
-| `scroll.rs` | `ScrollHandle` / `UniformListScrollHandle` 绑定、`ScrollAxis` | scroll / window / axis presentation | 否 | 滚动与轴 `host-lowering` |
-| `text_field.rs` | `EntityInputHandler`、IME、UTF-16 选区、剪贴板、数值步进、`Role::TextInput` | `text-control`、`asFocusable`、`key.down` / `key.up`、动态 controlled 输入 | 否 | 原生文本控件与键盘连接 `host-lowering`；数值格式化还用了当前不支持的 number→text |
+| `scalar.rs` | 推子、声像、分隔条；`ControlGesturePlanner`、`MoveGestureLease` | 同 `knob.rs`（含独立 `tabIndex`） | 否 | 指针连接、焦点、无障碍、axis 与独立 `tabIndex` 均为 `host-lowering`；宿主按 `disabled` 条件添加 `tab_index(0)`；步进与绘制计算还用了当前不支持的 `/`；视觉由宿主 `visual` 回调绘制 |
+| `scroll.rs` | `ScrollHandle` / `UniformListScrollHandle` 绑定、`ScrollAxis` | scroll / window / axis / `tabIndex` presentation | 否 | 滚动与轴 `host-lowering`；宿主按 `tab_stop` 条件添加 `tab_index(0)` 并接 `on_key_down` |
+| `text_field.rs` | `EntityInputHandler`、IME、UTF-16 选区、剪贴板、数值步进、`Role::TextInput` | `text-control`、`asFocusable`、`tabIndex`、`key.down` / `key.up`、动态 controlled 输入 | 否 | 原生文本控件、键盘连接与独立 `tabIndex` 为 `host-lowering`；宿主显式 `tab_index(0)`；数值格式化还用了当前不支持的 number→text |
 
 ## 5. 接入建议
 
