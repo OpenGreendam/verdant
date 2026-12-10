@@ -109,7 +109,8 @@ fn dispatch_test_enter(window: &mut Window, cx: &mut App) {
                 key_char: None,
                 modifiers: gpui::Modifiers::default(),
             },
-            ..Default::default()
+            is_held: false,
+            prefer_character_input: false,
         }),
         cx,
     );
