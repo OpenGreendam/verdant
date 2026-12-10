@@ -1118,7 +1118,7 @@ mod tests {
         let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
         let authority = "assistive-fallback-test".to_owned();
         let state = cx.new(|cx| ActionState::new(cx));
-        let control = state.read(cx).proto.clone();
+        let control = cx.read(|cx| state.read(cx).proto.clone());
         control.update(cx, |control, cx| {
             let _ = control.set_props(
                 VerdantActionControlProps {
@@ -1183,7 +1183,7 @@ mod tests {
         let data_for_listener = observed_data.clone();
         let owner_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
-        let assistive: AssistiveListener = Rc::new(RefCell::new(move |data, window, _| {
+        let assistive: AssistiveListener = Rc::new(RefCell::new(move |data: Option<&gpui::accesskit::ActionData>, window, _| {
             *origin_for_listener.borrow_mut() = activation_origin(window);
             *owner_for_listener.borrow_mut() = activation_owner(window).map(|(_, owner)| owner);
             *data_for_listener.borrow_mut() = data.cloned();
@@ -1339,7 +1339,7 @@ mod tests {
     #[gpui::test]
     fn queued_same_origin_activations_follow_generated_commit_order(cx: &mut TestAppContext) {
         struct Harness {
-            observed_counts: Rc<RefCell<Vec<usize>>>,
+            observed_counts: Rc<RefCell<Vec<f64>>>,
             parent_activated: Rc<std::cell::Cell<usize>>,
         }
         impl gpui::Render for Harness {
@@ -1414,7 +1414,7 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         crate::native_test_support::frames(window, cx);
-        assert_eq!(*observed_counts.borrow(), vec![1, 2, 3]);
+        assert_eq!(*observed_counts.borrow(), vec![1.0, 2.0, 3.0]);
         assert_eq!(parent_activated.get(), 0);
         window
             .update(cx, |_, window, cx| {
