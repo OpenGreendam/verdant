@@ -1386,9 +1386,9 @@ mod tests {
                     .id("queued-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    // Nested Window event dispatch would draw the dirtied window
-                    // and try to update this Harness again. Re-enter through the
-                    // same production keyboard-activation callback instead; the
+                    // Both activations re-enter the production keyboard callback
+                    // directly: Window::dispatch_event would implicitly draw the
+                    // dirtied window and try to update this Harness again. The
                     // generated publication queue still observes a real Queued
                     // action, and every activation keeps the keyboard origin.
                     .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(
@@ -1416,7 +1416,7 @@ mod tests {
         window
             .update(cx, |_, window, cx| {
                 assert!(test_action_focus(window, "Queued", cx));
-                dispatch_test_enter(window, cx);
+                assert!(test_action_activate_keyboard(window, "Queued", cx));
             })
             .unwrap();
         assert_eq!(seen_after_reentrant_events.get(), 1, "a queued activation must not dispatch before its generated action commits");
@@ -1445,8 +1445,9 @@ mod tests {
                     .id("queued-batch-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    // Re-enter the production keyboard-activation callback without
-                    // nesting Window::dispatch_event and its implicit dirty draw.
+                    // Re-enter the production keyboard-activation callback directly
+                    // for both outer and nested actions; nesting Window::dispatch_event
+                    // would implicitly draw and update this Harness again.
                     .child(action("queued-batch-btn", "Queued Batch").w(px(120.)).h(px(32.)).on_click(
                         move |_: &Activation, window, cx| {
                             let call = observed_counts.borrow().len() + 1;
@@ -1475,7 +1476,7 @@ mod tests {
         window
             .update(cx, |_, window, cx| {
                 assert!(test_action_focus(window, "Queued Batch", cx));
-                dispatch_test_enter(window, cx);
+                assert!(test_action_activate_keyboard(window, "Queued Batch", cx));
             })
             .unwrap();
         cx.run_until_parked();
