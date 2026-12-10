@@ -18,6 +18,7 @@ path = "src/main.rs"
 [dependencies]
 gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
+verdant-action-control = { package = "generated-gpui-verdant-action-control", path = "../../proto-ui-04/generated/action-control" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
 verdant-backend = { path = "../verdant-backend" }

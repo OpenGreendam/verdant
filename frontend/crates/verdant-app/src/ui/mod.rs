@@ -81,6 +81,10 @@ impl UiAuthority {
         ed.project().project_id.as_str() == self.project_id.as_ref()
             && ed.document_generation == self.document_generation
     }
+
+    pub(crate) fn key(&self) -> String {
+        format!("{}|{}|{}|{}", self.project_id, self.document_generation, self.revision, self.scope)
+    }
 }
 
 /// Origin metadata preserved for command routing and accessibility parity.
