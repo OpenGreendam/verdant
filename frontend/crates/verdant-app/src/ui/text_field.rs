@@ -9,12 +9,10 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, App, AppContext, Bounds, Context, ElementInputHandler, Entity,
-    EntityInputHandler, EventEmitter, FocusHandle, Focusable, FontRun, Hsla, IntoElement,
-    KeyDownEvent, Pixels, Point, Render, RenderOnce, Role, ShapedLine, SharedString,
+    AccessibleAction, App, AppContext, Bounds, Context, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, FontRun, Hsla, IntoElement, KeyDownEvent, Pixels, Point, Render, RenderOnce, Role, ShapedLine, SharedString,
     TextInputConfiguration, TextRun, UTF16Selection, Window, canvas, div, fill, prelude::*, px,
 };
-use verdant_text_field::{VerdantTextField, VerdantTextFieldProps};
 
 use super::UiAuthority;
 use crate::theme::Theme;
@@ -58,12 +56,7 @@ pub(crate) enum Event {
     Cancel,
     Advance { value: String, forward: bool },
     Blur { value: String },
-    Navigation {
-        key: String,
-        value: String,
-        shift: bool,
-        command: bool,
-    },
+    Navigation { key: String, value: String, shift: bool, command: bool },
     Failure(String),
 }
 
@@ -112,7 +105,6 @@ pub(crate) struct Field {
     last_bounds: Option<Bounds<Pixels>>,
     was_focused: bool,
     callback: Option<Callback>,
-    proto: Entity<VerdantTextField>,
 }
 
 impl EventEmitter<Event> for Field {}
@@ -148,20 +140,13 @@ fn byte_to_char_offset(text: &str, byte_offset: usize) -> usize {
 }
 
 fn char_to_byte_offset(text: &str, character_offset: usize) -> usize {
-    text.char_indices()
-        .nth(character_offset)
-        .map_or(text.len(), |(byte_offset, _)| byte_offset)
+    text.char_indices().nth(character_offset).map_or(text.len(), |(byte_offset, _)| byte_offset)
 }
 
 fn accessibility_text_run(value: &str) -> gpui::accesskit::Node {
     let mut run = gpui::accesskit::Node::new(Role::TextRun);
     run.set_value(value.to_owned());
-    run.set_character_lengths(
-        value
-            .chars()
-            .map(|character| character.len_utf8() as u8)
-            .collect::<Vec<_>>(),
-    );
+    run.set_character_lengths(value.chars().map(|character| character.len_utf8() as u8).collect::<Vec<_>>());
     run
 }
 
@@ -173,14 +158,8 @@ fn accessibility_text_selection(
 ) -> gpui::accesskit::TextSelection {
     let (anchor, focus) = if reversed { (end, start) } else { (start, end) };
     gpui::accesskit::TextSelection {
-        anchor: gpui::accesskit::TextPosition {
-            node: run_id,
-            character_index: anchor,
-        },
-        focus: gpui::accesskit::TextPosition {
-            node: run_id,
-            character_index: focus,
-        },
+        anchor: gpui::accesskit::TextPosition { node: run_id, character_index: anchor },
+        focus: gpui::accesskit::TextPosition { node: run_id, character_index: focus },
     }
 }
 
@@ -197,10 +176,7 @@ fn prev_char_boundary(text: &str, idx: usize) -> usize {
     if idx == 0 {
         return 0;
     }
-    text[..idx]
-        .char_indices()
-        .next_back()
-        .map_or(0, |(pos, _)| pos)
+    text[..idx].char_indices().next_back().map_or(0, |(pos, _)| pos)
 }
 
 fn next_char_boundary(text: &str, idx: usize) -> usize {
@@ -208,42 +184,19 @@ fn next_char_boundary(text: &str, idx: usize) -> usize {
     if idx >= text.len() {
         return text.len();
     }
-    text[idx..]
-        .chars()
-        .next()
-        .map_or(text.len(), |ch| idx + ch.len_utf8())
+    text[idx..].chars().next().map_or(text.len(), |ch| idx + ch.len_utf8())
 }
 
 impl Field {
-    pub fn new(
-        label: &str,
-        value: &str,
-        theme: Theme,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
+    pub fn new(label: &str, value: &str, theme: Theme, window: &mut Window, cx: &mut App) -> Entity<Self> {
         Self::with_options(label, value, theme, Options::default(), window, cx)
     }
 
-    pub fn with_options(
-        label: &str,
-        value: &str,
-        theme: Theme,
-        options: Options,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Entity<Self> {
+    pub fn with_options(label: &str, value: &str, theme: Theme, options: Options, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| Self::create(label, value, theme, options, window, cx))
     }
 
-    fn create(
-        label: &str,
-        value: &str,
-        theme: Theme,
-        options: Options,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn create(label: &str, value: &str, theme: Theme, options: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let initial = sanitize_single_line(value);
         let len = initial.len();
         let selection = if options.select_all { 0..len } else { len..len };
@@ -257,9 +210,6 @@ impl Field {
         }
         cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
             this.marked_range = None;
-            this.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).blur();
-            });
             if this.options.commit_on_blur {
                 let val = this.value.clone();
                 this.publish(Event::Blur { value: val }, window, cx);
@@ -267,26 +217,6 @@ impl Field {
             cx.notify();
         })
         .detach();
-
-        let proto = cx.new(|_| {
-            VerdantTextField::new(VerdantTextFieldProps {
-                label: label.to_owned(),
-                initialValue: initial.clone(),
-                readOnly: false,
-                disabled: false,
-                submitOnEnter: options.submit_on_enter,
-                cancelOnEscape: options.cancel_on_escape,
-                advanceOnTab: options.advance_on_tab,
-                commitOnBlur: options.commit_on_blur,
-                searchNavigation: options.search_navigation,
-                hasNumeric: options.numeric.is_some(),
-            })
-        });
-        let init_s0 = byte_to_utf16(&initial, selection.start) as f64;
-        let init_s1 = byte_to_utf16(&initial, selection.end) as f64;
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).setSelection(init_s0, init_s1, false);
-        });
 
         Self {
             focus,
@@ -304,7 +234,6 @@ impl Field {
             last_bounds: None,
             was_focused: false,
             callback: None,
-            proto,
         }
     }
 
@@ -320,8 +249,7 @@ impl Field {
         TextFieldProjection {
             value: self.value.clone().into(),
             composing: self.is_composing(),
-            selection_utf16: byte_to_utf16(&self.value, self.selection.start)
-                ..byte_to_utf16(&self.value, self.selection.end),
+            selection_utf16: byte_to_utf16(&self.value, self.selection.start)..byte_to_utf16(&self.value, self.selection.end),
             focused: self.focus.is_focused(window),
         }
     }
@@ -335,11 +263,6 @@ impl Field {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.typing_coalescing = false;
-        let val = self.value.clone();
-        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).syncValue(val, 0.0, s1, false, false);
-        });
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
@@ -351,33 +274,19 @@ impl Field {
         let end = utf16_to_byte(&self.value, selection_utf16.end);
         self.selection = start.min(end)..start.max(end);
         self.selection_reversed = false;
-        let s0 = byte_to_utf16(&self.value, self.selection.start) as f64;
-        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).setSelection(s0, s1, false);
-        });
         cx.notify();
     }
 
     pub fn request_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).submit();
-        });
         let value = self.value.clone();
         self.publish(Event::Submit { value }, window, cx);
     }
 
     pub fn request_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).cancel();
-        });
         self.publish(Event::Cancel, window, cx);
     }
 
     pub fn request_advance(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).advance(forward);
-        });
         let value = self.value.clone();
         self.publish(Event::Advance { value, forward }, window, cx);
     }
@@ -390,10 +299,7 @@ impl Field {
     }
 
     fn push_undo(&mut self) {
-        self.undo_stack.push(UndoEntry {
-            text: self.value.clone(),
-            selection: self.selection.clone(),
-        });
+        self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
         if self.undo_stack.len() > 200 {
             self.undo_stack.remove(0);
         }
@@ -401,21 +307,13 @@ impl Field {
     }
 
     fn cursor(&self) -> usize {
-        if self.selection_reversed {
-            self.selection.start
-        } else {
-            self.selection.end
-        }
+        if self.selection_reversed { self.selection.start } else { self.selection.end }
     }
 
     fn move_cursor(&mut self, pos: usize, extend: bool, cx: &mut Context<Self>) {
         let pos = clamp_char_boundary(&self.value, pos);
         if extend {
-            let anchor = if self.selection_reversed {
-                self.selection.end
-            } else {
-                self.selection.start
-            };
+            let anchor = if self.selection_reversed { self.selection.end } else { self.selection.start };
             if pos < anchor {
                 self.selection = pos..anchor;
                 self.selection_reversed = true;
@@ -436,31 +334,13 @@ impl Field {
         };
         let base = self.value.trim().parse::<f64>().unwrap_or(num.default);
         let next = (base + dir * num.step).clamp(num.min, num.max);
-        let formatted = if (next.fract()).abs() < 1e-9 {
-            format!("{}", next.round() as i64)
-        } else {
-            format!("{next:.2}")
-        };
+        let formatted = if (next.fract()).abs() < 1e-9 { format!("{}", next.round() as i64) } else { format!("{next:.2}") };
         self.push_undo();
         self.typing_coalescing = false;
         self.value = formatted.clone();
         self.selection = 0..self.value.len();
         self.selection_reversed = false;
-        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
-        let proto_val = formatted.clone();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .editText(proto_val, 0.0, s1, false, false, false);
-        });
-        self.publish(
-            Event::Changed {
-                value: formatted,
-                composing: false,
-            },
-            window,
-            cx,
-        );
+        self.publish(Event::Changed { value: formatted, composing: false }, window, cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
         true
@@ -478,16 +358,7 @@ impl Field {
         }
 
         if self.options.search_navigation && cmd && !shift && key.eq_ignore_ascii_case("f") {
-            self.publish(
-                Event::Navigation {
-                    key: "f".into(),
-                    value: self.value.clone(),
-                    shift: false,
-                    command: true,
-                },
-                window,
-                cx,
-            );
+            self.publish(Event::Navigation { key: "f".into(), value: self.value.clone(), shift: false, command: true }, window, cx);
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -496,16 +367,7 @@ impl Field {
         match key {
             "enter" => {
                 if self.options.search_navigation {
-                    self.publish(
-                        Event::Navigation {
-                            key: "Enter".into(),
-                            value: self.value.clone(),
-                            shift,
-                            command: cmd,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.publish(Event::Navigation { key: "Enter".into(), value: self.value.clone(), shift, command: cmd }, window, cx);
                 }
                 if self.options.submit_on_enter {
                     let val = self.value.clone();
@@ -516,16 +378,7 @@ impl Field {
             }
             "escape" => {
                 if self.options.search_navigation {
-                    self.publish(
-                        Event::Navigation {
-                            key: "Escape".into(),
-                            value: self.value.clone(),
-                            shift,
-                            command: cmd,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.publish(Event::Navigation { key: "Escape".into(), value: self.value.clone(), shift, command: cmd }, window, cx);
                 }
                 if self.options.cancel_on_escape {
                     self.publish(Event::Cancel, window, cx);
@@ -535,14 +388,7 @@ impl Field {
             }
             "tab" if self.options.advance_on_tab => {
                 let val = self.value.clone();
-                self.publish(
-                    Event::Advance {
-                        value: val,
-                        forward: !shift,
-                    },
-                    window,
-                    cx,
-                );
+                self.publish(Event::Advance { value: val, forward: !shift }, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -557,40 +403,18 @@ impl Field {
                 cx.stop_propagation();
             }
             "up" if self.options.search_navigation => {
-                self.publish(
-                    Event::Navigation {
-                        key: "ArrowUp".into(),
-                        value: self.value.clone(),
-                        shift,
-                        command: cmd,
-                    },
-                    window,
-                    cx,
-                );
+                self.publish(Event::Navigation { key: "ArrowUp".into(), value: self.value.clone(), shift, command: cmd }, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
             "down" if self.options.search_navigation => {
-                self.publish(
-                    Event::Navigation {
-                        key: "ArrowDown".into(),
-                        value: self.value.clone(),
-                        shift,
-                        command: cmd,
-                    },
-                    window,
-                    cx,
-                );
+                self.publish(Event::Navigation { key: "ArrowDown".into(), value: self.value.clone(), shift, command: cmd }, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
             "left" => {
                 let next = prev_char_boundary(&self.value, self.cursor());
-                let pos = if !shift && !self.selection.is_empty() {
-                    self.selection.start
-                } else {
-                    next
-                };
+                let pos = if !shift && !self.selection.is_empty() { self.selection.start } else { next };
                 self.move_cursor(pos, shift, cx);
                 window.notify_text_selection_changed(&self.focus);
                 window.prevent_default();
@@ -598,11 +422,7 @@ impl Field {
             }
             "right" => {
                 let next = next_char_boundary(&self.value, self.cursor());
-                let pos = if !shift && !self.selection.is_empty() {
-                    self.selection.end
-                } else {
-                    next
-                };
+                let pos = if !shift && !self.selection.is_empty() { self.selection.end } else { next };
                 self.move_cursor(pos, shift, cx);
                 window.notify_text_selection_changed(&self.focus);
                 window.prevent_default();
@@ -668,8 +488,7 @@ impl Field {
                 if !self.selection.is_empty() {
                     let selected = self.value[self.selection.clone()].to_owned();
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
-                    let r16 = byte_to_utf16(&self.value, self.selection.start)
-                        ..byte_to_utf16(&self.value, self.selection.end);
+                    let r16 = byte_to_utf16(&self.value, self.selection.start)..byte_to_utf16(&self.value, self.selection.end);
                     EntityInputHandler::replace_text_in_range(self, Some(r16), "", window, cx);
                 }
                 window.prevent_default();
@@ -684,22 +503,12 @@ impl Field {
             }
             "z" if cmd && !shift => {
                 if let Some(entry) = self.undo_stack.pop() {
-                    self.redo_stack.push(UndoEntry {
-                        text: self.value.clone(),
-                        selection: self.selection.clone(),
-                    });
+                    self.redo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
                     self.value = entry.text;
                     self.selection = entry.selection;
                     self.selection_reversed = false;
                     let val = self.value.clone();
-                    self.publish(
-                        Event::Changed {
-                            value: val,
-                            composing: false,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
                     window.notify_text_input_changed(&self.focus);
                     cx.notify();
                 }
@@ -708,22 +517,12 @@ impl Field {
             }
             "z" if cmd && shift => {
                 if let Some(entry) = self.redo_stack.pop() {
-                    self.undo_stack.push(UndoEntry {
-                        text: self.value.clone(),
-                        selection: self.selection.clone(),
-                    });
+                    self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
                     self.value = entry.text;
                     self.selection = entry.selection;
                     self.selection_reversed = false;
                     let val = self.value.clone();
-                    self.publish(
-                        Event::Changed {
-                            value: val,
-                            composing: false,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
                     window.notify_text_input_changed(&self.focus);
                     cx.notify();
                 }
@@ -732,22 +531,12 @@ impl Field {
             }
             "y" if cmd => {
                 if let Some(entry) = self.redo_stack.pop() {
-                    self.undo_stack.push(UndoEntry {
-                        text: self.value.clone(),
-                        selection: self.selection.clone(),
-                    });
+                    self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
                     self.value = entry.text;
                     self.selection = entry.selection;
                     self.selection_reversed = false;
                     let val = self.value.clone();
-                    self.publish(
-                        Event::Changed {
-                            value: val,
-                            composing: false,
-                        },
-                        window,
-                        cx,
-                    );
+                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
                     window.notify_text_input_changed(&self.focus);
                     cx.notify();
                 }
@@ -781,36 +570,24 @@ impl gpui::EntityInputHandler for Field {
         _cx: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
         Some(UTF16Selection {
-            range: byte_to_utf16(&self.value, self.selection.start)
-                ..byte_to_utf16(&self.value, self.selection.end),
+            range: byte_to_utf16(&self.value, self.selection.start)..byte_to_utf16(&self.value, self.selection.end),
             reversed: self.selection_reversed,
         })
     }
 
     fn marked_text_range(&self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked_range.as_ref().map(|r| {
-            byte_to_utf16(&self.value, r.start)..byte_to_utf16(&self.value, r.end)
-        })
+        self.marked_range.as_ref().map(|r| byte_to_utf16(&self.value, r.start)..byte_to_utf16(&self.value, r.end))
     }
 
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.take().is_some() {
-            self.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).endComposition();
-            });
             let val = self.value.clone();
             self.publish(Event::CompositionEnd { value: val }, window, cx);
             cx.notify();
         }
     }
 
-    fn replace_text_in_range(
-        &mut self,
-        range_utf16: Option<Range<usize>>,
-        new_text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let clean = sanitize_single_line(new_text);
         let range = range_utf16
             .as_ref()
@@ -820,10 +597,7 @@ impl gpui::EntityInputHandler for Field {
         let range = clamp_char_boundary(&self.value, range.start)..clamp_char_boundary(&self.value, range.end);
         let was_composing = self.marked_range.take().is_some();
 
-        let coalescable = !was_composing
-            && range_utf16.is_none()
-            && range.is_empty()
-            && !clean.is_empty();
+        let coalescable = !was_composing && range_utf16.is_none() && range.is_empty() && !clean.is_empty();
         if !(coalescable && self.typing_coalescing) {
             self.push_undo();
         }
@@ -834,30 +608,10 @@ impl gpui::EntityInputHandler for Field {
         self.selection_reversed = false;
 
         let val = self.value.clone();
-        let caret16 = byte_to_utf16(&self.value, caret) as f64;
-        let coalescing = self.typing_coalescing;
-        let proto_val = val.clone();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).editText(
-                proto_val,
-                caret16,
-                caret16,
-                false,
-                was_composing,
-                coalescing,
-            );
-        });
         if was_composing {
             self.publish(Event::CompositionEnd { value: val.clone() }, window, cx);
         }
-        self.publish(
-            Event::Changed {
-                value: val,
-                composing: false,
-            },
-            window,
-            cx,
-        );
+        self.publish(Event::Changed { value: val, composing: false }, window, cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -892,23 +646,7 @@ impl gpui::EntityInputHandler for Field {
         self.selection_reversed = false;
 
         let val = self.value.clone();
-        let is_composing = self.marked_range.is_some();
-        let s0 = byte_to_utf16(&self.value, self.selection.start) as f64;
-        let s1 = byte_to_utf16(&self.value, self.selection.end) as f64;
-        let proto_val = val.clone();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .editText(proto_val, s0, s1, is_composing, false, false);
-        });
-        self.publish(
-            Event::Changed {
-                value: val,
-                composing: is_composing,
-            },
-            window,
-            cx,
-        );
+        self.publish(Event::Changed { value: val, composing: self.marked_range.is_some() }, window, cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -931,12 +669,7 @@ impl gpui::EntityInputHandler for Field {
         ))
     }
 
-    fn character_index_for_point(
-        &mut self,
-        point: Point<Pixels>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<usize> {
+    fn character_index_for_point(&mut self, point: Point<Pixels>, _window: &mut Window, _cx: &mut Context<Self>) -> Option<usize> {
         let layout = self.last_layout.as_ref()?;
         let bounds = self.last_bounds?;
         let local_x = (point.x - bounds.left()).max(px(0.0));
@@ -944,12 +677,7 @@ impl gpui::EntityInputHandler for Field {
         Some(byte_to_utf16(&self.value, byte_idx))
     }
 
-    fn set_selected_text_range(
-        &mut self,
-        range_utf16: Range<usize>,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn set_selected_text_range(&mut self, range_utf16: Range<usize>, _window: &mut Window, cx: &mut Context<Self>) {
         self.set_selection(range_utf16, cx);
     }
 
@@ -957,21 +685,11 @@ impl gpui::EntityInputHandler for Field {
         Some(self.value.encode_utf16().count())
     }
 
-    fn text_input_configuration(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> TextInputConfiguration {
-        TextInputConfiguration {
-            ..Default::default()
-        }
+    fn text_input_configuration(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> TextInputConfiguration {
+        TextInputConfiguration { ..Default::default() }
     }
 
-    fn text_input_editable_range(
-        &mut self,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Option<Range<usize>> {
+    fn text_input_editable_range(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> Option<Range<usize>> {
         Some(0..self.value.encode_utf16().count())
     }
 }
@@ -983,25 +701,12 @@ impl Render for Field {
             self.selection = 0..self.value.len();
             self.selection_reversed = false;
         }
-        if focused != self.was_focused {
-            self.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).setFocused(focused);
-            });
-        }
         self.was_focused = focused;
 
         let th = self.theme;
-        let display_text: SharedString = if self.value.is_empty() {
-            self.label.clone().into()
-        } else {
-            self.value.clone().into()
-        };
+        let display_text: SharedString = if self.value.is_empty() { self.label.clone().into() } else { self.value.clone().into() };
         let is_placeholder = self.value.is_empty();
-        let text_color: Hsla = if is_placeholder {
-            th.text_secondary.into()
-        } else {
-            th.text.into()
-        };
+        let text_color: Hsla = if is_placeholder { th.text_secondary.into() } else { th.text.into() };
         let sel_bg: Hsla = crate::theme::with_alpha(th.accent, 0.35).into();
         let cursor_color: Hsla = th.accent.into();
         let mark_color: Hsla = th.warning.into();
@@ -1040,42 +745,30 @@ impl Render for Field {
                     ));
                 }
             })
-            .on_a11y_action(
-                AccessibleAction::SetTextSelection,
-                {
-                    let text_node = a11y_text_node.clone();
-                    let entity = entity.clone();
-                    move |data, window, cx| {
-                        let Some(gpui::accesskit::ActionData::SetTextSelection(selection)) = data
-                        else {
-                            return;
-                        };
-                        let Some(run_id) = text_node.get() else {
-                            return;
-                        };
-                        if selection.anchor.node != run_id || selection.focus.node != run_id {
-                            return;
-                        }
-                        let _ = entity.update(cx, |this, cx| {
-                            let value = this.value.clone();
-                            let anchor =
-                                char_to_byte_offset(&value, selection.anchor.character_index);
-                            let focus =
-                                char_to_byte_offset(&value, selection.focus.character_index);
-                            this.selection = anchor.min(focus)..anchor.max(focus);
-                            this.selection_reversed = anchor > focus;
-                            let reversed = this.selection_reversed;
-                            let start = byte_to_utf16(&value, this.selection.start) as f64;
-                            let end = byte_to_utf16(&value, this.selection.end) as f64;
-                            this.proto.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).setSelection(start, end, reversed);
-                            });
-                            window.notify_text_selection_changed(&this.focus);
-                            cx.notify();
-                        });
+            .on_a11y_action(AccessibleAction::SetTextSelection, {
+                let text_node = a11y_text_node.clone();
+                let entity = entity.clone();
+                move |data, window, cx| {
+                    let Some(gpui::accesskit::ActionData::SetTextSelection(selection)) = data else {
+                        return;
+                    };
+                    let Some(run_id) = text_node.get() else {
+                        return;
+                    };
+                    if selection.anchor.node != run_id || selection.focus.node != run_id {
+                        return;
                     }
-                },
-            )
+                    let _ = entity.update(cx, |this, cx| {
+                        let value = this.value.clone();
+                        let anchor = char_to_byte_offset(&value, selection.anchor.character_index);
+                        let focus = char_to_byte_offset(&value, selection.focus.character_index);
+                        this.selection = anchor.min(focus)..anchor.max(focus);
+                        this.selection_reversed = anchor > focus;
+                        window.notify_text_selection_changed(&this.focus);
+                        cx.notify();
+                    });
+                }
+            })
             .w_full()
             .overflow_hidden()
             .text_color(th.text)
@@ -1084,28 +777,30 @@ impl Render for Field {
             .py(px(4.0))
             .when(self.options.inline, |v| v.h_full())
             .when(!self.options.inline, |v| {
-                v.h(px(36.0))
-                    .flex_none()
-                    .rounded(px(6.0))
-                    .bg(th.control)
-                    .border_1()
-                    .border_color(if focused { th.accent } else { th.shade })
+                v.h(px(36.0)).flex_none().rounded(px(6.0)).bg(th.control).border_1().border_color(if focused {
+                    th.accent
+                } else {
+                    th.shade
+                })
             })
-            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                window.focus(&this.focus, cx);
-                window.request_virtual_keyboard();
-                if let (Some(layout), Some(bounds)) = (&this.last_layout, this.last_bounds) {
-                    let idx = layout.closest_index_for_x((event.position.x - bounds.left()).max(px(0.0)));
-                    if event.click_count >= 2 {
-                        this.selection = 0..this.value.len();
-                    } else {
-                        this.selection = idx..idx;
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    window.request_virtual_keyboard();
+                    if let (Some(layout), Some(bounds)) = (&this.last_layout, this.last_bounds) {
+                        let idx = layout.closest_index_for_x((event.position.x - bounds.left()).max(px(0.0)));
+                        if event.click_count >= 2 {
+                            this.selection = 0..this.value.len();
+                        } else {
+                            this.selection = idx..idx;
+                        }
+                        this.selection_reversed = false;
+                        window.notify_text_selection_changed(&this.focus);
+                        cx.notify();
                     }
-                    this.selection_reversed = false;
-                    window.notify_text_selection_changed(&this.focus);
-                    cx.notify();
-                }
-            }))
+                }),
+            )
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.handle_key_down(event, window, cx);
             }))
@@ -1120,9 +815,7 @@ impl Render for Field {
                             underline: None,
                             strikethrough: None,
                         };
-                        let shaped = window
-                            .text_system()
-                            .shape_line(display_text.clone(), font_size, &[run], None);
+                        let shaped = window.text_system().shape_line(display_text.clone(), font_size, &[run], None);
                         (bounds, shaped)
                     },
                     move |bounds, (_req_bounds, shaped), window, cx| {
@@ -1134,10 +827,7 @@ impl Render for Field {
                             let x0 = shaped.x_for_index(selection.start);
                             let x1 = shaped.x_for_index(selection.end);
                             window.paint_quad(fill(
-                                Bounds::from_corners(
-                                    Point::new(origin.x + x0, bounds.top()),
-                                    Point::new(origin.x + x1, bounds.bottom()),
-                                ),
+                                Bounds::from_corners(Point::new(origin.x + x0, bounds.top()), Point::new(origin.x + x1, bounds.bottom())),
                                 sel_bg,
                             ));
                         }
@@ -1231,11 +921,8 @@ impl Inline {
 
 impl RenderOnce for Inline {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (label, value, theme, options) =
-            (self.label, self.value.clone(), self.theme, self.options);
-        let field = window.use_keyed_state(self.key, cx, move |window, cx| {
-            Field::create(&label, &value, theme, options, window, cx)
-        });
+        let (label, value, theme, options) = (self.label, self.value.clone(), self.theme, self.options);
+        let field = window.use_keyed_state(self.key, cx, move |window, cx| Field::create(&label, &value, theme, options, window, cx));
         field.update(cx, |field, cx| {
             field.callback = Some(self.callback);
             field.theme = self.theme;
@@ -1282,13 +969,7 @@ impl Commands {
         }
     }
 
-    pub fn replace(
-        &self,
-        value: &str,
-        selection: Option<Range<usize>>,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
+    pub fn replace(&self, value: &str, selection: Option<Range<usize>>, window: &mut Window, cx: &mut App) {
         let Some(field) = self.0.borrow().clone() else {
             return;
         };
@@ -1335,12 +1016,7 @@ mod tests {
                     submit_on_enter: true,
                     cancel_on_escape: true,
                     advance_on_tab: true,
-                    numeric: numeric.then_some(Numeric {
-                        min: 1.0,
-                        max: 32767.0,
-                        step: 1.0,
-                        default: 480.0,
-                    }),
+                    numeric: numeric.then_some(Numeric { min: 1.0, max: 32767.0, step: 1.0, default: 480.0 }),
                     ..Default::default()
                 },
                 window,
@@ -1350,10 +1026,7 @@ mod tests {
                 view.events.push(event.clone());
             })
             .detach();
-            Harness {
-                field,
-                events: Vec::new(),
-            }
+            Harness { field, events: Vec::new() }
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);

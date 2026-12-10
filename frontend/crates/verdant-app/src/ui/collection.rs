@@ -7,11 +7,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Pixels, Point, RenderOnce, Role, SharedString, UniformListScrollHandle, Window,
+    App, Bounds, ElementId, FocusHandle, Focusable, IntoElement, KeyDownEvent,
+    Pixels, Point, RenderOnce, Role, SharedString, UniformListScrollHandle, Window,
     canvas, div, prelude::*,
 };
-use verdant_collection_control::{VerdantCollectionControl, VerdantCollectionControlProps};
 #[cfg(test)]
 use gpui::ScrollHandle;
 
@@ -91,37 +90,6 @@ pub(crate) struct CollectionHandle {
     state: gpui::WeakEntity<CollectionState>,
 }
 
-fn mode_str(mode: CollectionMode) -> &'static str {
-    match mode {
-        CollectionMode::Menu => "menu",
-        CollectionMode::ListBox => "listbox",
-        CollectionMode::FilterList => "filter-list",
-        CollectionMode::Table => "table",
-        CollectionMode::TrackList => "track-list",
-    }
-}
-
-fn orientation_str(orientation: CollectionOrientation) -> &'static str {
-    match orientation {
-        CollectionOrientation::Vertical => "vertical",
-        CollectionOrientation::Horizontal => "horizontal",
-    }
-}
-
-fn to_proto_props(props: &CollectionProps) -> VerdantCollectionControlProps {
-    VerdantCollectionControlProps {
-        mode: mode_str(props.mode).to_owned(),
-        orientation: orientation_str(props.orientation).to_owned(),
-        label: props.label.to_string(),
-        propCursor: props.cursor as f64,
-        count: props.count as f64,
-        disabled: props.disabled,
-        hasExpanded: props.expanded.is_some(),
-        expandedIndex: props.expanded.unwrap_or(0) as f64,
-        authority: props.authority.key(),
-    }
-}
-
 impl CollectionHandle {
     pub(crate) fn cursor(&self, cx: &App) -> usize {
         self.state.upgrade().map_or(0, |s| s.read(cx).cursor.get())
@@ -160,14 +128,9 @@ impl CollectionHandle {
         if !valid || index >= count {
             return;
         }
-        let proto = s.update(cx, |st, cx| {
+        s.update(cx, |st, cx| {
             st.cursor.set(index);
             cx.notify();
-            st.proto.clone()
-        });
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).choose(index as f64, extend, auth_key);
         });
         sink(CollectionEvent::Select { index, extend }, window, cx);
         sink(CollectionEvent::Activate { index, extend }, window, cx);
@@ -196,28 +159,19 @@ impl CollectionHandle {
         if !valid || index >= count {
             return;
         }
-        let proto = s.update(cx, |st, cx| {
+        s.update(cx, |st, cx| {
             st.cursor.set(index);
             cx.notify();
-            st.proto.clone()
-        });
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).select(index as f64, extend, auth_key, false);
         });
         sink(CollectionEvent::Select { index, extend }, window, cx);
     }
 
     pub(crate) fn reconcile(&self, cx: &mut App) {
         if let Some(s) = self.state.upgrade() {
-            let proto = s.update(cx, |st, cx| {
+            s.update(cx, |st, cx| {
                 let c = st.props.borrow().cursor;
                 st.cursor.set(c);
                 cx.notify();
-                st.proto.clone()
-            });
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).reconcile();
             });
         }
     }
@@ -244,14 +198,9 @@ impl CollectionHandle {
         if !valid || index >= count {
             return;
         }
-        let proto = s.update(cx, |st, cx| {
+        s.update(cx, |st, cx| {
             st.cursor.set(index);
             cx.notify();
-            st.proto.clone()
-        });
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).select(index as f64, extend, auth_key, false);
         });
         sink(CollectionEvent::Select { index, extend }, window, cx);
     }
@@ -278,16 +227,9 @@ impl CollectionHandle {
         if !valid || index >= count {
             return;
         }
-        let proto = s.update(cx, |st, cx| {
+        s.update(cx, |st, cx| {
             st.cursor.set(index);
             cx.notify();
-            st.proto.clone()
-        });
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .chooseSelection(index as f64, selected, auth_key);
         });
         sink(CollectionEvent::Selection { index, selected }, window, cx);
     }
@@ -327,13 +269,6 @@ impl CollectionHandle {
         if !valid || index.is_some_and(|i| i >= count) {
             return;
         }
-        let proto = s.read(cx).proto.clone();
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .expand(index.is_some(), index.unwrap_or(0) as f64, auth_key);
-        });
         sink(CollectionEvent::Expand { index, cursor }, window, cx);
     }
 
@@ -346,20 +281,12 @@ impl CollectionHandle {
         let Some(s) = self.state.upgrade() else {
             return;
         };
-        let (sink, valid, proto) = {
+        let (sink, valid) = {
             let r = s.read(cx);
             let props = r.props.borrow();
-            (
-                r.sink.borrow().clone(),
-                !props.disabled && &props.authority == authority,
-                r.proto.clone(),
-            )
+            (r.sink.borrow().clone(), !props.disabled && &props.authority == authority)
         };
         if valid {
-            let auth_key = authority.key();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).dismiss(auth_key);
-            });
             sink(CollectionEvent::Close, window, cx);
         }
     }
@@ -376,23 +303,18 @@ impl CollectionHandle {
         let Some(s) = self.state.upgrade() else {
             return;
         };
-        let (sink, valid, count, proto) = {
+        let (sink, valid, count) = {
             let r = s.read(cx);
             let props = r.props.borrow();
             (
                 r.sink.borrow().clone(),
                 !props.disabled && &props.authority == authority,
                 props.count,
-                r.proto.clone(),
             )
         };
         if !valid || index >= count {
             return;
         }
-        let auth_key = authority.key();
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).contextAt(index as f64, keyboard, auth_key);
-        });
         sink(
             CollectionEvent::Context {
                 index,
@@ -472,14 +394,9 @@ impl CollectionHandle {
             _ => None,
         };
         if let Some(idx) = next {
-            let proto = s.update(cx, |st, cx| {
+            s.update(cx, |st, cx| {
                 st.cursor.set(idx);
                 cx.notify();
-                st.proto.clone()
-            });
-            let auth_key = authority.key();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).select(idx as f64, shift, auth_key, true);
             });
             sink(CollectionEvent::Select { index: idx, extend: shift }, window, cx);
             sink(CollectionEvent::Reveal { index: idx }, window, cx);
@@ -665,14 +582,9 @@ impl CollectionHandle {
         let next = step_interactive(cur, key, horiz, &props.interactive, props.count, page_step);
 
         if let Some(idx) = next {
-            let proto = s.update(cx, |st, cx| {
+            s.update(cx, |st, cx| {
                 st.cursor.set(idx);
                 cx.notify();
-                st.proto.clone()
-            });
-            let auth_key = props.authority.key();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).select(idx as f64, shift, auth_key, true);
             });
             sink(
                 CollectionEvent::Select {
@@ -771,7 +683,6 @@ struct CollectionState {
     bounds: RefCell<Option<Bounds<Pixels>>>,
     last_reveal: RefCell<Option<(usize, UiAuthority, usize)>>,
     engine: RefCell<Option<Engine>>,
-    proto: Entity<VerdantCollectionControl>,
 }
 
 impl Focusable for CollectionState {
@@ -934,7 +845,6 @@ impl RenderOnce for Collection {
                     window.focus(&f, cx);
                 });
             }
-            let proto = cx.new(|_| VerdantCollectionControl::new(to_proto_props(&props)));
             CollectionState {
                 focus,
                 props: RefCell::new(props.clone()),
@@ -943,48 +853,24 @@ impl RenderOnce for Collection {
                 bounds: RefCell::new(None),
                 last_reveal: RefCell::new(None),
                 engine: RefCell::new(self.engine.clone()),
-                proto,
             }
         });
 
-        let (focus, handle, proto, props_changed, cursor_reset) = state.update(cx, |s, cx| {
+        let (focus, handle) = state.update(cx, |s, cx| {
             *s.sink.borrow_mut() = self.sink;
             *s.engine.borrow_mut() = self.engine.clone();
             let prev = s.props.borrow().clone();
-            let cursor_reset = prev.cursor != self.props.cursor || prev.authority != self.props.authority;
-            if cursor_reset {
+            if prev.cursor != self.props.cursor || prev.authority != self.props.authority {
                 s.cursor.set(self.props.cursor);
             }
-            let props_changed = prev != self.props;
             *s.props.borrow_mut() = self.props.clone();
             (
                 s.focus.clone(),
                 CollectionHandle {
                     state: cx.entity().downgrade(),
                 },
-                s.proto.clone(),
-                props_changed,
-                cursor_reset,
             )
         });
-        if props_changed {
-            let next_props = to_proto_props(&self.props);
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.set_props(next_props, cx);
-            });
-        }
-        if cursor_reset {
-            let next_cursor = self.props.cursor as f64;
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).syncCursor(next_cursor);
-            });
-        }
-        let focused = focus.is_focused(window);
-        if proto.read(cx).projection().focused() != focused {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).setFocused(focused);
-            });
-        }
 
         let binding = self.engine.as_ref().map(|e| EngineBinding::new(e.clone()));
         #[cfg(test)]

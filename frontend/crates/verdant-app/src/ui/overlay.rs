@@ -4,10 +4,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable,
-    IntoElement, KeyDownEvent, Pixels, RenderOnce, Role, SharedString, Window, div, prelude::*,
+    AnyElement, App, Bounds, ElementId, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, Pixels, RenderOnce, Role, SharedString, Window, div, prelude::*,
 };
-use verdant_overlay_control::{VerdantOverlayControl, VerdantOverlayControlProps};
 
 use super::UiAuthority;
 
@@ -71,20 +70,6 @@ pub(crate) enum OverlayEvent {
 pub(crate) type Draw = Rc<dyn Fn(&OverlayHandle, &FocusHandle, &mut Window, &mut App) -> AnyElement>;
 pub(crate) type Response = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
-fn to_proto_props(props: &OverlayProps) -> VerdantOverlayControlProps {
-    VerdantOverlayControlProps {
-        label: props.label.to_string(),
-        open: props.open,
-        trapFocus: props.trap_focus,
-        closeOnEscape: props.close_on_escape,
-        closeOnOutsidePress: props.close_on_outside_press,
-        hasDefaultChoice: props.default_choice.is_some(),
-        defaultChoice: props.default_choice.unwrap_or(0) as f64,
-        cancelChoice: props.cancel_choice as f64,
-        authority: props.authority.key(),
-    }
-}
-
 #[derive(Clone)]
 pub(crate) struct OverlayHandle {
     authority: UiAuthority,
@@ -92,7 +77,6 @@ pub(crate) struct OverlayHandle {
     cancel_choice: usize,
     response: Response,
     retired: Rc<Cell<bool>>,
-    proto: Entity<VerdantOverlayControl>,
 }
 
 impl OverlayHandle {
@@ -110,10 +94,6 @@ impl OverlayHandle {
         if self.retired.get() || &self.authority != authority {
             return;
         }
-        let auth_key = authority.key();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).choose(index as f64, auth_key);
-        });
         let retired = self.retired.clone();
         let expected = self.authority.clone();
         let active = self.authority.clone();
@@ -127,52 +107,12 @@ impl OverlayHandle {
     }
 
     pub(crate) fn cancel(&self, authority: &UiAuthority, window: &mut Window, cx: &mut App) {
-        self.cancel_with_reason("programmatic", authority, window, cx);
-    }
-
-    fn cancel_with_reason(
-        &self,
-        reason: &str,
-        authority: &UiAuthority,
-        window: &mut Window,
-        cx: &mut App,
-    ) {
-        if self.retired.get() || &self.authority != authority {
-            return;
-        }
-        let auth_key = authority.key();
-        let reason = reason.to_owned();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).cancel(reason, auth_key);
-        });
-        let retired = self.retired.clone();
-        let index = self.cancel_choice;
-        let response = self.response.clone();
-        window.defer(cx, move |window, cx| {
-            if retired.get() {
-                return;
-            }
-            response(index, window, cx);
-        });
+        self.choose(self.cancel_choice, authority, window, cx);
     }
 
     pub(crate) fn submit(&self, authority: &UiAuthority, window: &mut Window, cx: &mut App) {
         if let Some(index) = self.default_choice {
-            if self.retired.get() || &self.authority != authority {
-                return;
-            }
-            let auth_key = authority.key();
-            self.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).submit(auth_key);
-            });
-            let retired = self.retired.clone();
-            let response = self.response.clone();
-            window.defer(cx, move |window, cx| {
-                if retired.get() {
-                    return;
-                }
-                response(index, window, cx);
-            });
+            self.choose(index, authority, window, cx);
         }
     }
 
@@ -191,7 +131,6 @@ struct OverlayState {
     previous_focus: Option<FocusHandle>,
     was_open: bool,
     retired: Rc<Cell<bool>>,
-    proto: Entity<VerdantOverlayControl>,
     window: gpui::AnyWindowHandle,
     app: gpui::AsyncApp,
 }
@@ -199,25 +138,20 @@ struct OverlayState {
 impl Drop for OverlayState {
     fn drop(&mut self) {
         self.retired.set(true);
-        let proto = self.proto.clone();
-        let prev_focus = self.previous_focus.take();
-        let win = self.window;
-        self.app
-            .spawn(async move |cx| {
-                let _ = cx.update(|cx| {
-                    proto.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).retire();
-                    });
-                    if let Some(prev) = prev_focus {
+        if let Some(prev) = self.previous_focus.take() {
+            let win = self.window;
+            self.app
+                .spawn(async move |cx| {
+                    let _ = cx.update(|cx| {
                         let _ = win.update(cx, |_, window, cx| {
                             if window.focused(cx).is_none() {
                                 window.focus(&prev, cx);
                             }
                         });
-                    }
-                });
-            })
-            .detach();
+                    });
+                })
+                .detach();
+        }
     }
 }
 
@@ -249,21 +183,16 @@ pub(crate) fn overlay(
 impl RenderOnce for Overlay {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = self.props.id.clone();
-        let init_proto_props = to_proto_props(&self.props);
-        let state = window.use_keyed_state(key, cx, |window, cx| {
-            let proto = cx.new(|_| VerdantOverlayControl::new(init_proto_props.clone()));
-            OverlayState {
-                focus: cx.focus_handle(),
-                previous_focus: window.focused(cx),
-                was_open: false,
-                retired: Rc::new(Cell::new(false)),
-                proto,
-                window: window.window_handle(),
-                app: cx.to_async(),
-            }
+        let state = window.use_keyed_state(key, cx, |window, cx| OverlayState {
+            focus: cx.focus_handle(),
+            previous_focus: window.focused(cx),
+            was_open: false,
+            retired: Rc::new(Cell::new(false)),
+            window: window.window_handle(),
+            app: cx.to_async(),
         });
 
-        let (focus, retired, restore_prev, proto, open_toggled) = state.update(cx, |s, cx| {
+        let (focus, retired, restore_prev) = state.update(cx, |s, cx| {
             if self.props.open && !s.was_open {
                 s.previous_focus = window.focused(cx);
                 s.was_open = true;
@@ -274,43 +203,13 @@ impl RenderOnce for Overlay {
                         window.focus(&target_focus, cx);
                     }
                 });
-                return (s.focus.clone(), s.retired.clone(), None, s.proto.clone(), true);
             } else if !self.props.open && s.was_open {
                 s.was_open = false;
                 s.retired.set(true);
-                return (
-                    s.focus.clone(),
-                    s.retired.clone(),
-                    s.previous_focus.take(),
-                    s.proto.clone(),
-                    true,
-                );
+                return (s.focus.clone(), s.retired.clone(), s.previous_focus.take());
             }
-            (s.focus.clone(), s.retired.clone(), None, s.proto.clone(), false)
+            (s.focus.clone(), s.retired.clone(), None)
         });
-        let props_changed = {
-            let p = proto.read(cx).projection();
-            p.label() != init_proto_props.label.as_str()
-                || p.open() != init_proto_props.open
-                || p.trapFocus() != init_proto_props.trapFocus
-                || p.closeOnEscape() != init_proto_props.closeOnEscape
-                || p.closeOnOutsidePress() != init_proto_props.closeOnOutsidePress
-                || p.hasDefaultChoice() != init_proto_props.hasDefaultChoice
-                || p.defaultChoice().to_bits() != init_proto_props.defaultChoice.to_bits()
-                || p.cancelChoice().to_bits() != init_proto_props.cancelChoice.to_bits()
-                || p.authority() != init_proto_props.authority.as_str()
-        };
-        if props_changed || open_toggled {
-            let open_now = self.props.open;
-            proto.update(cx, |ctrl, cx| {
-                if props_changed {
-                    let _ = ctrl.set_props(init_proto_props, cx);
-                }
-                if open_toggled {
-                    let _ = ctrl.actions(cx).syncOpen(open_now);
-                }
-            });
-        }
 
         if let Some(prev) = restore_prev {
             window.defer(cx, move |window, cx| {
@@ -328,7 +227,6 @@ impl RenderOnce for Overlay {
             cancel_choice: self.props.cancel_choice,
             response: self.response.clone(),
             retired,
-            proto,
         };
 
         let content = (self.draw)(&handle, &focus, window, cx);
@@ -356,7 +254,7 @@ impl RenderOnce for Overlay {
             .inset_0()
             .when(close_outside, |d| {
                 d.on_mouse_down_out(move |_, window, cx| {
-                    out_handle.cancel_with_reason("outside-press", &out_auth, window, cx);
+                    out_handle.cancel(&out_auth, window, cx);
                 })
             })
             .on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -365,7 +263,7 @@ impl RenderOnce for Overlay {
                 }
                 match event.keystroke.key.as_str() {
                     "escape" if close_escape => {
-                        kb_handle.cancel_with_reason("escape", &kb_auth, window, cx);
+                        kb_handle.cancel(&kb_auth, window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
                     }

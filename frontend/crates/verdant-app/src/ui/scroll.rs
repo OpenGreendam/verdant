@@ -4,11 +4,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext as _, ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent,
-    Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString, StyleRefinement,
+    App, ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, Pixels,
+    Point, RenderOnce, Role, ScrollHandle, SharedString, StyleRefinement,
     UniformListScrollHandle, Window, div, prelude::*,
 };
-use verdant_scroll_region::{VerdantScrollRegion, VerdantScrollRegionProps};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrollAxis {
@@ -146,50 +145,6 @@ impl NativeContent {
     }
 }
 
-impl ScrollAxis {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Vertical => "vertical",
-            Self::Horizontal => "horizontal",
-            Self::Both => "both",
-        }
-    }
-}
-
-fn ensure_scroll_proto(
-    proto_key: SharedString,
-    label: &str,
-    axis: ScrollAxis,
-    tab_stop: bool,
-    window: &mut Window,
-    cx: &mut App,
-) -> Entity<VerdantScrollRegion> {
-    let label_owned = label.to_owned();
-    let axis_str = axis.as_str();
-    let proto = window.use_keyed_state(proto_key, cx, |_, _| {
-        VerdantScrollRegion::new(VerdantScrollRegionProps {
-            label: label_owned.clone(),
-            axis: axis_str.to_owned(),
-            tabStop: tab_stop,
-        })
-    });
-    let changed = {
-        let p = proto.read(cx).projection();
-        p.label() != label || p.axis() != axis_str || p.tabStop() != tab_stop
-    };
-    if changed {
-        let next = VerdantScrollRegionProps {
-            label: label_owned,
-            axis: axis_str.to_owned(),
-            tabStop: tab_stop,
-        };
-        proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.set_props(next, cx);
-        });
-    }
-    proto
-}
-
 impl RenderOnce for NativeContent {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let handle = window.with_element_namespace(self.id.clone(), |window| {
@@ -202,17 +157,8 @@ impl RenderOnce for NativeContent {
             |_, cx| cx.focus_handle(),
         );
         let focus_handle = focus.read(cx).clone();
-        let proto = ensure_scroll_proto(
-            SharedString::from(format!("scroll-native-proto-{:?}", self.id)),
-            self.label.as_ref(),
-            self.axes,
-            self.tab_stop,
-            window,
-            cx,
-        );
         let axes = self.axes;
         let scroll_kb = physical.clone();
-        let proto_kb = proto;
         div()
             .id(self.id)
             .role(Role::Group)
@@ -220,14 +166,7 @@ impl RenderOnce for NativeContent {
             .track_focus(&focus_handle)
             .when(self.tab_stop, |d| d.tab_index(0))
             .size_full()
-            .on_key_down(move |event, window, cx| {
-                if scroll_key_inner(&scroll_kb, axes, event, window, cx) {
-                    let off = scroll_kb.offset();
-                    proto_kb.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).applyOffset(f64::from(off.x), f64::from(off.y));
-                    });
-                }
-            })
+            .on_key_down(move |event, window, cx| scroll_key(&scroll_kb, axes, event, window, cx))
             .child((self.draw)(&physical, window, cx))
     }
 }
@@ -265,14 +204,6 @@ impl RenderOnce for Region {
             );
             Some(Engine::Native(h))
         });
-        let proto = ensure_scroll_proto(
-            SharedString::from(format!("scroll-region-proto-{:?}", self.id)),
-            self.label.as_ref(),
-            self.axes,
-            self.tab_stop,
-            window,
-            cx,
-        );
         let binding = engine.map(EngineBinding::new);
         let physical = binding.as_ref().map(|b| b.handle(cx));
         let axes = self.axes;
@@ -285,16 +216,7 @@ impl RenderOnce for Region {
             .when(self.tab_stop, |d| d.tab_index(0))
             .size_full()
             .when_some(physical, |d, handle| {
-                d.on_key_down(move |event, window, cx| {
-                    if scroll_key_inner(&handle, axes, event, window, cx) {
-                        let off = handle.offset();
-                        proto.update(cx, |ctrl, cx| {
-                            let _ = ctrl
-                                .actions(cx)
-                                .applyOffset(f64::from(off.x), f64::from(off.y));
-                        });
-                    }
-                })
+                d.on_key_down(move |event, window, cx| scroll_key(&handle, axes, event, window, cx))
             })
             .child(content)
     }
@@ -308,18 +230,8 @@ pub(crate) fn scroll_key(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let _ = scroll_key_inner(handle, axes, event, window, cx);
-}
-
-fn scroll_key_inner(
-    handle: &ScrollHandle,
-    axes: ScrollAxis,
-    event: &KeyDownEvent,
-    window: &mut Window,
-    cx: &mut App,
-) -> bool {
     if window.default_prevented() {
-        return false;
+        return;
     }
     let bounds = handle.bounds();
     let max_off = handle.max_offset();
@@ -379,7 +291,6 @@ fn scroll_key_inner(
         window.prevent_default();
         cx.stop_propagation();
     }
-    handled
 }
 
 /// Fluent native scrollable viewport binding a real `gpui::ScrollHandle`.
@@ -468,7 +379,6 @@ struct ViewportState {
     handle: ScrollHandle,
     focus: FocusHandle,
     last_reveal: Option<(usize, SharedString)>,
-    proto: Entity<VerdantScrollRegion>,
 }
 
 impl Focusable for ViewportState {
@@ -481,55 +391,20 @@ impl RenderOnce for Viewport {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut shell = self.shell;
         let key_id = shell.interactivity().element_id.clone().expect("viewport id");
-        let init_label = self.label.to_string();
-        let init_axis = self.axes.as_str().to_owned();
-        let state = window.use_keyed_state(key_id, cx, |_, cx| {
-            let proto = cx.new(|_| {
-                VerdantScrollRegion::new(VerdantScrollRegionProps {
-                    label: init_label,
-                    axis: init_axis,
-                    tabStop: true,
-                })
-            });
-            ViewportState {
-                handle: ScrollHandle::new(),
-                focus: cx.focus_handle(),
-                last_reveal: None,
-                proto,
-            }
+        let state = window.use_keyed_state(key_id, cx, |_, cx| ViewportState {
+            handle: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            last_reveal: None,
         });
-        let (handle, focus, reveal_req, proto) = state.update(cx, |s, _| {
+        let (handle, focus, reveal_idx) = state.update(cx, |s, _| {
             let reveal = if s.last_reveal != self.reveal {
                 s.last_reveal = self.reveal.clone();
-                s.last_reveal.clone()
+                s.last_reveal.as_ref().map(|(i, _)| *i)
             } else {
                 None
             };
-            (s.handle.clone(), s.focus.clone(), reveal, s.proto.clone())
+            (s.handle.clone(), s.focus.clone(), reveal)
         });
-        let axis_str = self.axes.as_str();
-        let changed = {
-            let p = proto.read(cx).projection();
-            p.label() != self.label.as_ref() || p.axis() != axis_str
-        };
-        if changed {
-            let next = VerdantScrollRegionProps {
-                label: self.label.to_string(),
-                axis: axis_str.to_owned(),
-                tabStop: true,
-            };
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.set_props(next, cx);
-            });
-        }
-        if let Some((index, auth)) = &reveal_req {
-            let idx = *index as f64;
-            let auth_s = auth.to_string();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).requestReveal(idx, auth_s);
-            });
-        }
-        let reveal_idx = reveal_req.map(|(i, _)| i);
         if let Some(index) = reveal_idx {
             let h = handle.clone();
             let horizontal = self.axes == ScrollAxis::Horizontal;
@@ -589,16 +464,7 @@ impl RenderOnce for Viewport {
             .aria_label(self.label)
             .track_focus(&focus)
             .track_scroll(&handle)
-            .on_key_down(move |event, window, cx| {
-                if scroll_key_inner(&kb_handle, axes, event, window, cx) {
-                    let off = kb_handle.offset();
-                    proto.update(cx, |ctrl, cx| {
-                        let _ = ctrl
-                            .actions(cx)
-                            .applyOffset(f64::from(off.x), f64::from(off.y));
-                    });
-                }
-            })
+            .on_key_down(move |event, window, cx| scroll_key(&kb_handle, axes, event, window, cx))
             .children(self.children)
     }
 }

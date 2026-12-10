@@ -4,12 +4,11 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AccessibleAction, AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity,
+    AccessibleAction, AnyElement, App, Bounds, Context, ElementId,
     FocusHandle, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
-use verdant_graph_point::{VerdantGraphPoint, VerdantGraphPointProps};
 
 use crate::ui::{
     MoveGestureBinding, MoveGestureCancelReason, MoveGestureInput, MoveGestureLease,
@@ -119,18 +118,6 @@ fn clamp_axis(value: f64, low: f64, high: f64) -> f64 {
     value.clamp(low, high)
 }
 
-fn to_proto_props(props: &GraphPointProps) -> VerdantGraphPointProps {
-    VerdantGraphPointProps {
-        label: props.label.to_string(),
-        x: clamp_axis(props.x, props.min_x, props.max_x),
-        y: clamp_axis(props.y, props.min_y, props.max_y),
-        hasX: props.has_x,
-        hasY: props.has_y,
-        disabled: props.disabled,
-        authority: props.authority.key(),
-    }
-}
-
 #[derive(Clone)]
 struct PointState {
     props: GraphPointProps,
@@ -145,11 +132,10 @@ struct PointState {
     callback: Option<GraphPointCallback>,
     editor: Option<gpui::WeakEntity<crate::editor::Editor>>,
     contact: Rc<super::knob::Contact>,
-    proto: Option<Entity<VerdantGraphPoint>>,
 }
 
 impl PointState {
-    fn new(props: GraphPointProps, proto: Entity<VerdantGraphPoint>) -> Self {
+    fn new(props: GraphPointProps) -> Self {
         let axis = if !props.has_y { GraphAxis::X } else { GraphAxis::Y };
         let preview_x = clamp_axis(props.x, props.min_x, props.max_x);
         let preview_y = clamp_axis(props.y, props.min_y, props.max_y);
@@ -166,7 +152,6 @@ impl PointState {
             callback: None,
             editor: None,
             contact: Rc::new(super::knob::Contact::default()),
-            proto: Some(proto),
         }
     }
 
@@ -197,11 +182,6 @@ impl PointState {
         self.preview_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
         let capture = self.capture.borrow_mut().take();
         if let Some((w, cx)) = window {
-            if let Some(proto) = self.proto.clone() {
-                proto.update(cx, |ctrl, cx| {
-                    let _ = ctrl.actions(cx).cancel("host-cancel".to_owned());
-                });
-            }
             if let Some(cap) = capture {
                 cap.release(w, cx);
             }
@@ -231,11 +211,6 @@ impl PointState {
         }
         self.preview_x = clamp_axis(self.props.x, self.props.min_x, self.props.max_x);
         self.preview_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
-        if let Some(proto) = self.proto.clone() {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).propose(px, py, reset);
-            });
-        }
         self.emit(
             GraphPointEvent::ValueCommit {
                 x: px,
@@ -260,16 +235,6 @@ impl PointState {
         }
         self.cancel(Some((window, cx)));
         self.axis = which;
-        if let Some(proto) = self.proto.clone() {
-            let axis_name = match which {
-                GraphAxis::X => "x",
-                GraphAxis::Y => "y",
-            }
-            .to_owned();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).setAxis(axis_name);
-            });
-        }
         let accepted_x = clamp_axis(self.props.x, self.props.min_x, self.props.max_x);
         let accepted_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
         let (next_x, next_y) = match which {
@@ -297,7 +262,7 @@ impl PointState {
         self.propose(next_x, next_y, false, window, cx)
     }
 
-    fn switch_axis(&mut self, cx: &mut App) {
+    fn switch_axis(&mut self) {
         if self.props.disabled || !self.props.has_x || !self.props.has_y {
             return;
         }
@@ -305,11 +270,6 @@ impl PointState {
             GraphAxis::X => GraphAxis::Y,
             GraphAxis::Y => GraphAxis::X,
         };
-        if let Some(proto) = self.proto.clone() {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).switchAxis();
-            });
-        }
     }
 }
 
@@ -366,11 +326,6 @@ impl MoveGestureBinding for GraphPointBinding {
             if let Some(ed_ent) = editor.and_then(|w| w.upgrade()) {
                 let _ = ed_ent.update(cx, |ed, _| ed.set_control_contact(&contact));
             }
-        }
-        if let Some(proto) = self.state.borrow().proto.clone() {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).begin(reset);
-            });
         }
         self.state.borrow().emit(GraphPointEvent::Selected { authority }, window, cx);
         if reset {
@@ -439,11 +394,6 @@ impl MoveGestureBinding for GraphPointBinding {
         state.preview_x = next_x;
         state.preview_y = next_y;
         let authority = state.props.authority.clone();
-        if let Some(proto) = state.proto.clone() {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).preview(next_x, next_y, true);
-            });
-        }
         state.emit(
             GraphPointEvent::ValuePreview {
                 x: next_x,
@@ -567,16 +517,11 @@ impl Render for GraphPointEntity {
                     } else if key.eq_ignore_ascii_case("pagedown") {
                         st.adjust(active_axis, -amount * 10.0, 0, window, cx)
                     } else if key == " " || key.eq_ignore_ascii_case("space") {
-                        st.switch_axis(cx);
+                        st.switch_axis();
                         true
                     } else if key.eq_ignore_ascii_case("contextmenu")
                         || (key.eq_ignore_ascii_case("f10") && ks.modifiers.shift)
                     {
-                        if let Some(proto) = st.proto.clone() {
-                            proto.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).requestContextMenu();
-                            });
-                        }
                         let auth = st.props.authority.clone();
                         st.emit(GraphPointEvent::ContextMenu { authority: auth }, window, cx);
                         true
@@ -584,11 +529,6 @@ impl Render for GraphPointEntity {
                         let (x, y) = (st.props.x, st.props.y);
                         st.propose(x, y, true, window, cx)
                     } else if key.eq_ignore_ascii_case("enter") {
-                        if let Some(proto) = st.proto.clone() {
-                            proto.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).requestExactEntry();
-                            });
-                        }
                         let auth = st.props.authority.clone();
                         st.emit(
                             GraphPointEvent::ExactEntry {
@@ -609,7 +549,7 @@ impl Render for GraphPointEntity {
                 }
             })
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                state_axis.borrow_mut().switch_axis(cx);
+                state_axis.borrow_mut().switch_axis();
                 let _ = ent_axis.update(cx, |_, cx| cx.notify());
             })
             .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
@@ -712,8 +652,7 @@ impl RenderOnce for GraphPoint {
         let state_key = SharedString::from(format!("ui-graph-point-{}", self.key_id));
         let host = window.use_keyed_state(state_key, cx, |window, cx| {
             let focus = cx.focus_handle();
-            let proto = cx.new(|_| VerdantGraphPoint::new(to_proto_props(&self.props)));
-            let mut initial = PointState::new(self.props.clone(), proto);
+            let mut initial = PointState::new(self.props.clone());
             initial.callback = Some(self.on_event.clone());
             initial.editor = self.editor.clone();
             let contact = initial.contact.clone();
@@ -740,8 +679,7 @@ impl RenderOnce for GraphPoint {
             }
         });
 
-        let next_proto_props = to_proto_props(&self.props);
-        let (proto_opt, idle_xy) = host.update(cx, |host, cx| {
+        host.update(cx, |host, cx| {
             let mut st = host.state.borrow_mut();
             let cancel = st.phase != GraphPointPhase::Idle
                 && (st.props.authority != self.props.authority || self.props.disabled);
@@ -749,14 +687,10 @@ impl RenderOnce for GraphPoint {
             st.callback = Some(self.on_event);
             st.editor = self.editor;
             st.contact.window.set(Some(window.window_handle()));
-            let idle_xy = if st.phase == GraphPointPhase::Idle {
+            if st.phase == GraphPointPhase::Idle {
                 st.preview_x = clamp_axis(st.props.x, st.props.min_x, st.props.max_x);
                 st.preview_y = clamp_axis(st.props.y, st.props.min_y, st.props.max_y);
-                Some((st.preview_x, st.preview_y))
-            } else {
-                None
-            };
-            let proto_opt = st.proto.clone();
+            }
             drop(st);
             *host.guard.borrow_mut() = self.guard;
             host.draw = self.draw;
@@ -772,28 +706,7 @@ impl RenderOnce for GraphPoint {
                 });
             }
             cx.notify();
-            (proto_opt, idle_xy)
         });
-        if let Some(proto) = proto_opt {
-            let props_changed = {
-                let p = proto.read(cx).projection();
-                p.label() != next_proto_props.label.as_str()
-                    || p.x().to_bits() != next_proto_props.x.to_bits()
-                    || p.y().to_bits() != next_proto_props.y.to_bits()
-                    || p.hasX() != next_proto_props.hasX
-                    || p.hasY() != next_proto_props.hasY
-                    || p.disabled() != next_proto_props.disabled
-                    || p.authority() != next_proto_props.authority.as_str()
-            };
-            if props_changed {
-                proto.update(cx, |ctrl, cx| {
-                    let _ = ctrl.set_props(next_proto_props, cx);
-                    if let Some((bx, by)) = idle_xy {
-                        let _ = ctrl.actions(cx).syncIdle(bx, by);
-                    }
-                });
-            }
-        }
         host
     }
 }

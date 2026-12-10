@@ -2137,102 +2137,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "generated-gpui-verdant-action-control"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-collection-control"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-continuous-control"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-drag-source"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-gesture-surface"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-graph-point"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-normalized-knob"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-overlay-control"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-performance-key"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-runtime-status"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-scroll-region"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
-name = "generated-gpui-verdant-text-field"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6782,18 +6686,6 @@ dependencies = [
  "async-channel",
  "chrono",
  "env_logger",
- "generated-gpui-verdant-action-control",
- "generated-gpui-verdant-collection-control",
- "generated-gpui-verdant-continuous-control",
- "generated-gpui-verdant-drag-source",
- "generated-gpui-verdant-gesture-surface",
- "generated-gpui-verdant-graph-point",
- "generated-gpui-verdant-normalized-knob",
- "generated-gpui-verdant-overlay-control",
- "generated-gpui-verdant-performance-key",
- "generated-gpui-verdant-runtime-status",
- "generated-gpui-verdant-scroll-region",
- "generated-gpui-verdant-text-field",
  "gpui",
  "gpui_android",
  "gpui_platform",
