@@ -14,10 +14,10 @@ use verdant_action_control::{
 };
 
 pub(crate) use super::Activation;
-use super::{
-    ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority, activation_origin,
-    activation_owner,
-};
+use super::{ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority};
+
+#[cfg(test)]
+use super::{activation_origin, activation_owner};
 
 #[cfg(test)]
 #[derive(Default)]
@@ -262,10 +262,12 @@ pub(crate) struct ActionState {
 impl ActionState {
     fn new(cx: &mut Context<Self>) -> Self {
         let proto = cx.new(|_| VerdantActionControl::new(VerdantActionControlProps::new()));
-        let subscription_proto = proto.clone();
-        let subscription = cx.subscribe(&proto, move |state: &mut Self, signal: &VerdantActionControlSignal, cx| {
-            state.deliver_ready_native_actions(signal, &subscription_proto, cx);
-        });
+        let subscription = cx.subscribe(
+            &proto,
+            move |state: &mut Self, proto, signal: &VerdantActionControlSignal, cx| {
+                state.deliver_ready_native_actions(signal, &proto, cx);
+            },
+        );
         let state = Self {
             focus: cx.focus_handle(),
             bounds: Rc::new(RefCell::new(None)),
