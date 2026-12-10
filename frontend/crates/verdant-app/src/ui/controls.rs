@@ -100,6 +100,21 @@ pub(crate) fn test_action_activation_count(window: &Window, label: &str, cx: &Ap
     })
 }
 
+#[cfg(test)]
+fn dispatch_test_enter(window: &mut Window, cx: &mut App) {
+    window.dispatch_event(
+        gpui::PlatformInput::KeyDown(KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                key: "enter".to_owned(),
+                key_char: None,
+                modifiers: gpui::Modifiers::default(),
+            },
+            ..Default::default()
+        }),
+        cx,
+    );
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ActionProps {
     pub id: ElementId,
@@ -1285,30 +1300,16 @@ mod tests {
                     .id("queued-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    // This callback deliberately re-enters event dispatch. Use a
-                    // plain listener instead of cx.listener: the latter updates the
-                    // Harness entity, and GPUI correctly rejects updating that same
-                    // entity again while the first callback is still running.
-                    .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(move |_: &Activation, window, cx| {
-                        activated.set(activated.get() + 1);
+                    // GPUI takes mouse listeners out of the rendered frame while a
+                    // mouse event is dispatching, so a nested MouseDown/MouseUp pair
+                    // is intentionally invisible. Key listeners are cloned for each
+                    // dispatch and remain re-entrant; all three activations below
+                    // therefore use the real keyboard path and the same origin.
+                    .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(
+                        move |_: &Activation, window, cx| {
+                            activated.set(activated.get() + 1);
                             if activated.get() == 1 {
-                                let position = gpui::point(px(40.), px(16.));
-                                window.dispatch_event(
-                                    gpui::PlatformInput::MouseDown(MouseDownEvent {
-                                        position,
-                                        button: MouseButton::Left,
-                                        ..Default::default()
-                                    }),
-                                    cx,
-                                );
-                                window.dispatch_event(
-                                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                                        position,
-                                        button: MouseButton::Left,
-                                        ..Default::default()
-                                    }),
-                                    cx,
-                                );
+                                dispatch_test_enter(window, cx);
                                 seen_after_reentrant_events.set(activated.get());
                             }
                             cx.stop_propagation();
@@ -1326,17 +1327,10 @@ mod tests {
             parent_activated: parent_activated.clone(),
         });
         crate::native_test_support::frames(window, cx);
-        let position = gpui::point(px(40.), px(16.));
         window
             .update(cx, |_, window, cx| {
-                window.dispatch_event(
-                    gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, ..Default::default() }),
-                    cx,
-                );
-                window.dispatch_event(
-                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { position, button: MouseButton::Left, ..Default::default() }),
-                    cx,
-                );
+                assert!(test_action_focus(window, "Queued", cx));
+                dispatch_test_enter(window, cx);
             })
             .unwrap();
         assert_eq!(seen_after_reentrant_events.get(), 1, "a queued activation must not dispatch before its generated action commits");
@@ -1374,24 +1368,8 @@ mod tests {
                                 .borrow_mut()
                                 .push(test_action_activation_count(window, "Queued Batch", cx).unwrap());
                             if call == 1 {
-                                let position = gpui::point(px(40.), px(16.));
                                 for _ in 0..2 {
-                                    window.dispatch_event(
-                                        gpui::PlatformInput::MouseDown(MouseDownEvent {
-                                            position,
-                                            button: MouseButton::Left,
-                                            ..Default::default()
-                                        }),
-                                        cx,
-                                    );
-                                    window.dispatch_event(
-                                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                                            position,
-                                            button: MouseButton::Left,
-                                            ..Default::default()
-                                        }),
-                                        cx,
-                                    );
+                                    dispatch_test_enter(window, cx);
                                 }
                                 assert_eq!(observed_counts.borrow().len(), 1);
                             }
@@ -1408,25 +1386,10 @@ mod tests {
             parent_activated: parent_activated.clone(),
         });
         crate::native_test_support::frames(window, cx);
-        let position = gpui::point(px(40.), px(16.));
         window
             .update(cx, |_, window, cx| {
-                window.dispatch_event(
-                    gpui::PlatformInput::MouseDown(MouseDownEvent {
-                        position,
-                        button: MouseButton::Left,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-                window.dispatch_event(
-                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
-                        position,
-                        button: MouseButton::Left,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
+                assert!(test_action_focus(window, "Queued Batch", cx));
+                dispatch_test_enter(window, cx);
             })
             .unwrap();
         cx.run_until_parked();
