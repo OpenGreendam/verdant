@@ -8,13 +8,12 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId,
+    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId,
     FocusHandle, Global, Hitbox, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
     MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
     Pixels, Point, Render, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
     TouchDragEvent, TouchId, TouchPhase, WeakEntity, Window, div, prelude::FluentBuilder,
 };
-use verdant_gesture_surface::{VerdantGestureSurface, VerdantGestureSurfaceProps};
 use verdant_session::PointerId;
 
 use crate::{editor::Editor, ui::UiAuthority};
@@ -369,20 +368,6 @@ pub(crate) struct Input {
     focus: FocusHandle,
     state: Rc<RefCell<SurfaceState>>,
     target: Rc<RefCell<Target>>,
-    proto: Entity<VerdantGestureSurface>,
-}
-
-fn command_name(cmd: SurfaceCommand) -> &'static str {
-    match cmd {
-        SurfaceCommand::Delete => "delete",
-        SurfaceCommand::RippleDelete => "ripple-delete",
-        SurfaceCommand::Split => "split",
-        SurfaceCommand::SelectAll => "select-all",
-        SurfaceCommand::Join => "join",
-        SurfaceCommand::RangeTool => "range-tool",
-        SurfaceCommand::SelectTool => "select-tool",
-        SurfaceCommand::ClearRange => "clear-range",
-    }
 }
 
 fn pointer_label(pointer: PointerId) -> &'static str {
@@ -558,10 +543,6 @@ impl Input {
             self.reset_local_state();
             return false;
         }
-        let kind = pointer_label(pointer_id).to_owned();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).begin(kind, lease as f64, x, y);
-        });
         let target = self.target.borrow().clone();
         let contacts = cx.global_mut::<Contacts>();
         contacts.next_generation = contacts
@@ -597,38 +578,25 @@ impl Input {
             self.cancel(window, cx);
             return false;
         }
-        let (was_pressed, op_str, axis_str, free_time) = {
-            let mut state = self.state.borrow_mut();
-            if !state.attached
-                || state.disabled
-                || state.phase == ContactPhase::Idle
-                || state.pointer != Some(pointer_id)
-            {
-                return false;
-            }
-            let threshold = if state.threshold > 0.0 && state.threshold.is_finite() {
-                state.threshold
-            } else {
-                0.0
-            };
-            let dx = x - state.origin_x;
-            let dy = y - state.origin_y;
-            if state.phase == ContactPhase::Pressed && dx * dx + dy * dy < threshold * threshold {
-                return false;
-            }
-            let was_pressed = state.phase == ContactPhase::Pressed;
-            state.phase = ContactPhase::Dragging;
-            (was_pressed, state.operation.as_str(), state.axis, state.free_time)
-        };
-        if was_pressed {
-            let kind = pointer_label(pointer_id).to_owned();
-            let op_s = op_str.to_owned();
-            let axis_s = axis_str.to_owned();
-            self.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).setIntent(op_s, axis_s, free_time);
-                let _ = ctrl.actions(cx).sample(kind, true);
-            });
+        let mut state = self.state.borrow_mut();
+        if !state.attached
+            || state.disabled
+            || state.phase == ContactPhase::Idle
+            || state.pointer != Some(pointer_id)
+        {
+            return false;
         }
+        let threshold = if state.threshold > 0.0 && state.threshold.is_finite() {
+            state.threshold
+        } else {
+            0.0
+        };
+        let dx = x - state.origin_x;
+        let dy = y - state.origin_y;
+        if state.phase == ContactPhase::Pressed && dx * dx + dy * dy < threshold * threshold {
+            return false;
+        }
+        state.phase = ContactPhase::Dragging;
         true
     }
 
@@ -651,10 +619,6 @@ impl Input {
             return false;
         }
         self.reset_local_state();
-        let kind = pointer_label(pointer_id).to_owned();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).finish(kind);
-        });
         self.clear(window, cx);
         true
     }
@@ -671,9 +635,6 @@ impl Input {
 
     pub(crate) fn cancel(&self, window: &mut Window, cx: &mut App) {
         let lease = self.reset_local_state();
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).cancel("host-cancel".to_owned());
-        });
         if let Some(contact) = self.clear(window, cx) {
             if lease.is_some_and(|l| l == contact.lease) || lease.is_none() {
                 (contact.cancel)(pointer_label(contact.pointer), window, cx);
@@ -1412,9 +1373,6 @@ impl Render for SurfaceHost {
                 input.cancel(window, cx);
                 cx.stop_propagation();
                 if let Some(cmd) = cmd {
-                    input.proto.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).emitCommand(command_name(cmd).to_owned());
-                    });
                     let target = input.target.borrow().clone();
                     if input.valid(cx)
                         && let Some(callback) = target.command
@@ -1454,23 +1412,12 @@ impl RenderOnce for Surface {
                 attached: true,
                 ..SurfaceState::default()
             }));
-            let proto = cx.new(|_| {
-                VerdantGestureSurface::new(VerdantGestureSurfaceProps {
-                    label: self.label.clone(),
-                    commandMode: self.command_mode.clone(),
-                    disabled,
-                    attached: true,
-                    threshold: self.threshold,
-                    authority: authority.key(),
-                })
-            });
             let owner = cx.entity_id();
             let input = Input {
                 owner,
                 focus: focus.clone(),
                 state,
                 target,
-                proto,
             };
             let win_input = input.clone();
             let _window_sub = Some(cx.observe_window_activation(window, move |_, window, cx| {
@@ -1496,10 +1443,6 @@ impl RenderOnce for Surface {
             }
         });
 
-        let auth_key = authority.key();
-        let next_label = self.label.clone();
-        let next_cmd_mode = self.command_mode.clone();
-        let next_threshold = self.threshold;
         let input_for_registry = host.update(cx, |host, cx| {
             let should_cancel = {
                 let state = host.input.state.borrow();
@@ -1532,28 +1475,6 @@ impl RenderOnce for Surface {
             cx.notify();
             host.input.clone()
         });
-        let props_changed = {
-            let p = input_for_registry.proto.read(cx).projection();
-            p.label() != next_label.as_str()
-                || p.commandMode() != next_cmd_mode.as_str()
-                || p.disabled() != disabled
-                || !p.attached()
-                || p.threshold().to_bits() != next_threshold.to_bits()
-                || p.authority() != auth_key.as_str()
-        };
-        if props_changed {
-            let next_props = VerdantGestureSurfaceProps {
-                label: next_label,
-                commandMode: next_cmd_mode,
-                disabled,
-                attached: true,
-                threshold: next_threshold,
-                authority: auth_key,
-            };
-            input_for_registry.proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.set_props(next_props, cx);
-            });
-        }
 
         if cx.try_global::<Surfaces>().is_none() {
             cx.set_global(Surfaces::default());
@@ -1877,9 +1798,6 @@ pub(crate) fn cancel_from_editor(editor: EntityId, window: &mut Window, cx: &mut
         .map(|contact| contact.input.clone());
     if let Some(input) = input {
         input.reset_local_state();
-        input.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).cancel("editor-cancel".to_owned());
-        });
         input.clear(window, cx);
     }
 }
@@ -1901,9 +1819,6 @@ pub(crate) fn cancel_from_editor_deferred(editor: EntityId, cx: &mut App) {
             if handle
                 .update(cx, |_, window, cx| {
                     input.reset_local_state();
-                    input.proto.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).cancel("editor-cancel-deferred".to_owned());
-                    });
                     input.clear(window, cx);
                 })
                 .is_err()

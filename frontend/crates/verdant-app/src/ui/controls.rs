@@ -4,11 +4,10 @@
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AccessibleAction, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Role,
+    AccessibleAction, App, Bounds, ClickEvent, Context, Div, ElementId, Entity, FocusHandle,
+    Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Role,
     SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*,
 };
-use verdant_action_control::{VerdantActionControl, VerdantActionControlProps};
 
 pub(crate) use super::Activation;
 use super::{ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority};
@@ -122,29 +121,16 @@ pub(crate) struct ActionState {
     focus: FocusHandle,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     pressed: bool,
-    proto: Entity<VerdantActionControl>,
 }
 
 impl ActionState {
     fn new(cx: &mut Context<Self>) -> Self {
-        let proto = cx.new(|_| VerdantActionControl::new(VerdantActionControlProps::new()));
         Self {
             focus: cx.focus_handle(),
             bounds: Rc::new(RefCell::new(None)),
             pressed: false,
-            proto,
         }
     }
-}
-
-fn origin_name(origin: ActivationOrigin) -> String {
-    match origin {
-        ActivationOrigin::Pointer => "pointer",
-        ActivationOrigin::Keyboard => "keyboard",
-        ActivationOrigin::Assistive => "assistive",
-        ActivationOrigin::Programmatic => "programmatic",
-    }
-    .to_owned()
 }
 
 impl Focusable for ActionState {
@@ -416,48 +402,14 @@ impl RenderOnce for Action {
         let state = window.use_keyed_state(key.clone(), cx, |_, cx| ActionState::new(cx));
         let focus = state.read(cx).focus.clone().tab_stop(self.tab_stop && !self.disabled).tab_index(0);
         let bounds_ref = state.read(cx).bounds.clone();
-        let proto = state.read(cx).proto.clone();
         let owner_addr = Rc::as_ptr(&bounds_ref) as *const () as usize;
         let popup_open = super::is_popup_owner(owner_addr);
-        let focused = focus.is_focused(window);
-        let authority_key = self.authority.key();
-        let (props_changed, focus_changed) = {
-            let p = proto.read(cx).projection();
-            let changed = p.label() != self.label.as_ref()
-                || p.selected() != self.selected
-                || p.selectable() != self.selectable
-                || p.disabled() != self.disabled
-                || p.effectiveTabStop() != (self.tab_stop && !self.disabled)
-                || p.authority() != authority_key.as_str()
-                || p.visualPressed() != (!self.disabled && (p.pressed() || popup_open));
-            (changed, p.focused() != focused)
-        };
-        if props_changed {
-            let next_props = VerdantActionControlProps {
-                label: self.label.to_string(),
-                selected: self.selected,
-                selectable: self.selectable,
-                disabled: self.disabled,
-                popupOpen: popup_open,
-                tabStop: self.tab_stop,
-                authority: authority_key,
-            };
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.set_props(next_props, cx);
-            });
-        }
-        if focus_changed {
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).setFocused(focused);
-            });
-        }
 
-        let proto_proj = proto.read(cx).projection();
         let proj = ActionProjection {
-            pressed: proto_proj.visualPressed() || popup_open || state.read(cx).pressed,
-            focused,
-            selected: proto_proj.selected(),
-            disabled: proto_proj.disabled(),
+            pressed: popup_open || state.read(cx).pressed,
+            focused: focus.is_focused(window),
+            selected: self.selected,
+            disabled: self.disabled,
         };
 
         if let Some(hook) = &self.appearance {
@@ -469,7 +421,7 @@ impl RenderOnce for Action {
             }
         }
 
-        let proposed_selected = proto_proj.proposedSelected();
+        let proposed_selected = if self.selectable { !self.selected } else { false };
         let disabled = self.disabled;
         let clicks = self.clicks;
         let assistive = self.assistive;
@@ -541,25 +493,17 @@ impl RenderOnce for Action {
         if !disabled {
             let state_down = state.clone();
             let state_up = state.clone();
-            let proto_down = proto.clone();
-            let proto_up = proto.clone();
             shell = shell
                 .on_mouse_down(MouseButton::Left, move |_, _, cx| {
                     state_down.update(cx, |s, cx| {
                         s.pressed = true;
                         cx.notify();
                     });
-                    proto_down.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).pointerDown();
-                    });
                 })
                 .on_mouse_up(MouseButton::Left, move |_, _, cx| {
                     state_up.update(cx, |s, cx| {
                         s.pressed = false;
                         cx.notify();
-                    });
-                    proto_up.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).pointerUp();
                     });
                 });
 
@@ -568,7 +512,6 @@ impl RenderOnce for Action {
                 let a11y_c = assistive.clone();
                 let bounds_c = bounds_ref.clone();
                 let state_c = state.clone();
-                let proto_c = proto.clone();
                 shell = shell.on_click(move |event: &ClickEvent, window, cx| {
                     state_c.update(cx, |s, _| s.pressed = false);
                     if matches!(event, ClickEvent::Keyboard(_)) {
@@ -583,9 +526,6 @@ impl RenderOnce for Action {
                         ClickEvent::Mouse(_) | ClickEvent::Touch(_) => ActivationOrigin::Pointer,
                         ClickEvent::Keyboard(_) => ActivationOrigin::Keyboard,
                     };
-                    proto_c.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).activate(origin_name(origin));
-                    });
                     let activation = Activation {
                         origin,
                         selected: proposed_selected,
@@ -612,11 +552,7 @@ impl RenderOnce for Action {
                 let bounds_c = bounds_ref.clone();
                 let clicks_c = clicks.clone();
                 let a11y_c = assistive.clone();
-                let proto_ctx = proto.clone();
                 shell = shell.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
-                    proto_ctx.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).contextActivate("pointer".to_owned());
-                    });
                     let bounds = *bounds_c.borrow();
                     let activation = Activation {
                         origin: ActivationOrigin::Pointer,
@@ -646,7 +582,6 @@ impl RenderOnce for Action {
             let a11y_k = assistive.clone();
             let ctx_k = context_menu.clone();
             let bounds_k = bounds_ref.clone();
-            let proto_k = proto.clone();
             shell = shell.on_key_down(move |event: &KeyDownEvent, window, cx| {
                 if window.default_prevented() {
                     return;
@@ -654,9 +589,6 @@ impl RenderOnce for Action {
                 let key = event.keystroke.key.as_str();
                 if key == "enter" {
                     if let Some(submit_fn) = &submit {
-                        proto_k.update(cx, |ctrl, cx| {
-                            let _ = ctrl.actions(cx).submit();
-                        });
                         submit_fn(window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
@@ -664,9 +596,6 @@ impl RenderOnce for Action {
                     }
                 }
                 if matches!(key, "enter" | "space") {
-                    proto_k.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).activate("keyboard".to_owned());
-                    });
                     let bounds = *bounds_k.borrow();
                     let pos = bounds.map(|b| b.bottom_left());
                     let activation = Activation {
@@ -695,9 +624,6 @@ impl RenderOnce for Action {
                 if (key == "contextmenu" || (key == "f10" && event.keystroke.modifiers.shift))
                     && ctx_k.is_some()
                 {
-                    proto_k.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).contextActivate("keyboard".to_owned());
-                    });
                     let bounds = *bounds_k.borrow();
                     let pos = bounds.map(|b| b.bottom_left());
                     let activation = Activation {
@@ -733,9 +659,6 @@ impl RenderOnce for Action {
                             _ => None,
                         };
                         if let Some(idx) = next {
-                            proto_k.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).navigate(idx as f64);
-                            });
                             nav(idx, window, cx);
                             window.prevent_default();
                             cx.stop_propagation();
@@ -755,11 +678,7 @@ impl RenderOnce for Action {
             let clicks_a = clicks;
             let a11y_a = assistive;
             let bounds_a = bounds_ref;
-            let proto_a = proto;
             shell = shell.on_a11y_action(AccessibleAction::Click, move |data, window, cx| {
-                proto_a.update(cx, |ctrl, cx| {
-                    let _ = ctrl.actions(cx).activate("assistive".to_owned());
-                });
                 if let Some(a11y) = &a11y_a {
                     let bounds = *bounds_a.borrow();
                     let _origin = bounds.map(|b| ActivationOriginGuard::enter_owned(window, b, owner_addr));

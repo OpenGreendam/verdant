@@ -5,13 +5,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, AnyElement, App, AppContext as _, Context, DispatchPhase, ElementId, Entity,
+    AccessibleAction, AnyElement, App, Context, DispatchPhase, ElementId, Entity,
     FocusHandle, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseUpEvent, ParentElement, Render, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, TouchDragEvent, TouchId, TouchPhase, Window, div,
     prelude::FluentBuilder,
 };
-use verdant_performance_key::{VerdantPerformanceKey, VerdantPerformanceKeyProps};
 
 use crate::ui::UiAuthority;
 
@@ -165,7 +164,6 @@ struct PerformanceKeyHost {
     delivered: Rc<std::cell::Cell<bool>>,
     _window_sub: Option<gpui::Subscription>,
     app: gpui::AsyncApp,
-    proto: Entity<VerdantPerformanceKey>,
 }
 
 impl PerformanceKeyHost {
@@ -205,9 +203,6 @@ impl PerformanceKeyHost {
         self.touch_id = None;
         self.typing = false;
         self.latched = false;
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).cancel();
-        });
         self.sync_pressed();
         cx.notify();
     }
@@ -216,9 +211,6 @@ impl PerformanceKeyHost {
         if self.disabled {
             return false;
         }
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).setTyping(down);
-        });
         if down {
             let repeated = self.typing;
             self.typing = true;
@@ -243,9 +235,6 @@ impl PerformanceKeyHost {
         if self.disabled {
             return;
         }
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl.actions(cx).activateToggle();
-        });
         if self.momentary {
             let callback = self.callback.clone();
             self.app
@@ -315,9 +304,6 @@ impl Render for PerformanceKeyHost {
                     rel_entity.update(cx, |this, cx| {
                         if this.direct {
                             this.direct = false;
-                            this.proto.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).setDirect(false);
-                            });
                             this.sync_pressed();
                             cx.notify();
                         }
@@ -335,9 +321,6 @@ impl Render for PerformanceKeyHost {
                     touch_entity.update(cx, |this, cx| {
                         if this.touch_id == Some(active_touch) {
                             this.touch_id = None;
-                            this.proto.update(cx, |ctrl, cx| {
-                                let _ = ctrl.actions(cx).setTouch(false);
-                            });
                             this.sync_pressed();
                             cx.notify();
                         }
@@ -363,9 +346,6 @@ impl Render for PerformanceKeyHost {
                 }
                 window.focus(&this.focus, cx);
                 this.direct = true;
-                this.proto.update(cx, |ctrl, cx| {
-                    let _ = ctrl.actions(cx).setDirect(true);
-                });
                 this.sync_pressed();
                 if this.momentary {
                     let callback = this.callback.clone();
@@ -381,9 +361,6 @@ impl Render for PerformanceKeyHost {
             .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| {
                 if this.direct {
                     this.direct = false;
-                    this.proto.update(cx, |ctrl, cx| {
-                        let _ = ctrl.actions(cx).setDirect(false);
-                    });
                     this.sync_pressed();
                     cx.notify();
                 }
@@ -428,16 +405,6 @@ impl RenderOnce for Key {
                 }
             }));
             let _ = weak;
-            let proto = cx.new(|_| {
-                VerdantPerformanceKey::new(VerdantPerformanceKeyProps {
-                    scope: self.scope.clone(),
-                    note: f64::from(self.note),
-                    label: self.label.clone(),
-                    disabled: self.disabled,
-                    momentary: self.momentary,
-                    authority: self.authority.key(),
-                })
-            });
             PerformanceKeyHost {
                 scope: self.scope.clone(),
                 note: self.note,
@@ -457,11 +424,9 @@ impl RenderOnce for Key {
                 delivered: Rc::new(std::cell::Cell::new(false)),
                 _window_sub,
                 app: cx.to_async(),
-                proto,
             }
         });
 
-        let auth_key = self.authority.key();
         host.update(cx, |host, cx| {
             let scope_changed = host.scope != self.scope || host.note != self.note;
             if scope_changed {
@@ -470,35 +435,13 @@ impl RenderOnce for Key {
                 host.scope = self.scope.clone();
                 host.note = self.note;
             }
-            let props_changed = {
-                let p = host.proto.read(cx).projection();
-                p.scope() != self.scope.as_str()
-                    || p.note().to_bits() != f64::from(self.note).to_bits()
-                    || p.label() != self.label.as_str()
-                    || p.disabled() != self.disabled
-                    || p.momentary() != self.momentary
-                    || p.authority() != auth_key.as_str()
-            };
             let reset = host.authority != self.authority || self.disabled;
             host.authority = self.authority;
             host.disabled = self.disabled;
             host.momentary = self.momentary;
-            host.label = self.label.clone().into();
+            host.label = self.label.into();
             host.draw = self.draw;
             host.callback = self.callback;
-            if props_changed {
-                let next_props = VerdantPerformanceKeyProps {
-                    scope: self.scope.clone(),
-                    note: f64::from(self.note),
-                    label: self.label,
-                    disabled: self.disabled,
-                    momentary: self.momentary,
-                    authority: auth_key,
-                };
-                host.proto.update(cx, |ctrl, cx| {
-                    let _ = ctrl.set_props(next_props, cx);
-                });
-            }
             if reset {
                 host.cancel(cx);
             } else {
