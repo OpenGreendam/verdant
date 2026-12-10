@@ -388,6 +388,18 @@ impl StatefulInteractiveElement for Action {
     }
 }
 
+fn native_action_admitted(
+    outcome: proto_ui_gpui_support::ActionOutcome,
+    proto: &Entity<VerdantActionControl>,
+    authority: &str,
+    cx: &App,
+) -> bool {
+    let projection = proto.read(cx).projection();
+    outcome == proto_ui_gpui_support::ActionOutcome::Committed
+        && projection.authority() == authority
+        && !projection.disabled()
+}
+
 fn dispatch_assistive(
     bounds: Option<Bounds<Pixels>>,
     owner_addr: usize,
@@ -399,6 +411,46 @@ fn dispatch_assistive(
     let _origin =
         bounds.map(|b| ActivationOriginGuard::enter_owned(window, b, owner_addr));
     assistive.borrow_mut()(data, window, cx);
+}
+
+fn dispatch_assistive_activation(
+    bounds: Option<Bounds<Pixels>>,
+    owner_addr: usize,
+    proto: &Entity<VerdantActionControl>,
+    authority: &str,
+    clicks: &[ClickListener],
+    assistive: Option<&AssistiveListener>,
+    data: Option<&gpui::accesskit::ActionData>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let outcome = proto.update(cx, |ctrl, cx| ctrl.actions(cx).activate("assistive".to_owned()));
+    if !native_action_admitted(outcome, proto, authority, cx) {
+        return;
+    }
+    if let Some(a11y) = assistive {
+        dispatch_assistive(bounds, owner_addr, a11y, data, window, cx);
+        return;
+    }
+    let activation = Activation {
+        origin: ActivationOrigin::Assistive,
+        selected: proto.read(cx).projection().selected(),
+        position: bounds.map(|b| b.bottom_left()),
+        modifiers: gpui::Modifiers::default(),
+        native: None,
+        native_context: None,
+    };
+    dispatch_activation(
+        activation,
+        bounds,
+        owner_addr,
+        clicks,
+        None,
+        None,
+        false,
+        window,
+        cx,
+    );
 }
 
 fn dispatch_activation(
@@ -597,6 +649,7 @@ impl RenderOnce for Action {
                 let bounds_c = bounds_ref.clone();
                 let click_callbacks = clicks.clone();
                 let click_assistive = assistive.clone();
+                let authority_c = authority_key.clone();
                 shell = shell.on_click(move |event: &ClickEvent, window, cx| {
                     if matches!(event, ClickEvent::Keyboard(_)) {
                         return;
@@ -618,7 +671,7 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_c.update(cx, |ctrl, cx| ctrl.actions(cx).activate(origin_name(origin)));
-                    if outcome == proto_ui_gpui_support::ActionOutcome::Committed {
+                    if native_action_admitted(outcome, &proto_c, &authority_c, cx) {
                         let mut activation = activation;
                         activation.selected = proto_c.read(cx).projection().selected();
                         dispatch_activation(
@@ -640,6 +693,7 @@ impl RenderOnce for Action {
                 let proto_ctx = proto.clone();
                 let bounds_ctx = bounds_ref.clone();
                 let context_callbacks = context_menu.clone();
+                let authority_ctx = authority_key.clone();
                 shell = shell.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
                     let activation = Activation {
                         origin: ActivationOrigin::Pointer,
@@ -650,7 +704,7 @@ impl RenderOnce for Action {
                         native_context: Some(event.clone()),
                     };
                     let outcome = proto_ctx.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("pointer".to_owned()));
-                    if outcome == proto_ui_gpui_support::ActionOutcome::Committed {
+                    if native_action_admitted(outcome, &proto_ctx, &authority_ctx, cx) {
                         let mut activation = activation;
                         activation.selected = proto_ctx.read(cx).projection().selected();
                         dispatch_activation(
@@ -674,6 +728,7 @@ impl RenderOnce for Action {
             let bounds_k = bounds_ref.clone();
             let proto_k = proto.clone();
             let key_assistive = assistive.clone();
+            let authority_k = authority_key.clone();
             shell = shell.on_key_down(move |event: &KeyDownEvent, window, cx| {
                 if window.default_prevented() {
                     return;
@@ -681,7 +736,7 @@ impl RenderOnce for Action {
                 let key = event.keystroke.key.as_str();
                 if key == "enter" && submit.is_some() {
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).submit());
-                    if outcome == proto_ui_gpui_support::ActionOutcome::Committed
+                    if native_action_admitted(outcome, &proto_k, &authority_k, cx)
                         && let Some(submit) = &submit
                     {
                         submit(window, cx);
@@ -701,7 +756,7 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).activate("keyboard".to_owned()));
-                    if outcome == proto_ui_gpui_support::ActionOutcome::Committed {
+                    if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
                         activation.selected = proto_k.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
@@ -732,7 +787,7 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("keyboard".to_owned()));
-                    if outcome == proto_ui_gpui_support::ActionOutcome::Committed {
+                    if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
                         activation.selected = proto_k.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
@@ -763,7 +818,7 @@ impl RenderOnce for Action {
                             let outcome = proto_k.update(cx, |ctrl, cx| {
                                 ctrl.actions(cx).navigate(idx as f64)
                             });
-                            if outcome == proto_ui_gpui_support::ActionOutcome::Committed
+                            if native_action_admitted(outcome, &proto_k, &authority_k, cx)
                                 && let Some(nav) = &navigation
                             {
                                 nav(idx, window, cx);
@@ -785,21 +840,20 @@ impl RenderOnce for Action {
             // AccessKit Click action (without synthesizing mouse events)
             let bounds_a = bounds_ref;
             let proto_a = proto;
+            let authority_a = authority_key;
+            let clicks_a = clicks.clone();
             shell = shell.on_a11y_action(AccessibleAction::Click, move |data, window, cx| {
-                let bounds = *bounds_a.borrow();
-                let outcome = proto_a.update(cx, |ctrl, cx| ctrl.actions(cx).activate("assistive".to_owned()));
-                if outcome == proto_ui_gpui_support::ActionOutcome::Committed
-                    && let Some(a11y) = &assistive
-                {
-                    dispatch_assistive(
-                        bounds,
-                        owner_addr,
-                        a11y,
-                        data,
-                        window,
-                        cx,
-                    );
-                }
+                dispatch_assistive_activation(
+                    *bounds_a.borrow(),
+                    owner_addr,
+                    &proto_a,
+                    &authority_a,
+                    &clicks_a,
+                    assistive.as_ref(),
+                    data,
+                    window,
+                    cx,
+                );
             });
         }
 
@@ -879,6 +933,75 @@ mod tests {
                 assert_eq!(test_action_activation_count(window, "Test Action", cx), Some(1.0));
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn assistive_click_falls_back_to_native_click_callback(cx: &mut TestAppContext) {
+        struct Empty;
+        impl gpui::Render for Empty {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        let window = cx.open_window(size(px(100.), px(100.)), |_, _| Empty);
+        let bounds = gpui::Bounds {
+            origin: gpui::point(px(12.), px(20.)),
+            size: size(px(80.), px(24.)),
+        };
+        let owner_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
+        let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
+        let authority = "assistive-fallback-test".to_owned();
+        let control = cx.new(|_| {
+            VerdantActionControl::new(VerdantActionControlProps {
+                label: "Play".into(),
+                selected: false,
+                selectable: true,
+                disabled: false,
+                popupOpen: false,
+                tabStop: true,
+                authority: authority.clone(),
+            })
+        });
+        let calls = Rc::new(std::cell::Cell::new(0usize));
+        let observed_origin = Rc::new(RefCell::new(None));
+        let observed_owner = Rc::new(RefCell::new(None));
+        let observed_position = Rc::new(RefCell::new(None));
+        let observed_selected = Rc::new(std::cell::Cell::new(false));
+        let calls_in_click = calls.clone();
+        let origin_in_click = observed_origin.clone();
+        let owner_in_click = observed_owner.clone();
+        let position_in_click = observed_position.clone();
+        let selected_in_click = observed_selected.clone();
+        let clicks: Vec<ClickListener> = vec![Rc::new(move |activation, window, _| {
+            calls_in_click.set(calls_in_click.get() + 1);
+            *origin_in_click.borrow_mut() = activation_origin(window);
+            *owner_in_click.borrow_mut() = activation_owner(window).map(|(_, owner)| owner);
+            *position_in_click.borrow_mut() = activation.position();
+            selected_in_click.set(activation.selected());
+        })];
+
+        window
+            .update(cx, |_, window, cx| {
+                dispatch_assistive_activation(
+                    Some(bounds),
+                    owner_addr,
+                    &control,
+                    &authority,
+                    &clicks,
+                    None,
+                    None,
+                    window,
+                    cx,
+                );
+            })
+            .unwrap();
+
+        assert_eq!(calls.get(), 1);
+        assert_eq!(*observed_origin.borrow(), Some(bounds));
+        assert_eq!(*observed_owner.borrow(), Some(owner_addr));
+        assert_eq!(*observed_position.borrow(), bounds.bottom_left());
+        assert!(observed_selected.get());
     }
 
     #[gpui::test]
