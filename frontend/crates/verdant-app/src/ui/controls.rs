@@ -32,6 +32,18 @@ struct TestActionBounds(
 impl gpui::Global for TestActionBounds {}
 
 #[cfg(test)]
+#[derive(Default)]
+struct TestActionKeyboardActivations(
+    std::collections::HashMap<
+        (gpui::WindowId, String),
+        Rc<dyn Fn(&mut Window, &mut App)>,
+    >,
+);
+
+#[cfg(test)]
+impl gpui::Global for TestActionKeyboardActivations {}
+
+#[cfg(test)]
 pub(crate) fn test_action_bounds(window: &Window, label: &str, cx: &App) -> Option<Bounds<Pixels>> {
     let win = window.window_handle().window_id();
     cx.try_global::<TestActionBounds>().and_then(|g| {
@@ -114,6 +126,21 @@ fn dispatch_test_enter(window: &mut Window, cx: &mut App) {
         }),
         cx,
     );
+}
+
+#[cfg(test)]
+fn test_action_activate_keyboard(window: &mut Window, label: &str, cx: &mut App) -> bool {
+    let win = window.window_handle().window_id();
+    let activation = cx.try_global::<TestActionKeyboardActivations>().and_then(|g| {
+        g.0.iter()
+            .find(|((id, name), _)| *id == win && name == label)
+            .map(|(_, activation)| activation.clone())
+    });
+    let Some(activation) = activation else {
+        return false;
+    };
+    activation(window, cx);
+    true
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -271,6 +298,49 @@ fn dispatch_native_action(
         }
         proto_ui_gpui_support::ActionOutcome::Disposed | proto_ui_gpui_support::ActionOutcome::Failed(_) => {}
     }
+}
+
+fn dispatch_keyboard_activation(
+    state: &Entity<ActionState>,
+    proto: &Entity<VerdantActionControl>,
+    bounds: Option<Bounds<Pixels>>,
+    owner_addr: usize,
+    clicks: Vec<ClickListener>,
+    assistive: Option<AssistiveListener>,
+    authority: String,
+    proposed_selected: bool,
+    modifiers: gpui::Modifiers,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let activation = Activation {
+        origin: ActivationOrigin::Keyboard,
+        selected: proposed_selected,
+        position: bounds.map(|b| b.bottom_left()),
+        modifiers,
+        native: None,
+        native_context: None,
+    };
+    let outcome = proto.update(cx, |ctrl, cx| ctrl.actions(cx).activate("keyboard".to_owned()));
+    dispatch_native_action(
+        state,
+        PendingNativeAction {
+            action: NativeAction::Activate(activation),
+            bounds,
+            owner_addr,
+            clicks,
+            assistive,
+            context_menu: None,
+            submit: None,
+            navigation: None,
+            authority,
+            window: window.window_handle(),
+        },
+        outcome,
+        proto,
+        window,
+        cx,
+    );
 }
 
 pub(crate) struct ActionState {
@@ -753,6 +823,37 @@ impl RenderOnce for Action {
         let test_key = key.clone();
         #[cfg(test)]
         let proto_capture = proto.clone();
+        #[cfg(test)]
+        {
+            let proto_activation = proto.clone();
+            let state_activation = native_state.clone();
+            let bounds_activation = bounds_ref.clone();
+            let clicks_activation = clicks.clone();
+            let assistive_activation = assistive.clone();
+            let authority_activation = authority_key.clone();
+            let activation = move |window: &mut Window, cx: &mut App| {
+                dispatch_keyboard_activation(
+                    &state_activation,
+                    &proto_activation,
+                    *bounds_activation.borrow(),
+                    owner_addr,
+                    clicks_activation.clone(),
+                    assistive_activation.clone(),
+                    authority_activation.clone(),
+                    proposed_selected,
+                    gpui::Modifiers::default(),
+                    window,
+                    cx,
+                );
+            };
+            if cx.try_global::<TestActionKeyboardActivations>().is_none() {
+                cx.set_global(TestActionKeyboardActivations::default());
+            }
+            cx.global_mut::<TestActionKeyboardActivations>().0.insert(
+                (window.window_handle().window_id(), test_label.to_string()),
+                Rc::new(activation),
+            );
+        }
         shell = shell.child(
             canvas(
                 #[allow(unused_variables)]
@@ -923,32 +1024,16 @@ impl RenderOnce for Action {
                     return;
                 }
                 if matches!(key, "enter" | "space") {
-                    let bounds = *bounds_k.borrow();
-                    let activation = Activation {
-                        origin: ActivationOrigin::Keyboard,
-                        selected: proposed_selected,
-                        position: bounds.map(|b| b.bottom_left()),
-                        modifiers: event.keystroke.modifiers,
-                        native: None,
-                        native_context: None,
-                    };
-                    let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).activate("keyboard".to_owned()));
-                    dispatch_native_action(
+                    dispatch_keyboard_activation(
                         &native_state_k,
-                        PendingNativeAction {
-                            action: NativeAction::Activate(activation),
-                            bounds,
-                            owner_addr,
-                            clicks: clicks.clone(),
-                            assistive: key_assistive.clone(),
-                            context_menu: None,
-                            submit: None,
-                            navigation: None,
-                            authority: authority_k.clone(),
-                            window: window.window_handle(),
-                        },
-                        outcome,
                         &proto_k,
+                        *bounds_k.borrow(),
+                        owner_addr,
+                        clicks.clone(),
+                        key_assistive.clone(),
+                        authority_k.clone(),
+                        proposed_selected,
+                        event.keystroke.modifiers,
                         window,
                         cx,
                     );
@@ -1301,16 +1386,16 @@ mod tests {
                     .id("queued-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    // GPUI takes mouse listeners out of the rendered frame while a
-                    // mouse event is dispatching, so a nested MouseDown/MouseUp pair
-                    // is intentionally invisible. Key listeners are cloned for each
-                    // dispatch and remain re-entrant; all three activations below
-                    // therefore use the real keyboard path and the same origin.
+                    // Nested Window event dispatch would draw the dirtied window
+                    // and try to update this Harness again. Re-enter through the
+                    // same production keyboard-activation callback instead; the
+                    // generated publication queue still observes a real Queued
+                    // action, and every activation keeps the keyboard origin.
                     .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(
                         move |_: &Activation, window, cx| {
                             activated.set(activated.get() + 1);
                             if activated.get() == 1 {
-                                dispatch_test_enter(window, cx);
+                                assert!(test_action_activate_keyboard(window, "Queued", cx));
                                 seen_after_reentrant_events.set(activated.get());
                             }
                             cx.stop_propagation();
@@ -1360,8 +1445,8 @@ mod tests {
                     .id("queued-batch-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    // Keep this re-entrant callback outside an entity update, as in
-                    // the single-reentrant-activation test above.
+                    // Re-enter the production keyboard-activation callback without
+                    // nesting Window::dispatch_event and its implicit dirty draw.
                     .child(action("queued-batch-btn", "Queued Batch").w(px(120.)).h(px(32.)).on_click(
                         move |_: &Activation, window, cx| {
                             let call = observed_counts.borrow().len() + 1;
@@ -1370,7 +1455,7 @@ mod tests {
                                 .push(test_action_activation_count(window, "Queued Batch", cx).unwrap());
                             if call == 1 {
                                 for _ in 0..2 {
-                                    dispatch_test_enter(window, cx);
+                                    assert!(test_action_activate_keyboard(window, "Queued Batch", cx));
                                 }
                                 assert_eq!(observed_counts.borrow().len(), 1);
                             }
