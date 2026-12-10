@@ -1183,7 +1183,7 @@ mod tests {
         let data_for_listener = observed_data.clone();
         let owner_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
-        let assistive: AssistiveListener = Rc::new(RefCell::new(move |data: Option<&gpui::accesskit::ActionData>, window, _| {
+        let assistive: AssistiveListener = Rc::new(RefCell::new(move |data: Option<&gpui::accesskit::ActionData>, window: &mut Window, _: &mut App| {
             *origin_for_listener.borrow_mut() = activation_origin(window);
             *owner_for_listener.borrow_mut() = activation_owner(window).map(|(_, owner)| owner);
             *data_for_listener.borrow_mut() = data.cloned();
