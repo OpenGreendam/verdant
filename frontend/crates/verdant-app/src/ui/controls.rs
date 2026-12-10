@@ -283,25 +283,23 @@ impl ActionState {
         proto: &Entity<VerdantActionControl>,
         cx: &mut Context<Self>,
     ) {
-        let pending = std::mem::take(&mut self.pending_native_actions);
-        let mut ready = Vec::new();
-        let mut waiting = VecDeque::new();
-        for task in pending {
-            if task.matches(signal) {
-                ready.push(task);
-            } else {
-                waiting.push_back(task);
-            }
-        }
-        self.pending_native_actions = waiting;
-        for task in ready {
-            let selected = match signal {
-                VerdantActionControlSignal::activated(event) => Some(event.selected),
-                VerdantActionControlSignal::contextMenu(event) => Some(event.selected),
-                _ => None,
-            };
-            task.deliver(proto, selected, cx);
-        }
+        let Some(index) = self
+            .pending_native_actions
+            .iter()
+            .position(|task| task.matches(signal))
+        else {
+            return;
+        };
+        let task = self
+            .pending_native_actions
+            .remove(index)
+            .expect("matching native action is queued");
+        let selected = match signal {
+            VerdantActionControlSignal::activated(event) => Some(event.selected),
+            VerdantActionControlSignal::contextMenu(event) => Some(event.selected),
+            _ => None,
+        };
+        task.deliver(proto, selected, cx);
     }
 }
 
@@ -1332,6 +1330,93 @@ mod tests {
         window
             .update(cx, |_, window, cx| {
                 assert_eq!(test_action_activation_count(window, "Queued", cx), Some(2.0));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
+    fn queued_same_origin_activations_follow_generated_commit_order(cx: &mut TestAppContext) {
+        struct Harness {
+            observed_counts: Rc<RefCell<Vec<usize>>>,
+            parent_activated: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let observed_counts = self.observed_counts.clone();
+                let parent_activated = self.parent_activated.clone();
+                div()
+                    .id("queued-batch-parent")
+                    .size_full()
+                    .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
+                    .child(action("queued-batch-btn", "Queued Batch").w(px(120.)).h(px(32.)).on_click(cx.listener(
+                        move |_, _: &Activation, window, cx| {
+                            let call = observed_counts.borrow().len() + 1;
+                            observed_counts
+                                .borrow_mut()
+                                .push(test_action_activation_count(window, "Queued Batch", cx).unwrap());
+                            if call == 1 {
+                                let position = gpui::point(px(40.), px(16.));
+                                for _ in 0..2 {
+                                    window.dispatch_event(
+                                        gpui::PlatformInput::MouseDown(MouseDownEvent {
+                                            position,
+                                            button: MouseButton::Left,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                    window.dispatch_event(
+                                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                            position,
+                                            button: MouseButton::Left,
+                                            ..Default::default()
+                                        }),
+                                        cx,
+                                    );
+                                }
+                                assert_eq!(observed_counts.borrow().len(), 1);
+                            }
+                            cx.stop_propagation();
+                        },
+                    )))
+            }
+        }
+
+        let observed_counts = Rc::new(RefCell::new(Vec::new()));
+        let parent_activated = Rc::new(std::cell::Cell::new(0));
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness {
+            observed_counts: observed_counts.clone(),
+            parent_activated: parent_activated.clone(),
+        });
+        crate::native_test_support::frames(window, cx);
+        let position = gpui::point(px(40.), px(16.));
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        crate::native_test_support::frames(window, cx);
+        assert_eq!(*observed_counts.borrow(), vec![1, 2, 3]);
+        assert_eq!(parent_activated.get(), 0);
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(test_action_activation_count(window, "Queued Batch", cx), Some(3.0));
             })
             .unwrap();
     }
