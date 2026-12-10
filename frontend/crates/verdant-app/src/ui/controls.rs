@@ -901,7 +901,7 @@ mod tests {
         let origin_for_listener = observed_origin.clone();
         let owner_for_listener = observed_owner.clone();
         let data_for_listener = observed_data.clone();
-        let owner_bounds = Rc::new(RefCell::new(None));
+        let owner_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
         let assistive: AssistiveListener = Rc::new(RefCell::new(move |data, window, _| {
             *origin_for_listener.borrow_mut() = activation_origin(window);
