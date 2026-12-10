@@ -432,7 +432,7 @@ fn dispatch_assistive_activation(
     }
     let activation = Activation {
         origin: ActivationOrigin::Assistive,
-        selected: proto.read(cx).projection().selected(),
+        selected: proto.read(cx).projection().proposedSelected(),
         position: bounds.map(|b| b.bottom_left()),
         modifiers: gpui::Modifiers::default(),
         native: None,
@@ -670,8 +670,6 @@ impl RenderOnce for Action {
                     };
                     let outcome = proto_c.update(cx, |ctrl, cx| ctrl.actions(cx).activate(origin_name(origin)));
                     if native_action_admitted(outcome, &proto_c, &authority_c, cx) {
-                        let mut activation = activation;
-                        activation.selected = proto_c.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
                             *bounds_c.borrow(),
@@ -703,8 +701,6 @@ impl RenderOnce for Action {
                     };
                     let outcome = proto_ctx.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("pointer".to_owned()));
                     if native_action_admitted(outcome, &proto_ctx, &authority_ctx, cx) {
-                        let mut activation = activation;
-                        activation.selected = proto_ctx.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
                             *bounds_ctx.borrow(),
@@ -746,7 +742,7 @@ impl RenderOnce for Action {
                 }
                 if matches!(key, "enter" | "space") {
                     let bounds = *bounds_k.borrow();
-                    let mut activation = Activation {
+                    let activation = Activation {
                         origin: ActivationOrigin::Keyboard,
                         selected: proposed_selected,
                         position: bounds.map(|b| b.bottom_left()),
@@ -756,7 +752,6 @@ impl RenderOnce for Action {
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).activate("keyboard".to_owned()));
                     if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
-                        activation.selected = proto_k.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
                             bounds,
@@ -777,7 +772,7 @@ impl RenderOnce for Action {
                     && ctx_k.is_some()
                 {
                     let bounds = *bounds_k.borrow();
-                    let mut activation = Activation {
+                    let activation = Activation {
                         origin: ActivationOrigin::Keyboard,
                         selected: proposed_selected,
                         position: bounds.map(|b| b.bottom_left()),
@@ -787,7 +782,6 @@ impl RenderOnce for Action {
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("keyboard".to_owned()));
                     if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
-                        activation.selected = proto_k.read(cx).projection().selected();
                         dispatch_activation(
                             activation,
                             bounds,
