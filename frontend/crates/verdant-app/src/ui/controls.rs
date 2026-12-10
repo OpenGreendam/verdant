@@ -591,14 +591,17 @@ fn dispatch_activation(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let _origin =
-        bounds.map(|b| ActivationOriginGuard::enter_owned(window, b, owner_addr));
     if is_context {
+        // Context menus historically anchor at the click point. Do not install the
+        // control-bounds origin guard here, or Editor::show_menu would replace that
+        // point with a control anchor.
         if let Some(context) = context_menu {
             context(&activation, window, cx);
         }
         return;
     }
+    let _origin =
+        bounds.map(|b| ActivationOriginGuard::enter_owned(window, b, owner_addr));
     if activation.is_assistive() {
         if let Some(a11y) = assistive {
             a11y.borrow_mut()(None, window, cx);
@@ -1274,7 +1277,7 @@ mod tests {
             parent_activated: Rc<std::cell::Cell<usize>>,
         }
         impl gpui::Render for Harness {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let activated = self.activated.clone();
                 let seen_after_reentrant_events = self.seen_after_reentrant_events.clone();
                 let parent_activated = self.parent_activated.clone();
@@ -1282,9 +1285,12 @@ mod tests {
                     .id("queued-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(cx.listener(
-                        move |_, _: &Activation, window, cx| {
-                            activated.set(activated.get() + 1);
+                    // This callback deliberately re-enters event dispatch. Use a
+                    // plain listener instead of cx.listener: the latter updates the
+                    // Harness entity, and GPUI correctly rejects updating that same
+                    // entity again while the first callback is still running.
+                    .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(move |_: &Activation, window, cx| {
+                        activated.set(activated.get() + 1);
                             if activated.get() == 1 {
                                 let position = gpui::point(px(40.), px(16.));
                                 window.dispatch_event(
@@ -1307,7 +1313,7 @@ mod tests {
                             }
                             cx.stop_propagation();
                         },
-                    )))
+                    ))
             }
         }
 
@@ -1352,15 +1358,17 @@ mod tests {
             parent_activated: Rc<std::cell::Cell<usize>>,
         }
         impl gpui::Render for Harness {
-            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let observed_counts = self.observed_counts.clone();
                 let parent_activated = self.parent_activated.clone();
                 div()
                     .id("queued-batch-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    .child(action("queued-batch-btn", "Queued Batch").w(px(120.)).h(px(32.)).on_click(cx.listener(
-                        move |_, _: &Activation, window, cx| {
+                    // Keep this re-entrant callback outside an entity update, as in
+                    // the single-reentrant-activation test above.
+                    .child(action("queued-batch-btn", "Queued Batch").w(px(120.)).h(px(32.)).on_click(
+                        move |_: &Activation, window, cx| {
                             let call = observed_counts.borrow().len() + 1;
                             observed_counts
                                 .borrow_mut()
@@ -1389,7 +1397,7 @@ mod tests {
                             }
                             cx.stop_propagation();
                         },
-                    )))
+                    ))
             }
         }
 
