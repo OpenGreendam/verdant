@@ -159,78 +159,76 @@ struct PendingNativeAction {
 }
 
 impl PendingNativeAction {
-    fn matches(&self, signal: &VerdantActionControlSignal) -> bool {
-        match (&self.action, signal) {
-            (NativeAction::Activate(activation), VerdantActionControlSignal::activated(event)) => {
-                origin_name(activation.origin) == event.origin
-            }
-            (NativeAction::Assistive(activation, _), VerdantActionControlSignal::activated(event)) => {
-                origin_name(activation.origin) == event.origin
-            }
-            (NativeAction::Context(activation), VerdantActionControlSignal::contextMenu(event)) => {
-                origin_name(activation.origin) == event.origin
-            }
-            (NativeAction::Submit, VerdantActionControlSignal::submitted(_)) => true,
-            (NativeAction::Navigate(index), VerdantActionControlSignal::navigated(event)) => *index as f64 == event.index,
-            _ => false,
-        }
-    }
-
     fn deliver(self, proto: &Entity<VerdantActionControl>, selected: Option<bool>, cx: &mut App) {
         let projection = proto.read(cx).projection();
         if projection.authority() != self.authority || projection.disabled() {
             return;
         }
-        let _ = self.window.update(cx, |_, window, cx| {
-            if window.window_handle() != self.window {
-                return;
-            }
-            match self.action {
-                NativeAction::Activate(mut activation) => {
-                    if let Some(selected) = selected {
-                        activation.selected = selected;
-                    }
-                    dispatch_activation(
-                        activation,
-                        self.bounds,
-                        self.owner_addr,
-                        &self.clicks,
-                        self.assistive.as_ref(),
-                        None,
-                        false,
-                        window,
-                        cx,
-                    );
-                }
-                NativeAction::Assistive(activation, data) => {
-                    if let Some(assistive) = &self.assistive {
-                        dispatch_assistive(self.bounds, self.owner_addr, assistive, data.as_ref(), window, cx);
-                    } else {
-                        let mut activation = activation;
-                        if let Some(selected) = selected {
-                            activation.selected = selected;
-                        }
-                        dispatch_activation(activation, self.bounds, self.owner_addr, &self.clicks, None, None, false, window, cx);
-                    }
-                }
-                NativeAction::Context(mut activation) => {
-                    if let Some(selected) = selected {
-                        activation.selected = selected;
-                    }
-                    dispatch_activation(activation, self.bounds, self.owner_addr, &[], None, self.context_menu.as_ref(), true, window, cx);
-                }
-                NativeAction::Submit => {
-                    if let Some(submit) = &self.submit {
-                        submit(window, cx);
-                    }
-                }
-                NativeAction::Navigate(index) => {
-                    if let Some(navigation) = &self.navigation {
-                        navigation(index, window, cx);
-                    }
-                }
-            }
+        let window_handle = self.window;
+        let _ = window_handle.update(cx, |_, window, cx| {
+            self.deliver_in_window(proto, selected, window, cx);
         });
+    }
+
+    fn deliver_in_window(
+        self,
+        proto: &Entity<VerdantActionControl>,
+        selected: Option<bool>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let projection = proto.read(cx).projection();
+        if projection.authority() != self.authority
+            || projection.disabled()
+            || window.window_handle() != self.window
+        {
+            return;
+        }
+        match self.action {
+            NativeAction::Activate(mut activation) => {
+                if let Some(selected) = selected {
+                    activation.selected = selected;
+                }
+                dispatch_activation(
+                    activation,
+                    self.bounds,
+                    self.owner_addr,
+                    &self.clicks,
+                    self.assistive.as_ref(),
+                    None,
+                    false,
+                    window,
+                    cx,
+                );
+            }
+            NativeAction::Assistive(activation, data) => {
+                if let Some(assistive) = &self.assistive {
+                    dispatch_assistive(self.bounds, self.owner_addr, assistive, data.as_ref(), window, cx);
+                } else {
+                    let mut activation = activation;
+                    if let Some(selected) = selected {
+                        activation.selected = selected;
+                    }
+                    dispatch_activation(activation, self.bounds, self.owner_addr, &self.clicks, None, None, false, window, cx);
+                }
+            }
+            NativeAction::Context(mut activation) => {
+                if let Some(selected) = selected {
+                    activation.selected = selected;
+                }
+                dispatch_activation(activation, self.bounds, self.owner_addr, &[], None, self.context_menu.as_ref(), true, window, cx);
+            }
+            NativeAction::Submit => {
+                if let Some(submit) = &self.submit {
+                    submit(window, cx);
+                }
+            }
+            NativeAction::Navigate(index) => {
+                if let Some(navigation) = &self.navigation {
+                    navigation(index, window, cx);
+                }
+            }
+        }
     }
 }
 
@@ -239,12 +237,21 @@ fn dispatch_native_action(
     task: PendingNativeAction,
     outcome: proto_ui_gpui_support::ActionOutcome,
     proto: &Entity<VerdantActionControl>,
+    window: &mut Window,
     cx: &mut App,
 ) {
     match outcome {
-        proto_ui_gpui_support::ActionOutcome::Committed => task.deliver(proto, None, cx),
+        proto_ui_gpui_support::ActionOutcome::Committed => {
+            // 同步回调已执行；保留空占位，避免它的 signal 错配后续 Queued 任务。
+            state.update(cx, |state, _| {
+                state.native_signal_deliveries.push_back(None);
+            });
+            task.deliver_in_window(proto, None, window, cx)
+        }
         proto_ui_gpui_support::ActionOutcome::Queued => {
-            state.update(cx, |state, _| state.pending_native_actions.push_back(task));
+            state.update(cx, |state, _| {
+                state.native_signal_deliveries.push_back(Some(task));
+            });
         }
         proto_ui_gpui_support::ActionOutcome::Disposed | proto_ui_gpui_support::ActionOutcome::Failed(_) => {}
     }
@@ -255,7 +262,7 @@ pub(crate) struct ActionState {
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     proto: Entity<VerdantActionControl>,
     authority: RefCell<UiAuthority>,
-    pending_native_actions: VecDeque<PendingNativeAction>,
+    native_signal_deliveries: VecDeque<Option<PendingNativeAction>>,
     _signal_subscription: Subscription,
 }
 
@@ -273,7 +280,7 @@ impl ActionState {
             bounds: Rc::new(RefCell::new(None)),
             proto: proto.clone(),
             authority: RefCell::new(UiAuthority::default()),
-            pending_native_actions: VecDeque::new(),
+            native_signal_deliveries: VecDeque::new(),
             _signal_subscription: subscription,
         };
         state
@@ -285,17 +292,12 @@ impl ActionState {
         proto: &Entity<VerdantActionControl>,
         cx: &mut Context<Self>,
     ) {
-        let Some(index) = self
-            .pending_native_actions
-            .iter()
-            .position(|task| task.matches(signal))
-        else {
+        let Some(delivery) = self.native_signal_deliveries.pop_front() else {
             return;
         };
-        let task = self
-            .pending_native_actions
-            .remove(index)
-            .expect("matching native action is queued");
+        let Some(task) = delivery else {
+            return;
+        };
         let selected = match signal {
             VerdantActionControlSignal::activated(event) => Some(event.selected),
             VerdantActionControlSignal::contextMenu(event) => Some(event.selected),
@@ -573,6 +575,7 @@ fn dispatch_assistive_activation(
         },
         outcome,
         proto,
+        window,
         cx,
     );
 }
@@ -647,7 +650,7 @@ impl RenderOnce for Action {
         };
         if props_changed {
             if admission_changed {
-                state.update(cx, |state, _| state.pending_native_actions.clear());
+                state.update(cx, |state, _| state.native_signal_deliveries.clear());
             }
             let next_props = VerdantActionControlProps {
                 label: self.label.to_string(),
@@ -817,6 +820,7 @@ impl RenderOnce for Action {
                         },
                         outcome,
                         &proto_c,
+                        window,
                         cx,
                     );
                 });
@@ -854,6 +858,7 @@ impl RenderOnce for Action {
                         },
                         outcome,
                         &proto_ctx,
+                        window,
                         cx,
                     );
                     cx.stop_propagation();
@@ -891,6 +896,7 @@ impl RenderOnce for Action {
                         },
                         outcome,
                         &proto_k,
+                        window,
                         cx,
                     );
                     window.prevent_default();
@@ -924,6 +930,7 @@ impl RenderOnce for Action {
                         },
                         outcome,
                         &proto_k,
+                        window,
                         cx,
                     );
                     window.prevent_default();
@@ -959,6 +966,7 @@ impl RenderOnce for Action {
                         },
                         outcome,
                         &proto_k,
+                        window,
                         cx,
                     );
                     window.prevent_default();
@@ -992,6 +1000,7 @@ impl RenderOnce for Action {
                                 },
                                 outcome,
                                 &proto_k,
+                                window,
                                 cx,
                             );
                             window.prevent_default();
