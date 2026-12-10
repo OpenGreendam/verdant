@@ -1,14 +1,17 @@
 //! Native GPUI Action control (button, toggle, switch, checkbox, radio, tab,
 //! combobox, menu item) behind the Proto-UI 0.4 typed seam.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use gpui::{
-    AccessibleAction, App, AppContext as _, Bounds, ClickEvent, Context, Div, ElementId, Entity,
-    FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Role,
-    SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*,
+    AccessibleAction, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div,
+    ElementId, Entity, FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton,
+    MouseDownEvent, Pixels, Role, SharedString, Stateful, StyleRefinement, Subscription, Window,
+    canvas, div, prelude::*,
 };
-use verdant_action_control::{VerdantActionControl, VerdantActionControlProps};
+use verdant_action_control::{
+    VerdantActionControl, VerdantActionControlProps, VerdantActionControlSignal,
+};
 
 pub(crate) use super::Activation;
 use super::{
@@ -134,23 +137,171 @@ type AssistiveListener =
     Rc<RefCell<dyn FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut App)>>;
 type KeyListener = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
 
+enum NativeAction {
+    Activate(Activation),
+    Assistive(Activation, Option<gpui::accesskit::ActionData>),
+    Context(Activation),
+    Submit,
+    Navigate(usize),
+}
+
+struct PendingNativeAction {
+    action: NativeAction,
+    bounds: Option<Bounds<Pixels>>,
+    owner_addr: usize,
+    clicks: Vec<ClickListener>,
+    assistive: Option<AssistiveListener>,
+    context_menu: Option<ClickListener>,
+    submit: Option<SubmitListener>,
+    navigation: Option<NavigationListener>,
+    authority: String,
+    window: AnyWindowHandle,
+}
+
+impl PendingNativeAction {
+    fn matches(&self, signal: &VerdantActionControlSignal) -> bool {
+        match (&self.action, signal) {
+            (NativeAction::Activate(activation), VerdantActionControlSignal::activated(event)) => {
+                origin_name(activation.origin) == event.origin
+            }
+            (NativeAction::Assistive(activation, _), VerdantActionControlSignal::activated(event)) => {
+                origin_name(activation.origin) == event.origin
+            }
+            (NativeAction::Context(activation), VerdantActionControlSignal::contextMenu(event)) => {
+                origin_name(activation.origin) == event.origin
+            }
+            (NativeAction::Submit, VerdantActionControlSignal::submitted(_)) => true,
+            (NativeAction::Navigate(index), VerdantActionControlSignal::navigated(event)) => *index as f64 == event.index,
+            _ => false,
+        }
+    }
+
+    fn deliver(self, proto: &Entity<VerdantActionControl>, selected: Option<bool>, cx: &mut App) {
+        let projection = proto.read(cx).projection();
+        if projection.authority() != self.authority || projection.disabled() {
+            return;
+        }
+        let _ = self.window.update(cx, |_, window, cx| {
+            if window.window_handle() != self.window {
+                return;
+            }
+            match self.action {
+                NativeAction::Activate(mut activation) => {
+                    if let Some(selected) = selected {
+                        activation.selected = selected;
+                    }
+                    dispatch_activation(
+                        activation,
+                        self.bounds,
+                        self.owner_addr,
+                        &self.clicks,
+                        self.assistive.as_ref(),
+                        None,
+                        false,
+                        window,
+                        cx,
+                    );
+                }
+                NativeAction::Assistive(activation, data) => {
+                    if let Some(assistive) = &self.assistive {
+                        dispatch_assistive(self.bounds, self.owner_addr, assistive, data.as_ref(), window, cx);
+                    } else {
+                        let mut activation = activation;
+                        if let Some(selected) = selected {
+                            activation.selected = selected;
+                        }
+                        dispatch_activation(activation, self.bounds, self.owner_addr, &self.clicks, None, None, false, window, cx);
+                    }
+                }
+                NativeAction::Context(mut activation) => {
+                    if let Some(selected) = selected {
+                        activation.selected = selected;
+                    }
+                    dispatch_activation(activation, self.bounds, self.owner_addr, &[], None, self.context_menu.as_ref(), true, window, cx);
+                }
+                NativeAction::Submit => {
+                    if let Some(submit) = &self.submit {
+                        submit(window, cx);
+                    }
+                }
+                NativeAction::Navigate(index) => {
+                    if let Some(navigation) = &self.navigation {
+                        navigation(index, window, cx);
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn dispatch_native_action(
+    state: &Entity<ActionState>,
+    task: PendingNativeAction,
+    outcome: proto_ui_gpui_support::ActionOutcome,
+    proto: &Entity<VerdantActionControl>,
+    cx: &mut App,
+) {
+    match outcome {
+        proto_ui_gpui_support::ActionOutcome::Committed => task.deliver(proto, None, cx),
+        proto_ui_gpui_support::ActionOutcome::Queued => {
+            state.update(cx, |state, _| state.pending_native_actions.push_back(task));
+        }
+        proto_ui_gpui_support::ActionOutcome::Disposed | proto_ui_gpui_support::ActionOutcome::Failed(_) => {}
+    }
+}
+
 pub(crate) struct ActionState {
     focus: FocusHandle,
     bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     proto: Entity<VerdantActionControl>,
     authority: RefCell<UiAuthority>,
+    pending_native_actions: VecDeque<PendingNativeAction>,
+    _signal_subscription: Subscription,
 }
 
 impl ActionState {
     fn new(cx: &mut Context<Self>) -> Self {
         let proto = cx.new(|_| VerdantActionControl::new(VerdantActionControlProps::new()));
+        let subscription_proto = proto.clone();
+        let subscription = cx.subscribe(&proto, move |state: &mut Self, signal: &VerdantActionControlSignal, cx| {
+            state.deliver_ready_native_actions(signal, &subscription_proto, cx);
+        });
         let state = Self {
             focus: cx.focus_handle(),
             bounds: Rc::new(RefCell::new(None)),
             proto: proto.clone(),
             authority: RefCell::new(UiAuthority::default()),
+            pending_native_actions: VecDeque::new(),
+            _signal_subscription: subscription,
         };
         state
+    }
+
+    fn deliver_ready_native_actions(
+        &mut self,
+        signal: &VerdantActionControlSignal,
+        proto: &Entity<VerdantActionControl>,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = std::mem::take(&mut self.pending_native_actions);
+        let mut ready = Vec::new();
+        let mut waiting = VecDeque::new();
+        for task in pending {
+            if task.matches(signal) {
+                ready.push(task);
+            } else {
+                waiting.push_back(task);
+            }
+        }
+        self.pending_native_actions = waiting;
+        for task in ready {
+            let selected = match signal {
+                VerdantActionControlSignal::activated(event) => Some(event.selected),
+                VerdantActionControlSignal::contextMenu(event) => Some(event.selected),
+                _ => None,
+            };
+            task.deliver(proto, selected, cx);
+        }
     }
 }
 
@@ -246,45 +397,28 @@ impl Action {
         self
     }
 
-    pub(crate) fn on_context_menu(
-        self,
-        listener: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn on_context_menu(self, listener: impl Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App) + 'static) -> Self {
         self.on_context_activation(move |event, window, cx| listener(event.position(), window, cx))
     }
 
-    pub(crate) fn navigation(
-        mut self,
-        position: usize,
-        count: usize,
-        listener: impl Fn(usize, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn navigation(mut self, position: usize, count: usize, listener: impl Fn(usize, &mut Window, &mut App) + 'static) -> Self {
         self.position = position;
         self.count = count;
         self.navigation = Some(Rc::new(listener));
         self
     }
 
-    pub(crate) fn on_key_down(
-        mut self,
-        listener: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn on_key_down(mut self, listener: impl Fn(&KeyDownEvent, &mut Window, &mut App) + 'static) -> Self {
         self.key_listeners.push(Rc::new(listener));
         self
     }
 
-    pub(crate) fn on_click(
-        mut self,
-        listener: impl Fn(&Activation, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn on_click(mut self, listener: impl Fn(&Activation, &mut Window, &mut App) + 'static) -> Self {
         self.clicks.push(Rc::new(listener));
         self
     }
 
-    pub(crate) fn on_context_activation(
-        mut self,
-        listener: impl Fn(&Activation, &mut Window, &mut App) + 'static,
-    ) -> Self {
+    pub(crate) fn on_context_activation(mut self, listener: impl Fn(&Activation, &mut Window, &mut App) + 'static) -> Self {
         self.context_menu = Some(Rc::new(listener));
         self
     }
@@ -389,18 +523,6 @@ impl StatefulInteractiveElement for Action {
     }
 }
 
-fn native_action_admitted(
-    outcome: proto_ui_gpui_support::ActionOutcome,
-    proto: &Entity<VerdantActionControl>,
-    authority: &str,
-    cx: &App,
-) -> bool {
-    let projection = proto.read(cx).projection();
-    outcome == proto_ui_gpui_support::ActionOutcome::Committed
-        && projection.authority() == authority
-        && !projection.disabled()
-}
-
 fn dispatch_assistive(
     bounds: Option<Bounds<Pixels>>,
     owner_addr: usize,
@@ -415,6 +537,7 @@ fn dispatch_assistive(
 }
 
 fn dispatch_assistive_activation(
+    state: &Entity<ActionState>,
     bounds: Option<Bounds<Pixels>>,
     owner_addr: usize,
     proto: &Entity<VerdantActionControl>,
@@ -426,13 +549,6 @@ fn dispatch_assistive_activation(
     cx: &mut App,
 ) {
     let outcome = proto.update(cx, |ctrl, cx| ctrl.actions(cx).activate("assistive".to_owned()));
-    if !native_action_admitted(outcome, proto, authority, cx) {
-        return;
-    }
-    if let Some(a11y) = assistive {
-        dispatch_assistive(bounds, owner_addr, a11y, data, window, cx);
-        return;
-    }
     let activation = Activation {
         origin: ActivationOrigin::Assistive,
         selected: proto.read(cx).projection().proposedSelected(),
@@ -441,15 +557,22 @@ fn dispatch_assistive_activation(
         native: None,
         native_context: None,
     };
-    dispatch_activation(
-        activation,
-        bounds,
-        owner_addr,
-        clicks,
-        None,
-        None,
-        false,
-        window,
+    dispatch_native_action(
+        state,
+        PendingNativeAction {
+            action: NativeAction::Assistive(activation, data.cloned()),
+            bounds,
+            owner_addr,
+            clicks: clicks.to_vec(),
+            assistive: assistive.cloned(),
+            context_menu: None,
+            submit: None,
+            navigation: None,
+            authority: authority.to_owned(),
+            window: window.window_handle(),
+        },
+        outcome,
+        proto,
         cx,
     );
 }
@@ -497,6 +620,7 @@ impl RenderOnce for Action {
             .clone()
             .expect("ui::Action has a stable element_id");
         let state = window.use_keyed_state(key.clone(), cx, |_, cx| ActionState::new(cx));
+        let native_state = state.clone();
         let focus = state.read(cx).focus.clone().tab_stop(self.tab_stop && !self.disabled).tab_index(0);
         let bounds_ref = state.read(cx).bounds.clone();
         let proto = state.read(cx).proto.clone();
@@ -509,8 +633,9 @@ impl RenderOnce for Action {
             });
         }
         let focused = focus.is_focused(window);
-        let (props_changed, focus_changed) = {
+        let (props_changed, focus_changed, admission_changed) = {
             let p = proto.read(cx).projection();
+            let admission_changed = p.authority() != authority_key.as_str() || p.disabled() != self.disabled;
             let changed = p.label() != self.label.as_ref()
                 || p.selected() != self.selected
                 || p.selectable() != self.selectable
@@ -518,9 +643,12 @@ impl RenderOnce for Action {
                 || p.effectiveTabStop() != (self.tab_stop && !self.disabled)
                 || p.authority() != authority_key.as_str()
                 || p.visualPressed() != (!self.disabled && (p.pressed() || popup_open));
-            (changed, p.focused() != focused)
+            (changed, p.focused() != focused, admission_changed)
         };
         if props_changed {
+            if admission_changed {
+                state.update(cx, |state, _| state.pending_native_actions.clear());
+            }
             let next_props = VerdantActionControlProps {
                 label: self.label.to_string(),
                 selected: self.selected,
@@ -578,9 +706,7 @@ impl RenderOnce for Action {
             .when(!self.description.is_empty(), |d| d.aria_description(self.description.clone()))
             .when(self.selectable, |d| d.aria_selected(self.selected))
             .when_some(self.expanded, |d, exp| d.aria_expanded(exp))
-            .when(count > 0, |d| {
-                d.aria_position_in_set(position + 1).aria_size_of_set(count)
-            });
+            .when(count > 0, |d| d.aria_position_in_set(position + 1).aria_size_of_set(count));
 
         // Record laid-out physical bounds for popup anchoring & keyboard activations.
         let bounds_capture = bounds_ref.clone();
@@ -650,6 +776,7 @@ impl RenderOnce for Action {
             if !clicks.is_empty() || assistive.is_some() {
                 let proto_c = proto.clone();
                 let bounds_c = bounds_ref.clone();
+                let native_state_c = native_state.clone();
                 let click_callbacks = clicks.clone();
                 let click_assistive = assistive.clone();
                 let authority_c = authority_key.clone();
@@ -674,25 +801,31 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_c.update(cx, |ctrl, cx| ctrl.actions(cx).activate(origin_name(origin)));
-                    if native_action_admitted(outcome, &proto_c, &authority_c, cx) {
-                        dispatch_activation(
-                            activation,
-                            *bounds_c.borrow(),
+                    dispatch_native_action(
+                        &native_state_c,
+                        PendingNativeAction {
+                            action: NativeAction::Activate(activation),
+                            bounds: *bounds_c.borrow(),
                             owner_addr,
-                            &click_callbacks,
-                            click_assistive.as_ref(),
-                            None,
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
+                            clicks: click_callbacks.clone(),
+                            assistive: click_assistive.clone(),
+                            context_menu: None,
+                            submit: None,
+                            navigation: None,
+                            authority: authority_c.clone(),
+                            window: window.window_handle(),
+                        },
+                        outcome,
+                        &proto_c,
+                        cx,
+                    );
                 });
             }
 
             if context_menu.is_some() {
                 let proto_ctx = proto.clone();
                 let bounds_ctx = bounds_ref.clone();
+                let native_state_ctx = native_state.clone();
                 let context_callbacks = context_menu.clone();
                 let authority_ctx = authority_key.clone();
                 shell = shell.on_mouse_down(MouseButton::Right, move |event: &MouseDownEvent, window, cx| {
@@ -705,19 +838,24 @@ impl RenderOnce for Action {
                         native_context: Some(event.clone()),
                     };
                     let outcome = proto_ctx.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("pointer".to_owned()));
-                    if native_action_admitted(outcome, &proto_ctx, &authority_ctx, cx) {
-                        dispatch_activation(
-                            activation,
-                            *bounds_ctx.borrow(),
+                    dispatch_native_action(
+                        &native_state_ctx,
+                        PendingNativeAction {
+                            action: NativeAction::Context(activation),
+                            bounds: *bounds_ctx.borrow(),
                             owner_addr,
-                            &[],
-                            None,
-                            context_callbacks.as_ref(),
-                            true,
-                            window,
-                            cx,
-                        );
-                    }
+                            clicks: Vec::new(),
+                            assistive: None,
+                            context_menu: context_callbacks.clone(),
+                            submit: None,
+                            navigation: None,
+                            authority: authority_ctx.clone(),
+                            window: window.window_handle(),
+                        },
+                        outcome,
+                        &proto_ctx,
+                        cx,
+                    );
                     cx.stop_propagation();
                 });
             }
@@ -727,6 +865,7 @@ impl RenderOnce for Action {
             let ctx_k = context_menu.clone();
             let bounds_k = bounds_ref.clone();
             let proto_k = proto.clone();
+            let native_state_k = native_state.clone();
             let key_assistive = assistive.clone();
             let authority_k = authority_key.clone();
             shell = shell.on_key_down(move |event: &KeyDownEvent, window, cx| {
@@ -736,11 +875,24 @@ impl RenderOnce for Action {
                 let key = event.keystroke.key.as_str();
                 if key == "enter" && submit.is_some() {
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).submit());
-                    if native_action_admitted(outcome, &proto_k, &authority_k, cx)
-                        && let Some(submit) = &submit
-                    {
-                        submit(window, cx);
-                    }
+                    dispatch_native_action(
+                        &native_state_k,
+                        PendingNativeAction {
+                            action: NativeAction::Submit,
+                            bounds: *bounds_k.borrow(),
+                            owner_addr,
+                            clicks: Vec::new(),
+                            assistive: None,
+                            context_menu: None,
+                            submit: submit.clone(),
+                            navigation: None,
+                            authority: authority_k.clone(),
+                            window: window.window_handle(),
+                        },
+                        outcome,
+                        &proto_k,
+                        cx,
+                    );
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -756,19 +908,24 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).activate("keyboard".to_owned()));
-                    if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
-                        dispatch_activation(
-                            activation,
+                    dispatch_native_action(
+                        &native_state_k,
+                        PendingNativeAction {
+                            action: NativeAction::Activate(activation),
                             bounds,
                             owner_addr,
-                            &clicks,
-                            key_assistive.as_ref(),
-                            None,
-                            false,
-                            window,
-                            cx,
-                        );
-                    }
+                            clicks: clicks.clone(),
+                            assistive: key_assistive.clone(),
+                            context_menu: None,
+                            submit: None,
+                            navigation: None,
+                            authority: authority_k.clone(),
+                            window: window.window_handle(),
+                        },
+                        outcome,
+                        &proto_k,
+                        cx,
+                    );
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -786,19 +943,24 @@ impl RenderOnce for Action {
                         native_context: None,
                     };
                     let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).contextActivate("keyboard".to_owned()));
-                    if native_action_admitted(outcome, &proto_k, &authority_k, cx) {
-                        dispatch_activation(
-                            activation,
+                    dispatch_native_action(
+                        &native_state_k,
+                        PendingNativeAction {
+                            action: NativeAction::Context(activation),
                             bounds,
                             owner_addr,
-                            &[],
-                            None,
-                            ctx_k.as_ref(),
-                            true,
-                            window,
-                            cx,
-                        );
-                    }
+                            clicks: Vec::new(),
+                            assistive: None,
+                            context_menu: ctx_k.clone(),
+                            submit: None,
+                            navigation: None,
+                            authority: authority_k.clone(),
+                            window: window.window_handle(),
+                        },
+                        outcome,
+                        &proto_k,
+                        cx,
+                    );
                     window.prevent_default();
                     cx.stop_propagation();
                     return;
@@ -813,14 +975,25 @@ impl RenderOnce for Action {
                             _ => None,
                         };
                         if let Some(idx) = next {
-                            let outcome = proto_k.update(cx, |ctrl, cx| {
-                                ctrl.actions(cx).navigate(idx as f64)
-                            });
-                            if native_action_admitted(outcome, &proto_k, &authority_k, cx)
-                                && let Some(nav) = &navigation
-                            {
-                                nav(idx, window, cx);
-                            }
+                            let outcome = proto_k.update(cx, |ctrl, cx| ctrl.actions(cx).navigate(idx as f64));
+                            dispatch_native_action(
+                                &native_state_k,
+                                PendingNativeAction {
+                                    action: NativeAction::Navigate(idx),
+                                    bounds: *bounds_k.borrow(),
+                                    owner_addr,
+                                    clicks: Vec::new(),
+                                    assistive: None,
+                                    context_menu: None,
+                                    submit: None,
+                                    navigation: navigation.clone(),
+                                    authority: authority_k.clone(),
+                                    window: window.window_handle(),
+                                },
+                                outcome,
+                                &proto_k,
+                                cx,
+                            );
                             window.prevent_default();
                             cx.stop_propagation();
                             return;
@@ -838,9 +1011,11 @@ impl RenderOnce for Action {
             // AccessKit Click action (without synthesizing mouse events)
             let bounds_a = bounds_ref;
             let proto_a = proto;
+            let native_state_a = native_state;
             let authority_a = authority_key;
             shell = shell.on_a11y_action(AccessibleAction::Click, move |data, window, cx| {
                 dispatch_assistive_activation(
+                    &native_state_a,
                     *bounds_a.borrow(),
                     owner_addr,
                     &proto_a,
@@ -862,7 +1037,6 @@ impl RenderOnce for Action {
 mod tests {
     use super::*;
     use gpui::{TestAppContext, px, size};
-    use verdant_action_control::VerdantActionControlSignal;
 
     #[gpui::test]
     fn action_control_supports_keyboard_and_pointer_activation(cx: &mut TestAppContext) {
@@ -897,11 +1071,7 @@ mod tests {
             }
         }
 
-        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness {
-            count: count_c,
-            last_selected: sel_c,
-            selected: false,
-        });
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness { count: count_c, last_selected: sel_c, selected: false });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
         cx.update_window(window.into(), |_, window, cx| {
@@ -943,23 +1113,25 @@ mod tests {
         }
 
         let window = cx.open_window(size(px(100.), px(100.)), |_, _| Empty);
-        let bounds = gpui::Bounds {
-            origin: gpui::point(px(12.), px(20.)),
-            size: size(px(80.), px(24.)),
-        };
+        let bounds = gpui::Bounds { origin: gpui::point(px(12.), px(20.)), size: size(px(80.), px(24.)) };
         let owner_bounds: Rc<RefCell<Option<Bounds<Pixels>>>> = Rc::new(RefCell::new(None));
         let owner_addr = Rc::as_ptr(&owner_bounds) as *const () as usize;
         let authority = "assistive-fallback-test".to_owned();
-        let control = cx.new(|_| {
-            VerdantActionControl::new(VerdantActionControlProps {
-                label: "Play".into(),
-                selected: false,
-                selectable: true,
-                disabled: false,
-                popupOpen: false,
-                tabStop: true,
-                authority: authority.clone(),
-            })
+        let state = cx.new(|cx| ActionState::new(cx));
+        let control = state.read(cx).proto.clone();
+        control.update(cx, |control, cx| {
+            let _ = control.set_props(
+                VerdantActionControlProps {
+                    label: "Play".into(),
+                    selected: false,
+                    selectable: true,
+                    disabled: false,
+                    popupOpen: false,
+                    tabStop: true,
+                    authority: authority.clone(),
+                },
+                cx,
+            );
         });
         let calls = Rc::new(std::cell::Cell::new(0usize));
         let observed_origin = Rc::new(RefCell::new(None));
@@ -981,17 +1153,7 @@ mod tests {
 
         window
             .update(cx, |_, window, cx| {
-                dispatch_assistive_activation(
-                    Some(bounds),
-                    owner_addr,
-                    &control,
-                    &authority,
-                    &clicks,
-                    None,
-                    None,
-                    window,
-                    cx,
-                );
+                dispatch_assistive_activation(&state, Some(bounds), owner_addr, &control, &authority, &clicks, None, None, window, cx);
             })
             .unwrap();
 
@@ -1012,10 +1174,7 @@ mod tests {
         }
 
         let window = cx.open_window(size(px(100.), px(100.)), |_, _| Empty);
-        let bounds = gpui::Bounds {
-            origin: gpui::point(px(12.), px(20.)),
-            size: size(px(80.), px(24.)),
-        };
+        let bounds = gpui::Bounds { origin: gpui::point(px(12.), px(20.)), size: size(px(80.), px(24.)) };
         let observed_origin = Rc::new(RefCell::new(None));
         let observed_owner = Rc::new(RefCell::new(None));
         let observed_data = Rc::new(RefCell::new(None));
@@ -1058,15 +1217,10 @@ mod tests {
                     .id("nested-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
-                    .child(
-                        action("nested-btn", "Nested")
-                            .w(px(120.))
-                            .h(px(32.))
-                            .on_click(move |_, _, cx| {
-                                activated.set(activated.get() + 1);
-                                cx.stop_propagation();
-                            }),
-                    )
+                    .child(action("nested-btn", "Nested").w(px(120.)).h(px(32.)).on_click(move |_, _, cx| {
+                        activated.set(activated.get() + 1);
+                        cx.stop_propagation();
+                    }))
             }
         }
 
@@ -1104,6 +1258,85 @@ mod tests {
     }
 
     #[gpui::test]
+    fn queued_reentrant_activation_dispatches_host_callback_once(cx: &mut TestAppContext) {
+        struct Harness {
+            activated: Rc<std::cell::Cell<usize>>,
+            seen_after_reentrant_events: Rc<std::cell::Cell<usize>>,
+            parent_activated: Rc<std::cell::Cell<usize>>,
+        }
+        impl gpui::Render for Harness {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let activated = self.activated.clone();
+                let seen_after_reentrant_events = self.seen_after_reentrant_events.clone();
+                let parent_activated = self.parent_activated.clone();
+                div()
+                    .id("queued-action-parent")
+                    .size_full()
+                    .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
+                    .child(action("queued-btn", "Queued").w(px(120.)).h(px(32.)).on_click(cx.listener(
+                        move |_, _: &Activation, window, cx| {
+                            activated.set(activated.get() + 1);
+                            if activated.get() == 1 {
+                                let position = gpui::point(px(40.), px(16.));
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseDown(MouseDownEvent {
+                                        position,
+                                        button: MouseButton::Left,
+                                        ..Default::default()
+                                    }),
+                                    cx,
+                                );
+                                window.dispatch_event(
+                                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                                        position,
+                                        button: MouseButton::Left,
+                                        ..Default::default()
+                                    }),
+                                    cx,
+                                );
+                                seen_after_reentrant_events.set(activated.get());
+                            }
+                            cx.stop_propagation();
+                        },
+                    )))
+            }
+        }
+
+        let activated = Rc::new(std::cell::Cell::new(0));
+        let seen_after_reentrant_events = Rc::new(std::cell::Cell::new(0));
+        let parent_activated = Rc::new(std::cell::Cell::new(0));
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness {
+            activated: activated.clone(),
+            seen_after_reentrant_events: seen_after_reentrant_events.clone(),
+            parent_activated: parent_activated.clone(),
+        });
+        crate::native_test_support::frames(window, cx);
+        let position = gpui::point(px(40.), px(16.));
+        window
+            .update(cx, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, ..Default::default() }),
+                    cx,
+                );
+                window.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent { position, button: MouseButton::Left, ..Default::default() }),
+                    cx,
+                );
+            })
+            .unwrap();
+        assert_eq!(seen_after_reentrant_events.get(), 1, "a queued activation must not dispatch before its generated action commits");
+        cx.run_until_parked();
+        crate::native_test_support::frames(window, cx);
+        assert_eq!(activated.get(), 2, "the queued host callback must run exactly once");
+        assert_eq!(parent_activated.get(), 0);
+        window
+            .update(cx, |_, window, cx| {
+                assert_eq!(test_action_activation_count(window, "Queued", cx), Some(2.0));
+            })
+            .unwrap();
+    }
+
+    #[gpui::test]
     fn pointer_actions_repaint_native_pressed_appearance(cx: &mut TestAppContext) {
         struct Harness {
             pressed: Rc<std::cell::Cell<bool>>,
@@ -1118,15 +1351,14 @@ mod tests {
                         .active(|style| style.bg(gpui::rgb(0xffffff)))
                         .with_appearance(Rc::new(move |projection, _| {
                             pressed.set(projection.pressed);
-                        })),
+                        }),
+                    ),
                 )
             }
         }
 
         let pressed = Rc::new(std::cell::Cell::new(false));
-        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness {
-            pressed: pressed.clone(),
-        });
+        let window = cx.open_window(size(px(200.), px(100.)), |_, _| Harness { pressed: pressed.clone() });
         crate::native_test_support::frames(window, cx);
         assert!(!pressed.get());
         let position = gpui::point(px(40.), px(16.));
