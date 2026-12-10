@@ -11,7 +11,10 @@ use gpui::{
 use verdant_action_control::{VerdantActionControl, VerdantActionControlProps};
 
 pub(crate) use super::Activation;
-use super::{ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority};
+use super::{
+    ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority, activation_origin,
+    activation_owner,
+};
 
 #[cfg(test)]
 #[derive(Default)]
@@ -600,6 +603,8 @@ impl RenderOnce for Action {
         };
         #[cfg(test)]
         let test_key = key.clone();
+        #[cfg(test)]
+        let proto_capture = proto.clone();
         shell = shell.child(
             canvas(
                 #[allow(unused_variables)]
@@ -612,7 +617,7 @@ impl RenderOnce for Action {
                         }
                         cx.global_mut::<TestActionBounds>().0.insert(
                             (window.window_handle().window_id(), test_key.clone()),
-                            (test_label.to_string(), bounds, test_focus.clone(), test_props.clone(), proto.clone()),
+                            (test_label.to_string(), bounds, test_focus.clone(), test_props.clone(), proto_capture.clone()),
                         );
                     }
                 },
@@ -970,7 +975,7 @@ mod tests {
             calls_in_click.set(calls_in_click.get() + 1);
             *origin_in_click.borrow_mut() = activation_origin(window);
             *owner_in_click.borrow_mut() = activation_owner(window).map(|(_, owner)| owner);
-            *position_in_click.borrow_mut() = activation.position();
+            *position_in_click.borrow_mut() = Some(activation.position());
             selected_in_click.set(activation.selected());
         })];
 
@@ -993,7 +998,7 @@ mod tests {
         assert_eq!(calls.get(), 1);
         assert_eq!(*observed_origin.borrow(), Some(bounds));
         assert_eq!(*observed_owner.borrow(), Some(owner_addr));
-        assert_eq!(*observed_position.borrow(), bounds.bottom_left());
+        assert_eq!(*observed_position.borrow(), Some(bounds.bottom_left()));
         assert!(observed_selected.get());
     }
 
@@ -1050,6 +1055,7 @@ mod tests {
                 let activated = self.activated.clone();
                 let parent_activated = self.parent_activated.clone();
                 div()
+                    .id("nested-action-parent")
                     .size_full()
                     .on_click(move |_, _, _| parent_activated.set(parent_activated.get() + 1))
                     .child(
