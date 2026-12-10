@@ -8,9 +8,7 @@ use gpui::{
     FocusHandle, Focusable, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Role,
     SharedString, Stateful, StyleRefinement, Window, canvas, div, prelude::*,
 };
-use verdant_action_control::{
-    VerdantActionControl, VerdantActionControlProps, VerdantActionControlSignal,
-};
+use verdant_action_control::{VerdantActionControl, VerdantActionControlProps};
 
 pub(crate) use super::Activation;
 use super::{ActivationOrigin, ActivationOriginGuard, AppearanceHook, UiAuthority};
@@ -527,7 +525,7 @@ impl RenderOnce for Action {
                 disabled: self.disabled,
                 popupOpen: popup_open,
                 tabStop: self.tab_stop,
-                authority: authority_key,
+                authority: authority_key.clone(),
             };
             proto.update(cx, |ctrl, cx| {
                 let _ = ctrl.set_props(next_props, cx);
@@ -724,6 +722,7 @@ impl RenderOnce for Action {
             }
 
             // Keyboard activation (Enter/Space) + navigation (tabs/radios) + ContextMenu
+            let clicks_a = clicks.clone();
             let ctx_k = context_menu.clone();
             let bounds_k = bounds_ref.clone();
             let proto_k = proto.clone();
@@ -805,7 +804,7 @@ impl RenderOnce for Action {
                     cx.stop_propagation();
                     return;
                 }
-                if let Some(nav) = &navigation {
+                if navigation.is_some() {
                     if count > 0 {
                         let next = match key {
                             "left" | "up" => Some((position + count - 1) % count),
@@ -841,7 +840,6 @@ impl RenderOnce for Action {
             let bounds_a = bounds_ref;
             let proto_a = proto;
             let authority_a = authority_key;
-            let clicks_a = clicks.clone();
             shell = shell.on_a11y_action(AccessibleAction::Click, move |data, window, cx| {
                 dispatch_assistive_activation(
                     *bounds_a.borrow(),
@@ -865,6 +863,7 @@ impl RenderOnce for Action {
 mod tests {
     use super::*;
     use gpui::{TestAppContext, px, size};
+    use verdant_action_control::VerdantActionControlSignal;
 
     #[gpui::test]
     fn action_control_supports_keyboard_and_pointer_activation(cx: &mut TestAppContext) {
