@@ -2137,6 +2137,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-verdant-action-control"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generic-array"
 version = "0.14.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6686,6 +6694,7 @@ dependencies = [
  "async-channel",
  "chrono",
  "env_logger",
+ "generated-gpui-verdant-action-control",
  "gpui",
  "gpui_android",
  "gpui_platform",
