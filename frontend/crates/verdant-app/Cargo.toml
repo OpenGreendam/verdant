@@ -20,8 +20,10 @@ gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
 verdant-action-control = { package = "generated-gpui-verdant-action-control", path = "../../proto-ui-04/generated/action-control" }
 verdant-collection-control = { package = "generated-gpui-verdant-collection-control", path = "../../proto-ui-04/generated/collection-control" }
+verdant-drag-source = { package = "generated-gpui-verdant-drag-source", path = "../../proto-ui-04/generated/drag-source" }
 verdant-overlay-control = { package = "generated-gpui-verdant-overlay-control", path = "../../proto-ui-04/generated/overlay-control" }
 verdant-scroll-region = { package = "generated-gpui-verdant-scroll-region", path = "../../proto-ui-04/generated/scroll-region" }
+verdant-text-field = { package = "generated-gpui-verdant-text-field", path = "../../proto-ui-04/generated/text-field" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
 verdant-backend = { path = "../verdant-backend" }

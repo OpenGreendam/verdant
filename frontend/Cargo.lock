@@ -2153,6 +2153,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-verdant-drag-source"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-verdant-overlay-control"
 version = "0.1.0"
 dependencies = [
@@ -2162,6 +2170,14 @@ dependencies = [
 
 [[package]]
 name = "generated-gpui-verdant-scroll-region"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-verdant-text-field"
 version = "0.1.0"
 dependencies = [
  "gpui",
@@ -6720,8 +6736,10 @@ dependencies = [
  "env_logger",
  "generated-gpui-verdant-action-control",
  "generated-gpui-verdant-collection-control",
+ "generated-gpui-verdant-drag-source",
  "generated-gpui-verdant-overlay-control",
  "generated-gpui-verdant-scroll-region",
+ "generated-gpui-verdant-text-field",
  "gpui",
  "gpui_android",
  "gpui_platform",
