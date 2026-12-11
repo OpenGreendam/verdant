@@ -26,6 +26,19 @@ case "$worker_target/" in
     "$repo/neural/"*|"$repo/research/"*|"$repo/spec/"*|"$repo/.github/"*|"$repo/.git/"*)
         reject_package_target;;
 esac
+case "${VERDANT_BUNDLE_VOICE:-false}" in
+    true)
+        voice_policy="$repo/frontend/packaging/verdant-voice/POLICY.json"
+        voice_policy_sha=$(sha256sum "$voice_policy" | cut -d ' ' -f 1)
+        voice_bundle="$repo/.ci/release-voice/voice"
+        cmp -- "$voice_policy" "$repo/.ci/release-voice/POLICY.json"
+        export VERDANT_BUNDLED_VOICE_POLICY_SHA256="$voice_policy_sha"
+        VERDANT_VOICE_BANK_SHA256=$(jq -er '.files[] | select(.role == "bank_tensors") | .sha256' "$voice_policy")
+        export VERDANT_VOICE_BANK_SHA256
+        ;;
+    false) ;;
+    *) printf 'VERDANT_BUNDLE_VOICE must be true or false\n' >&2; exit 2 ;;
+esac
 export VERDANT_WORKER_BINARY="$worker_target/debug/verdant-worker"
 cargo build --offline --locked --workspace
 cargo test --offline --locked --workspace
@@ -51,8 +64,16 @@ selection_sha=$("$release" select-source --repo "$repo" --output "$source_select
 source_commit=$(git -C "$repo" rev-parse HEAD)
 SOURCE_DATE_EPOCH=$(git -C "$repo" show -s --format=%ct HEAD)
 export SOURCE_DATE_EPOCH
-"$release" package --repo "$repo" --binaries "$worker_target/release" --output "$package_output" \
+set -- --repo "$repo" --binaries "$worker_target/release" --output "$package_output" \
     --source-selection "$source_selection" --source-selection-sha256 "$selection_sha" \
     --onnxruntime-wheel "$VERDANT_ONNXRUNTIME_WHEEL"
-"$release" check --check "$package_output" --require-package --expected-source-commit "$source_commit" \
+if [ "${VERDANT_BUNDLE_VOICE:-false}" = true ]; then
+    set -- "$@" --voice-bundle "$voice_bundle" --artifact-policy "$voice_policy" --artifact-policy-sha256 "$voice_policy_sha"
+fi
+"$release" package "$@"
+set -- --check "$package_output" --require-package --expected-source-commit "$source_commit" \
     --expected-source-selection-sha256 "$selection_sha"
+if [ "${VERDANT_BUNDLE_VOICE:-false}" = true ]; then
+    set -- "$@" --require-voice --artifact-policy "$voice_policy" --artifact-policy-sha256 "$voice_policy_sha"
+fi
+"$release" check "$@"
