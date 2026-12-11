@@ -1367,7 +1367,6 @@ mod tests {
                 label: "Text".into(),
                 initialValue: "ab".into(),
                 disabled: true,
-                authority: String::new(),
                 ..VerdantTextFieldProps::new()
             })
         });
@@ -1416,7 +1415,11 @@ mod tests {
                         cx,
                     );
                 });
-                cx.run_until_parked();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |host, _window, cx| {
                 let compiled_value = host.field.read(cx).proto.read(cx).projection().value().to_owned();
                 assert_eq!(host.field.read(cx).value(), compiled_value);
             })

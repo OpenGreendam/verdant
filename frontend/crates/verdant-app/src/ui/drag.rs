@@ -409,7 +409,7 @@ mod tests {
             let chosen = self.chosen.clone();
             div()
                 .size_full()
-                .child(source("test-drag", "源", UiAuthority::default(), false, |_| div(), move |_, _, _| {
+                .child(source("test-drag", "源", UiAuthority::default(), false, |_| div().into_any_element(), move |_, _, _| {
                     chosen.set(chosen.get() + 1);
                 }))
         }
