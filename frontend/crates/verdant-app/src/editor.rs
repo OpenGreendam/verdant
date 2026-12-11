@@ -555,6 +555,7 @@ pub struct Editor {
     /// lifetime; `device_sample_rate` is only a display fact).
     pub audio_info: OutputInfo,
     phrase_pcm: project_audio::PhrasePcmCache,
+    pub(crate) timeline_preroll: Timeline,
     timeline_gen: u64,
     pub timeline_phrases: usize,
     /// Instrument tracks with rendered notes in the current timeline.
@@ -812,6 +813,7 @@ impl Editor {
             engine,
             audio_info,
             phrase_pcm: project_audio::PhrasePcmCache::default(),
+            timeline_preroll: Timeline::default(),
             timeline_gen: 0,
             timeline_phrases: 0,
             timeline_instruments: 0,
@@ -1511,6 +1513,7 @@ impl Editor {
         self.ready_notes.clear();
         self.error_notes.clear();
         self.phrase_pcm = project_audio::PhrasePcmCache::default();
+        self.timeline_preroll = Timeline::default();
         self.cache_restore_gen += 1;
         self.cache_restoring = false;
         self.automation_ui = crate::automation_lane::AutomationUiState::default();
@@ -2462,16 +2465,20 @@ impl Editor {
         let track = self.session.track.clone();
         let commands = ids
             .into_iter()
-            .map(|id| Command::SetPronunciation {
+            .map(|id| {
+                let consonant_velocity = self.active_track().and_then(|track| self.index.note(track, &id))
+                    .and_then(|note| note.pronunciation.consonant_velocity);
+                Command::SetPronunciation {
                 track: track.clone(),
                 note_id: id,
                 pronunciation: Pronunciation {
                     pinyin: vowel.to_string(),
                     source: PronunciationSource::Manual,
                     frontend_profile: VOWEL_PROFILE.into(),
+                    consonant_velocity,
                     ..Default::default()
                 },
-            })
+            }})
             .collect::<Vec<_>>();
         let n = commands.len();
         self.commit(self.revision(), CommandBatch { label: format!("{n} 个音符设为元音 {vowel}"), commands }, cx);
@@ -3144,6 +3151,7 @@ impl Editor {
         self.ready_notes.clear();
         self.render_audio.clear();
         self.phrase_pcm = project_audio::PhrasePcmCache::default();
+        self.timeline_preroll = Timeline::default();
         self.phrase_slots.clear();
         self.plans.clear();
         self.scheduled_phonemes.clear();
@@ -3344,8 +3352,8 @@ impl Editor {
                 Ok::<_,String>((prepared,media_previews,media_cache))
             }).await;
             let _=this.update(cx,|ed,cx|{if !ed.integrations.timeline_preparation.finish(generation)||ed.timeline_gen!=generation||ed.audio.callback_budget()!=callback_budget||ed.held_for_vocal_replan(){return;}match result{
-                Ok((prepared,media_previews,media_cache))=>{ed.integrations.media_cache=media_cache;ed.integrations.media_previews=media_previews;ed.phrase_pcm=prepared.phrase_pcm;ed.timeline_phrases=prepared.phrase_count;ed.timeline_instruments=prepared.instrument_count;ed.integrations.media_ready=prepared.media_count>0;let revision=ed.audio.set_timeline_for_callback_budget(prepared.timeline,callback_budget);ed.insert_timeline_ready(revision,cx);}
-                Err(error)=>{ed.audio.pause();ed.stop_insert_transport();let revision=ed.audio.set_timeline_for_callback_budget(Timeline::new(rate,Vec::new()),callback_budget);ed.timeline_phrases=0;ed.timeline_instruments=0;ed.integrations.media_ready=false;ed.integrations.media_previews.clear();ed.insert_timeline_ready(revision,cx);ed.notice(format!("音频时序 / 资产校验失败：{error}"));}
+                Ok((prepared,media_previews,media_cache))=>{ed.integrations.media_cache=media_cache;ed.integrations.media_previews=media_previews;ed.phrase_pcm=prepared.phrase_pcm;ed.timeline_preroll=prepared.preroll;ed.timeline_phrases=prepared.phrase_count;ed.timeline_instruments=prepared.instrument_count;ed.integrations.media_ready=prepared.media_count>0;let revision=ed.audio.set_timeline_for_callback_budget(prepared.timeline,callback_budget);ed.insert_timeline_ready(revision,cx);}
+                Err(error)=>{ed.audio.pause();ed.stop_insert_transport();let revision=ed.audio.set_timeline_for_callback_budget(Timeline::new(rate,Vec::new()),callback_budget);ed.timeline_preroll=Timeline::default();ed.timeline_phrases=0;ed.timeline_instruments=0;ed.integrations.media_ready=false;ed.integrations.media_previews.clear();ed.insert_timeline_ready(revision,cx);ed.notice(format!("音频时序 / 资产校验失败：{error}"));}
             }cx.notify();});
         }).detach();
     }
@@ -3373,18 +3381,22 @@ impl Editor {
                     let fresh=self.audio.transport()==Transport::Stopped||at_end;
                     if at_end{self.seek_tick(0.);}
                     let bars = self.playback_settings().count_in_bars;
-                    if fresh && bars > 0 {
+                    let count_in = if fresh && bars > 0 {
                         let tempo = self.tempo();
                         let tick = tempo.tick_at(self.playhead_seconds()).round() as i64;
-                        match workflow::count_in_track(self.project(), &tempo, self.audio_info.sample_rate, tick, bars)
+                        workflow::count_in_track(self.project(), &tempo, self.audio_info.sample_rate, tick, bars)
                             .and_then(|clicks| clicks.count_in_pcm())
-                        {
-                            Ok(samples) => {
-                                if !self.audio.play_with_count_in(samples) { self.notice("预备拍队列忙，请重试"); }
-                            }
-                            Err(error) => self.notice(error),
+                            .map(Some)
+                    } else { Ok(None) };
+                    match count_in {
+                        Ok(clicks) => {
+                            let preroll = if self.audio.position() == 0 && self.audio.preroll_remaining_frames() == 0 && !self.audio.preroll_completed() {
+                                self.timeline_preroll.clone()
+                            } else { Timeline::new(self.audio_info.sample_rate, Vec::new()) };
+                            if !self.audio.play_with_preroll(preroll, clicks) { self.notice("辅音预滚 / 预备拍队列忙，请重试"); }
                         }
-                    } else { self.audio.play(); }
+                        Err(error) => self.notice(error),
+                    }
                 }
             }
         }

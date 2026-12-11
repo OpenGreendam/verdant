@@ -853,7 +853,16 @@ impl Editor {
                     ),
             );
 
-            let mut phone_sec = section("音素时序分配", th).child(crate::lanes::phoneme_panel(self, entity.clone(), cx));
+            let reset_velocity = id.clone();
+            let mut phone_sec = section("音素时序分配", th)
+                .child(numeric_field(self, Num::ConsonantVelocity, Arg::Note(id.clone()), "consonant-velocity", cx))
+                .child(div().text_xs().text_color(th.text_secondary).child(
+                    self.consonant_velocity_disabled_reason(note)
+                        .unwrap_or("值越大拍前辅音越短，元音始终对拍。下方音素表为手工预算，实际变化见计划与波形；默认使用字典设置，未设置时为 64。")))
+                .child(selectable_button("consonant-velocity-reset", "恢复读音默认 VEL", note.pronunciation.consonant_velocity.is_none(), th)
+                    .disabled(note.pronunciation.consonant_velocity.is_none())
+                    .on_click(cx.listener(move |ed, _, _, cx| ed.set_consonant_velocity(&reset_velocity, None, cx))))
+                .child(crate::lanes::phoneme_panel(self, entity.clone(), cx));
             if note.pronunciation.phoneme_durations_permille.is_some() {
                 phone_sec = phone_sec.child(
                     command_button(self, AppCommand::ResetPhonemeDurations(id), "恢复默认音素时序", "reset-phonemes", cx)

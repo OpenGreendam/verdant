@@ -416,6 +416,11 @@ pub struct Pronunciation {
     /// these address resolved native segments (one symbol may expand to two).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub phoneme_durations_permille: Option<Vec<u32>>,
+    /// Singing VEL (0..=127): higher values shorten the first consonant onset.
+    /// None and 64 preserve the automatic allocation. Explicit native-phone
+    /// durations take precedence. This is independent of MIDI key velocity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consonant_velocity: Option<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<String>,
     #[serde(flatten)]

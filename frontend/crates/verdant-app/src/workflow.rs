@@ -517,7 +517,13 @@ fn lyric_note(note:&Note,text:&str,english_vowel_proxies:&[String])->Result<Note
     };
     let profile=if pinyin.as_ref().is_some_and(|py|english_vowel_proxies.contains(&normalize_pinyin(py))){VOWEL_PROFILE}else{PINYIN_PROFILE};
     let pronunciation=if let Some((_,mut reading))=phonetic{let old=&note.pronunciation;if old.language==reading.language&&old.alphabet==reading.alphabet&&old.phonemes==reading.phonemes&&old.allow_approximation==reading.allow_approximation{reading.phoneme_durations_permille=old.phoneme_durations_permille.clone();reading.stress=old.stress;if reading.reading_provenance.is_none(){reading.reading_provenance=old.reading_provenance.clone();reading.mora_weights=old.mora_weights.clone();reading.frontend_profile=old.frontend_profile.clone();reading.input_text=old.input_text.clone();}}reading.unknown=old.unknown.clone();Some(reading)}else{verdant_domain::pronunciation_for_lyric(&note.pronunciation,&note.lyric,&lyric,pinyin.as_deref().map(|py|(py,profile)))};
-    let mut changed=note.clone();changed.lyric=lyric;changed.set_continuation(matches!(changed.lyric.trim(),"+"|"-"));if let Some(pronunciation)=pronunciation{changed.pronunciation=pronunciation;}
+    let mut changed=note.clone();changed.lyric=lyric;changed.set_continuation(matches!(changed.lyric.trim(),"+"|"-"));
+    if let Some(mut pronunciation)=pronunciation{
+        // VEL is an authored note control, not a cached spelling. Replacing
+        // an IPA/kana/pinyin reading must not silently reset its articulation.
+        pronunciation.consonant_velocity=note.pronunciation.consonant_velocity;
+        changed.pronunciation=pronunciation;
+    }
     Ok(changed)
 }
 
@@ -567,7 +573,8 @@ fn continuation_note(note:&Note,anchor:&Note)->Result<Note,String>{
     let mut changed=note.clone();changed.lyric="+".into();changed.set_continuation(true);
     // Continuations resolve the anchor at render time. Do not create stale
     // copies of its pronunciation or replay its consonants at the new pitch.
-    if !explicit{changed.pronunciation=Pronunciation{unknown:note.pronunciation.unknown.clone(),..Default::default()};}
+    if !explicit{changed.pronunciation=Pronunciation{consonant_velocity:note.pronunciation.consonant_velocity,
+        unknown:note.pronunciation.unknown.clone(),..Default::default()};}
     Ok(changed)
 }
 
@@ -617,7 +624,8 @@ fn shifted_lyrics(notes:&[Note],track:&[Note],right:bool)->Result<Vec<Note>,Stri
         let mut note=destination.clone();
         note.lyric=if continuation{"+".into()}else{anchor.lyric.clone()};
         note.pronunciation=if notes[source].is_continuation()&&explicit_lyric_reading(&notes[source]){notes[source].pronunciation.clone()}
-            else if continuation{Pronunciation::default()}else{anchor.pronunciation.clone()};
+            else if continuation{Pronunciation{consonant_velocity:notes[source].pronunciation.consonant_velocity,..Default::default()}}
+            else{anchor.pronunciation.clone()};
         note.set_continuation(continuation);changed.push(note);previous_owner=Some(&anchor.id);previous_index=Some(position);
     }
     Ok(changed)

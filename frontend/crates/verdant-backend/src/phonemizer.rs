@@ -376,7 +376,7 @@ fn reject_reserved(unknown: &Map<String, Value>, reserved: &[&str]) -> Result<()
 fn validate_dictionary_reading(reading: &Pronunciation) -> Result<(), String> {
     reject_reserved(&reading.unknown, &[
         "input_text", "pinyin", "phonemes", "language", "alphabet", "allow_approximation", "stress",
-        "mora_weights", "reading_provenance", "source", "frontend_profile", "phoneme_durations_permille", "diagnostics",
+        "mora_weights", "reading_provenance", "source", "frontend_profile", "phoneme_durations_permille", "consonant_velocity", "diagnostics",
     ])?;
     crate::reading::validate_pronunciation(reading)
 }

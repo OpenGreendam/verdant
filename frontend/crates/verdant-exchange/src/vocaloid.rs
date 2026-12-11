@@ -133,9 +133,9 @@ pub(crate) fn import_vpr(bytes: &[u8], options: &ImportOptions, report: &mut Exc
                 let raw_velocity = map.get("velocity").cloned().unwrap_or(json!(64));
                 let v = if let Some(v) = raw_velocity.as_i64() { v } else {
                     let v = number(&raw_velocity, &np)?; if !(0.0..=1.0).contains(&v) { return Err(E::at(&np, "fractional VPR velocity must be normalized 0..1")); }
-                    report.issue(format!("{np}/velocity"), D::Quantized, raw_velocity.clone(), "Normalized VPR velocity mapped to the editable integer 0..127 field."); (v * 127.0).round() as i64
+                    report.issue(format!("{np}/velocity"), D::Quantized, raw_velocity.clone(), "Normalized VPR velocity mapped to editable consonant_velocity (0..127), independently of MIDI note force."); (v * 127.0).round() as i64
                 };
-                set_velocity(&mut n, v, &np)?;
+                set_consonant_velocity(&mut n, v, &np)?;
                 let lang = map.get("langID").and_then(Value::as_i64).and_then(self::language).or(language);
                 phonemes(&mut n, &string(map, "phoneme", "", &np)?, lang, "vocaloid-xsampa");
                 let mut unknown = retain(map, &["pos", "duration", "number", "lyric", "phoneme", "velocity"], &np, report);
@@ -427,7 +427,7 @@ pub(crate) fn export_vpr(project: &Project, options: &ExportOptions, report: &mu
             let mut notes = Vec::new();
             for n in &part.notes {
                 let mut map = crate::common::saved(&n.unknown, KEY, options.preserve_extensions); let original_velocity = map.remove("source_velocity");
-                let v = velocity(n)?; let v = original_velocity.as_ref().filter(|x| x.get("editable").and_then(Value::as_u64) == Some(u64::from(v))).and_then(|x| x.get("value")).cloned().unwrap_or(json!(v));
+                let v = consonant_velocity(n)?; let v = original_velocity.as_ref().filter(|x| x.get("editable").and_then(Value::as_u64) == Some(u64::from(v))).and_then(|x| x.get("value")).cloned().unwrap_or(json!(v));
                 map.insert("pos".into(), scale(n.start_tick-part.start,project.ppq,480,&path)?.into()); map.insert("duration".into(), scale(n.duration_tick,project.ppq,480,&path)?.into());
                 map.insert("number".into(), n.midi_note.into()); map.insert("lyric".into(), n.lyric.clone().into()); map.insert("velocity".into(), v);
                 map.insert("phoneme".into(), destination_phonemes(n,&["vocaloid-xsampa","xsampa","x-sampa"],report,&path).into());

@@ -36,7 +36,7 @@ fn pitch_points(n:&Note,tempo:&TempoMap,report:&mut ExchangeReport,path:&str)->R
 }
 fn unsupported_note(n:&Note,report:&mut ExchangeReport,path:&str){
     if !n.pronunciation.phonemes.is_empty(){report.issue(format!("{path}/pronunciation/phonemes"),D::Unsupported,json!(n.pronunciation.phonemes),"Portable phonetic symbols do not identify UTAU voicebank sample aliases; only original source alias fields can roundtrip.");}
-    if n.unknown.contains_key("midi_velocity"){report.issue(format!("{path}/midi_velocity"),D::Unsupported,json!(n.unknown["midi_velocity"]),"UTAU Velocity controls consonant stretching, not MIDI note intensity; no numerical relabeling is performed.");}
+    if n.unknown.contains_key("midi_velocity") && !legacy_vocaloid_velocity(n){report.issue(format!("{path}/midi_velocity"),D::Unsupported,json!(n.unknown["midi_velocity"]),"UTAU Velocity controls consonant stretching, not MIDI note intensity; no numerical relabeling is performed.");}
     for(key,points)in &n.curves.expression_points{if !points.is_empty(){report.issue(format!("{path}/curves/{key}"),D::Unsupported,json!(points),"Source UTAU sample controls do not have portable VOCALOID timbre semantics.");}}
 }
 fn report_parts(p:&Project,track:&verdant_domain::Track,report:&mut ExchangeReport,path:&str)->Result<()> {

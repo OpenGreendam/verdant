@@ -264,7 +264,7 @@ pub fn note_support(n: &Note, caps: &Capabilities) -> Result<NoteSupport, Diagno
 enum NoteRender {
     Continuation,
     Proxy(String),
-    Pinyin { token: pinyin::PinyinToken, source_seconds: f64 },
+    Pinyin { token: pinyin::PinyinToken, source_seconds: f64, durations: Vec<f64> },
     Phonemes { reading: phonemes::ResolvedPronunciation, durations: Vec<f64> },
 }
 
@@ -281,7 +281,7 @@ fn source_seconds_with_lead(written: f64, floor: f64, count: usize, leading: usi
     }
 }
 
-fn source_phone_durations(note: &Note, reading: &phonemes::ResolvedPronunciation, written: f64, floor: f64,
+pub(crate) fn source_phone_durations(note: &Note, reading: &phonemes::ResolvedPronunciation, written: f64, floor: f64,
     auto_lead: bool) -> Result<Vec<f64>, String> {
     let count = reading.phones.len();
     // Multiple lyric parts and weighted morae subdivide the written duration.
@@ -306,6 +306,7 @@ fn source_phone_durations(note: &Note, reading: &phonemes::ResolvedPronunciation
             }
         }
     }
+    crate::reading::apply_reading_velocity(&note.pronunciation, reading, &mut durations, floor)?;
     Ok(durations)
 }
 
@@ -526,7 +527,23 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
             track_blocked = true;
         }
     }
-    if let Some(timing) = &project.render_preferences.phoneme_timing {
+    // A typed singing VEL keeps the vowel on its beat, including when the
+    // user returns to 64 or later overrides the lead with manual durations.
+    // Only legacy projects with no VEL field retain their old timing mode.
+    let velocity_anchoring = track.notes.iter().filter(|n| !n.is_muted() && !n.is_continuation()
+        && n.pronunciation.consonant_velocity.is_some())
+        .any(|n| match note_support(n, caps) {
+            Ok(NoteSupport::Pinyin(token)) => !token.initial.is_empty(),
+            Ok(NoteSupport::Phonemes(reading)) => reading.phones.first().is_some_and(|first|
+                first.native.role != "nucleus" && reading.phones.iter()
+                    .take_while(|phone| phone.canonical.syllable_index == first.canonical.syllable_index)
+                    .any(|phone| phone.native.role == "nucleus")),
+            _ => false,
+        });
+    let implicit_timing = velocity_anchoring.then(verdant_domain::PhonemeTimingSettings::vowel_anchor_v1);
+    let timing = project.render_preferences.phoneme_timing.as_ref().or(implicit_timing.as_ref());
+    let anchoring = timing.is_some();
+    if let Some(timing) = timing {
         let error = timing.validate().err().or_else(|| {
             let supported = caps.native_score.as_ref().is_some_and(|ns| ns.continuous_f0_control)
                 && caps.native_score.as_ref().and_then(|ns| ns.phoneme_timing.as_ref()).is_some_and(|t| {
@@ -632,7 +649,7 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
     let f0_support = crate::params::support(crate::params::Param::Pit, route, Some(caps));
     let max_phrase = if caps.max_phrase_seconds > 0.0 { caps.max_phrase_seconds } else { 30.0 };
     let segment_minimum = minimum_segment_seconds(route, caps);
-    let anchored_voice = route == Route::VerdantVoice && project.render_preferences.phoneme_timing.is_some();
+    let anchored_voice = route == Route::VerdantVoice && anchoring;
 
     // Per-note checks.
     let mut renders: std::collections::HashMap<NoteId, NoteRender> = std::collections::HashMap::new();
@@ -655,7 +672,10 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
                 let source_seconds = if auto_lead {
                     source_seconds_with_lead(dur, segment_minimum, phone_count, leading)
                 } else { dur };
-                renders.insert(n.id.clone(), NoteRender::Pinyin { token, source_seconds });
+                match crate::reading::pinyin_durations(&n.pronunciation, &token, source_seconds, segment_minimum) {
+                    Ok(durations) => { renders.insert(n.id.clone(), NoteRender::Pinyin { token, source_seconds, durations }); }
+                    Err(reason) => reading_timing_error = Some(reason),
+                }
             }
             Ok(NoteSupport::Phonemes(p)) => {
                 let reasons: std::collections::BTreeSet<_> = p.phones.iter()
@@ -709,6 +729,23 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
                     note_name(n.midi_note), f0_range[0], f0_range[1]),
                 format!("explicit_f0_hz_range={f0_range:?}"),
             ));
+            fine = false;
+        }
+        if n.pronunciation.consonant_velocity.is_some_and(|value| value > 127) {
+            diagnostics.push(Diagnostic::error("E_PHONEME_TIMING", Some(n), "VEL 字头速度须为 0–127", "consonant_velocity outside 0..=127"));
+            fine = false;
+        } else if !n.is_continuation() && n.pronunciation.phoneme_durations_permille.is_none()
+            && n.pronunciation.consonant_velocity.is_some_and(|value| value != 64)
+            && match renders.get(&n.id) {
+                Some(NoteRender::Pinyin { token, .. }) => !token.initial.is_empty(),
+                Some(NoteRender::Phonemes { reading, .. }) => reading.phones.first().is_some_and(|first|
+                    first.native.role != "nucleus" && reading.phones.iter()
+                        .take_while(|phone| phone.canonical.syllable_index == first.canonical.syllable_index)
+                        .any(|phone| phone.native.role == "nucleus")),
+                _ => false,
+            }
+            && !caps.native_score.as_ref().is_some_and(|ns| ns.phoneme_duration_control) {
+            diagnostics.push(Diagnostic::error("E_RENDER_CAPABILITY", Some(n), "后端未声明音素时长控制能力，不能应用 VEL 字头速度", "native_score.phoneme_duration_control=false"));
             fine = false;
         }
         if let Some(weights) = n.pronunciation.phoneme_durations_permille.as_ref().filter(|_|!n.is_continuation()) {
@@ -783,7 +820,6 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
     // with a bad note are blocked as a whole.
     // With vowel timing these groups only stage native phone identities. The
     // physical request boundaries are chosen after the lead-ins are known.
-    let anchoring = project.render_preferences.phoneme_timing.is_some();
     let mut groups: Vec<Vec<&Note>> = Vec::new();
     for n in track.notes.iter().filter(|n|!n.is_muted()) {
         if let Some(g) = groups.last_mut() {
@@ -851,18 +887,11 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
                         phoneme: None,
                     });
                 }
-                NoteRender::Pinyin { token, source_seconds } => {
+                NoteRender::Pinyin { token, source_seconds, durations } => {
                     let total = *source_seconds;
                     let midi = round_us(n.midi_note as f64 + n.detune_millicents as f64 / 100_000.0);
-                    // Existing frontend heuristic: initial = min(0.11, 0.22 * syllable).
-                    let init_seconds = if token.initial.is_empty() {
-                        0.0
-                    } else if let Some(weights) = &n.pronunciation.phoneme_durations_permille {
-                        total * weights[0] as f64 / 1000.0
-                    } else {
-                        pinyin::bounded_initial_seconds(token, total, segment_minimum)
-                    };
-                    let final_seconds = total - init_seconds;
+                    let init_seconds = if token.initial.is_empty() { 0.0 } else { durations[0] };
+                    let final_seconds = *durations.last().expect("pinyin has a final");
                     if let Some(init) = pinyin::initial_spec(token, total) {
                         segments.push(Segment {
                         continuation_of: None,

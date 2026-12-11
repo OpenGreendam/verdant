@@ -132,6 +132,50 @@ pub(crate) fn allocate_reading(reading: &Pronunciation, resolved: &crate::phonem
     crate::phonemes::allocate_for_note_with_minimum(resolved, total, reading.phoneme_durations_permille.as_deref(), reading.mora_weights.as_deref(), minimum)
 }
 
+/// VEL changes only the first syllable's onset. Later syllables, lyric parts,
+/// mora budgets and codas retain their allocated durations. Native roles, not
+/// voicing (a nasal can be voiced), identify consonants and vowel nuclei.
+pub(crate) fn apply_reading_velocity(reading: &Pronunciation, resolved: &crate::phonemes::ResolvedPronunciation,
+    durations: &mut [f64], minimum: f64) -> Result<(), String> {
+    let Some(first) = resolved.phones.first() else { return Ok(()) };
+    let count = resolved.phones.iter().take_while(|phone|
+        phone.canonical.syllable_index == first.canonical.syllable_index).count();
+    let nuclei: Vec<bool> = resolved.phones[..count].iter().map(|phone| phone.native.role == "nucleus").collect();
+    apply_consonant_velocity(reading, &mut durations[..count], &nuclei, minimum)
+}
+
+/// Verdant's bounded duration policy, not a reconstruction of another engine:
+/// onset multiplier = 2^((64 - VEL) / 64), bounded by acoustic phone floors.
+/// Only the leading consonants change. Their duration is an anticipatory
+/// interval before the fixed vowel beat, never taken from this note's vowels.
+/// Explicit durations and the neutral value are exact bypasses.
+pub(crate) fn apply_consonant_velocity(reading: &Pronunciation, durations: &mut [f64], nuclei: &[bool], minimum: f64) -> Result<(), String> {
+    let velocity = reading.consonant_velocity.unwrap_or(64);
+    if velocity > 127 { return Err("VEL 字头速度须为 0–127".into()); }
+    if velocity == 64 || reading.phoneme_durations_permille.is_some() { return Ok(()); }
+    let Some(onset) = nuclei.iter().position(|&vowel| vowel).filter(|&index| index > 0) else { return Ok(()) };
+    if durations.len() != nuclei.len() || !minimum.is_finite() || minimum <= 0.0
+        || durations.iter().any(|d| !d.is_finite() || *d < minimum - crate::adapter::DURATION_ROUNDOFF_SECONDS) {
+        return Err("VEL 需要有效的音素时长预算".into());
+    }
+    let factor = ((64.0 - f64::from(velocity)) / 64.0).exp2();
+    for duration in &mut durations[..onset] {
+        *duration = (*duration * factor).max(minimum);
+    }
+    Ok(())
+}
+
+/// Shared by the legacy pinyin renderer and the phoneme inspector.
+pub(crate) fn pinyin_durations(reading: &Pronunciation, token: &crate::pinyin::PinyinToken,
+    total: f64, minimum: f64) -> Result<Vec<f64>, String> {
+    if token.initial.is_empty() { return Ok(vec![total]); }
+    let initial = reading.phoneme_durations_permille.as_deref().and_then(|weights| weights.first())
+        .map_or_else(|| crate::pinyin::bounded_initial_seconds(token, total, minimum), |&weight| total * f64::from(weight) / 1000.0);
+    let mut durations = vec![initial, total - initial];
+    apply_consonant_velocity(reading, &mut durations, &[false, true], minimum)?;
+    Ok(durations)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ReadingShape {
     pub nucleus: Option<usize>,
@@ -149,6 +193,9 @@ impl ReadingError {
 }
 
 pub(crate) fn pronunciation_shape(reading: &Pronunciation) -> Result<ReadingShape, ReadingError> {
+    if reading.consonant_velocity.is_some_and(|value| value > 127) {
+        return Err(ReadingError::new("E_PHONEME_TIMING", "VEL 字头速度须为 0–127"));
+    }
     if reading.source == PronunciationSource::Unset {
         return Err(ReadingError::new("E_PRONUNCIATION_UNSET", "读音尚未确认；请选择一个读音并记录来源"));
     }

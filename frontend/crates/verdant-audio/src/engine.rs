@@ -230,7 +230,7 @@ impl Processor for DelayPad {
 pub type Chain = Vec<Box<dyn Processor>>;
 
 fn process_chain<'k>(chain: &mut Chain, schedules: &[Option<crate::automation_clock::NativePluginSchedule>],
-    position: u64, left: &mut [f32], right: &mut [f32], events: &mut [(u32, u32, f64)],
+    position: u64, freeze_clock: bool, left: &mut [f32], right: &mut [f32], events: &mut [(u32, u32, f64)],
     key: &dyn Fn(usize) -> Option<(&'k [f32], &'k [f32])>) -> bool
 {
     for (index, processor) in chain.iter_mut().enumerate() {
@@ -241,7 +241,8 @@ fn process_chain<'k>(chain: &mut Chain, schedules: &[Option<crate::automation_cl
             let mut offset = 0;
             while offset < left.len() {
                 let end = (offset + 256).min(left.len());
-                let Ok(count) = schedule.write_events(position + offset as u64, end - offset, events) else { return false };
+                let (at, frames) = if freeze_clock { (position, 1) } else { (position + offset as u64, end - offset) };
+                let Ok(count) = schedule.write_events(at, frames, events) else { return false };
                 let ok = match keyed {
                     Some((kl, kr)) => processor.process_keyed(&mut left[offset..end], &mut right[offset..end], (&kl[offset..end], &kr[offset..end]), &events[..count]),
                     None => processor.process_automated(&mut left[offset..end], &mut right[offset..end], &events[..count]),
@@ -309,6 +310,8 @@ impl Default for ChannelCtl {
 /// Lock-free state shared between control and callback.
 pub struct Shared {
     pub position: AtomicU64,
+    preroll_remaining: AtomicU64,
+    preroll_completed: AtomicBool,
     // Kind and revision are published together. Explicit pause and automatic
     // EOF differ: the latter must drain already prepared resampler frames.
     transport_intent: AtomicU64,
@@ -339,6 +342,8 @@ impl Shared {
     pub fn new(sample_rate: u32) -> Arc<Self> {
         Arc::new(Shared {
             position: AtomicU64::new(0),
+            preroll_remaining: AtomicU64::new(0),
+            preroll_completed: AtomicBool::new(false),
             transport_intent: AtomicU64::new(INTENT_STOPPED),
             stop: AtomicBool::new(false),
             seek: AtomicU64::new(NO_SEEK),
@@ -511,7 +516,16 @@ pub struct Control {
 
 struct MonitorSwap{revision:u64,track:usize,source:Option<Box<dyn Processor>>,retain:bool}
 
-struct Overlay{samples:Arc<[f32]>,block_transport:bool}
+struct Overlay {
+    samples: Arc<[f32]>,
+    sample_start: usize,
+    frames: usize,
+    block_transport: bool,
+    /// Negative-score source audio, right-aligned with the entry boundary.
+    /// This goes through the live mixer and insert chains, unlike click PCM.
+    timeline: Option<Timeline>,
+    timeline_revision: Option<u64>,
+}
 
 pub fn channel(sample_rate: u32, max_block: usize) -> (Control, RtState) {
     let shared = Shared::new(sample_rate);
@@ -602,9 +616,39 @@ impl Control {
     }
     pub fn audition(&mut self,samples:Arc<[f32]>)->bool{self.queue_overlay(samples,false)}
     pub fn play_with_count_in(&mut self,samples:Arc<[f32]>)->bool{if !self.queue_overlay(samples,true){return false;}self.play();true}
+    /// Play source audio before score zero while the public transport remains
+    /// at zero. Count-in and consonants end at the same entry boundary.
+    pub fn play_with_preroll(&mut self, mut timeline: Timeline, count_in: Option<Arc<[f32]>>) -> bool {
+        self.maintain();
+        let samples = count_in.unwrap_or_else(|| Arc::from([]));
+        let Ok(source_frames) = usize::try_from(timeline.length) else { return false };
+        let frames = source_frames.max(samples.len());
+        if frames == 0 { self.play(); return true; }
+        if self.overlay_out.is_full() || samples.iter().any(|s| !s.is_finite()) { return false; }
+        if source_frames > 0 {
+            if timeline.sample_rate != self.shared.sample_rate.load(Ordering::Acquire) as u32
+                || timeline.clips.iter().any(|c| c.samples.iter().any(|s| !s.is_finite()))
+                || timeline.stereo_clips.iter().any(|c| c.samples.iter().any(|s| !s.is_finite())) { return false; }
+            let padding = (frames - source_frames) as u64;
+            for clip in &mut timeline.clips { let Some(start) = clip.start.checked_add(padding) else { return false }; clip.start = start; }
+            for clip in &mut timeline.stereo_clips { let Some(start) = clip.start.checked_add(padding) else { return false }; clip.start = start; }
+            timeline.length = frames as u64;
+        }
+        let overlay = Overlay { sample_start: frames - samples.len(), samples, frames, block_transport: true,
+            timeline: (source_frames > 0).then_some(timeline), timeline_revision: (source_frames > 0).then_some(self.timeline_revision) };
+        if self.overlay_out.push(Box::new(overlay)).is_err() { return false; }
+        self.shared.preroll_remaining.store(frames as u64, Ordering::Release);
+        if source_frames > 0 { self.shared.preroll_completed.store(false, Ordering::Release); }
+        self.play(); true
+    }
+    pub fn preroll_remaining_frames(&self) -> u64 { self.shared.preroll_remaining.load(Ordering::Acquire) }
+    /// Distinguishes a paused, fully emitted prefix from a fresh seek to zero.
+    pub fn preroll_completed(&self) -> bool { self.shared.preroll_completed.load(Ordering::Acquire) }
     fn queue_overlay(&mut self,samples:Arc<[f32]>,block_transport:bool)->bool{
         self.maintain();if samples.is_empty()||samples.iter().any(|s|!s.is_finite())||self.overlay_out.is_full(){return false;}
-        self.overlay_out.push(Box::new(Overlay{samples,block_transport})).is_ok()
+        let frames=samples.len();
+        if self.overlay_out.push(Box::new(Overlay{frames,samples,sample_start:0,block_transport,timeline:None,timeline_revision:None})).is_err(){return false;}
+        self.shared.preroll_remaining.store(if block_transport{frames as u64}else{0},Ordering::Release);true
     }
     pub fn pause(&self) {
         self.shared.request_transport(INTENT_PAUSED);
@@ -613,11 +657,15 @@ impl Control {
     /// A later seek may choose a different stopped position; an earlier,
     /// unconsumed seek must not undo this return.
     pub fn stop(&self) {
+        self.shared.preroll_remaining.store(0, Ordering::Release);
+        self.shared.preroll_completed.store(false, Ordering::Release);
         self.shared.seek.store(NO_SEEK, Ordering::Release);
         self.shared.request_transport(INTENT_STOPPED);
         self.shared.stop.store(true, Ordering::Release);
     }
     pub fn seek(&self, frame: u64) {
+        self.shared.preroll_remaining.store(0, Ordering::Release);
+        self.shared.preroll_completed.store(false, Ordering::Release);
         let was_playing = self.shared.transport_intent.load(Ordering::Acquire) & INTENT_MASK == INTENT_PLAYING;
         self.shared.seek.store(frame, Ordering::Release);
         let _ = self.shared.transport_intent.fetch_update(Ordering::AcqRel, Ordering::Acquire, |previous| {
@@ -683,6 +731,7 @@ impl Control {
     /// was built against. A stale background result cannot unblock a new one.
     pub fn set_timeline_for_callback_budget(&mut self,t:Timeline,callback_budget:u64)->u64{
         self.timeline_revision += 1;
+        self.shared.preroll_completed.store(false, Ordering::Release);
         let start = t.loop_range.filter(|(start, end)| start < end).map_or(0, |(start, _)| start);
         self.shared.return_position.store(start, Ordering::Release);
         let keys = t.sidechains.iter().filter(|r| (r.source as usize) < MAX_TRACKS && (r.track as usize) <= MASTER_BUS && r.source != r.track)
@@ -865,6 +914,7 @@ impl RtState {
             }
             shared.swaps.fetch_add(1, Ordering::Relaxed);
             shared.timeline_revision.store(revision, Ordering::Release);
+            shared.preroll_completed.store(false, Ordering::Release);
         }
         while !self.chain_retire.is_full() {
             let Ok(mut command) = self.chain_in.pop() else { break };
@@ -903,8 +953,14 @@ impl RtState {
         }
         self.transport_intent = shared.transport_intent.load(Ordering::Acquire);
         self.playing = self.transport_intent & INTENT_MASK == INTENT_PLAYING;
-        if (stopped||seek!=NO_SEEK)&&!self.overlay_retire.is_full(){if let Some(old)=self.overlay.take(){let _=self.overlay_retire.push(old);}}
-        while !self.overlay_retire.is_full(){let Ok(next)=self.overlay_in.pop()else{break;};if let Some(old)=self.overlay.replace(next){let _=self.overlay_retire.push(old);}self.overlay_position=0;}
+        let current_revision=self.current.as_ref().map(|timeline|timeline.revision);
+        if stopped||seek!=NO_SEEK{shared.preroll_completed.store(false,Ordering::Release);}
+        let stale_preroll=self.overlay.as_ref().is_some_and(|overlay|overlay.timeline_revision.is_some_and(|revision|Some(revision)!=current_revision));
+        if (stopped||seek!=NO_SEEK||stale_preroll)&&!self.overlay_retire.is_full(){if let Some(old)=self.overlay.take(){let _=self.overlay_retire.push(old);}}
+        while !self.overlay_retire.is_full(){let Ok(next)=self.overlay_in.pop()else{break;};
+            if next.timeline_revision.is_some_and(|revision|Some(revision)!=current_revision){let _=self.overlay_retire.push(next);continue;}
+            if let Some(old)=self.overlay.replace(next){let _=self.overlay_retire.push(old);}self.overlay_position=0;
+        }
         stopped || seek != NO_SEEK
     }
 
@@ -971,11 +1027,11 @@ impl RtState {
         else if self.playing{
             let mut written=0;
             while written<frames&&self.playing{
-                if let Some(overlay)=self.overlay.as_ref().filter(|o|o.block_transport&&self.overlay_position<o.samples.len()){
-                    let count=(frames-written).min(overlay.samples.len()-self.overlay_position);
+                if let Some(overlay)=self.overlay.as_ref().filter(|o|o.block_transport&&self.overlay_position<o.frames){
+                    let count=(frames-written).min(overlay.frames-self.overlay_position);
                     let start=self.overlay_position;
-                    let _=self.render_span(&mut out[written*channels..(written+count)*channels],channels,false);
-                    if let Some(overlay)=self.overlay.as_ref(){for(i,frame)in out[written*channels..(written+count)*channels].chunks_exact_mut(channels).enumerate(){let value=overlay.samples[start+i];frame[0]+=value;if channels>1{frame[1]+=value;}}}
+                    if !self.render_span(&mut out[written*channels..(written+count)*channels],channels,false){self.playing=false;break;}
+                    if let Some(overlay)=self.overlay.as_ref(){for(i,frame)in out[written*channels..(written+count)*channels].chunks_exact_mut(channels).enumerate(){if let Some(index)=(start+i).checked_sub(overlay.sample_start){if let Some(&value)=overlay.samples.get(index){frame[0]+=value;if channels>1{frame[1]+=value;}}}}}
                     self.overlay_position+=count;written+=count;continue;
                 }
                 let length=self.current.as_ref().map_or(0,|t|t.length);
@@ -997,9 +1053,14 @@ impl RtState {
         if let Some(overlay)=self.overlay.as_ref().filter(|o|!o.block_transport){
             let count=frames.min(overlay.samples.len().saturating_sub(self.overlay_position));for(i,frame)in out.chunks_exact_mut(channels).take(count).enumerate(){let value=overlay.samples[self.overlay_position+i];frame[0]=soft_clip(frame[0]+value);if channels>1{frame[1]=soft_clip(frame[1]+value);}}self.overlay_position+=count;
         }
-        if self.overlay.as_ref().is_some_and(|o|self.overlay_position>=o.samples.len())&&!self.overlay_retire.is_full(){if let Some(old)=self.overlay.take(){let _=self.overlay_retire.push(old);}}
+        if self.overlay.as_ref().is_some_and(|o|o.timeline.is_some()&&self.overlay_position>=o.frames)
+            &&self.shared.seek.load(Ordering::Acquire)==NO_SEEK&&!self.shared.stop.load(Ordering::Acquire){
+            self.shared.preroll_completed.store(true,Ordering::Release);
+        }
+        if self.overlay.as_ref().is_some_and(|o|self.overlay_position>=o.frames)&&!self.overlay_retire.is_full(){if let Some(old)=self.overlay.take(){let _=self.overlay_retire.push(old);}}
         if !self.retire.is_full()&&(matches!(&self.fading,Some((_,0)))||(!self.playing&&self.fading.is_some())){if let Some((old,_))=self.fading.take(){let _=self.retire.push(old);}}
         self.shared.position.store(self.pos,Ordering::Release);
+        self.shared.preroll_remaining.store(self.overlay.as_ref().filter(|overlay|overlay.block_transport).map_or(0,|overlay|overlay.frames.saturating_sub(self.overlay_position)as u64),Ordering::Release);
         let state=if self.playing{Transport::Playing}else if self.transport_intent&INTENT_MASK==INTENT_STOPPED{Transport::Stopped}else{Transport::Paused};
         if self.shared.transport()!=Transport::DeviceError{self.shared.state.store(state as u8,Ordering::Release);}
         self.shared.callbacks.fetch_add(1,Ordering::Relaxed);self.shared.max_callback_ns.fetch_max(started.elapsed().as_nanos()as u64,Ordering::Relaxed);
@@ -1011,11 +1072,13 @@ impl RtState {
     }
     fn render_span(&mut self,out:&mut[f32],channels:usize,include_material:bool)->bool{
         let frames=out.len()/channels;let pos=self.pos;
+        let preroll=self.overlay.as_ref().filter(|overlay|!include_material&&overlay.block_transport&&self.overlay_position<overlay.frames).and_then(|overlay|overlay.timeline.as_ref());
+        let freeze_clock=preroll.is_some();
         let(ml,mr)=(&mut self.mix_l[..frames],&mut self.mix_r[..frames]);ml.fill(0.);mr.fill(0.);
         let fading=self.fading.as_ref().filter(|(old,remaining)|include_material&&*remaining>0&&self.current.as_ref().is_some_and(|current|old.callback_budget==current.callback_budget));
         let monitor_track=self.monitor.as_ref().filter(|m|m.source.is_some()).map(|m|m.track);
         let used=if include_material{self.current.as_ref().map_or(0,|t|t.used_tracks()).max(fading.map_or(0,|(old,_)|old.used_tracks()))}else{0};
-        let used=used.max(monitor_track.map_or(0,|t|t+1)).min(MAX_TRACKS);
+        let used=used.max(preroll.map_or(0,Timeline::used_tracks)).max(monitor_track.map_or(0,|t|t+1)).min(MAX_TRACKS);
         let any_solo=self.shared.channels.iter().any(|c|c.solo.load(Ordering::Relaxed));
         // Pass 1: every track's source material, so sidechain keys can read
         // any track's pre-insert signal regardless of track order.
@@ -1023,6 +1086,7 @@ impl RtState {
         for ti in 0..used{
             let(bl,br)=(&mut self.bus_l[ti][..frames],&mut self.bus_r[ti][..frames]);bl.fill(0.);br.fill(0.);
             material[ti]=include_material&&self.current.as_ref().is_some_and(|t|t.mix_stereo(ti as u16,pos,bl,br));
+            if let Some(preroll)=preroll{material[ti]|=preroll.mix_stereo(ti as u16,self.overlay_position as u64,bl,br);}
             if monitor_track==Some(ti){
                 for i in 0..frames {bl[i]+=self.monitor_l[self.monitor_offset+i];br[i]+=self.monitor_r[self.monitor_offset+i];}material[ti]=true;
             }
@@ -1042,13 +1106,14 @@ impl RtState {
                 let schedules=self.current.as_ref().and_then(|t|t.native_automation.get(ti)).map(Vec::as_slice).unwrap_or(&[]);
                 let keys=self.current.as_ref().map(|t|t.keys.as_slice()).unwrap_or(&[]);
                 let key=|processor:usize|keys.iter().find(|k|k.route.track as usize==ti&&k.route.processor as usize==processor).map(|k|(&k.out_l[..frames],&k.out_r[..frames]));
-                if !process_chain(&mut chain.chain,schedules,pos,bl,br,&mut self.parameter_events,&key){self.shared.automation_fault.store(true,Ordering::Release);return false;}
+                if !process_chain(&mut chain.chain,schedules,pos,freeze_clock,bl,br,&mut self.parameter_events,&key){self.shared.automation_fault.store(true,Ordering::Release);return false;}
             }
             let audible=!ctl.mute.load(Ordering::Relaxed)&&(!any_solo||ctl.solo.load(Ordering::Relaxed));
             let gain=f32::from_bits(ctl.gain.load(Ordering::Relaxed));let pan=f32::from_bits(ctl.pan.load(Ordering::Relaxed));
-            if let Some(automation)=self.current.as_ref().and_then(|t|t.automation.tracks.get(ti)){
+            let automation=self.current.as_ref().and_then(|t|t.automation.tracks.get(ti));
+            if let Some(automation)=automation.filter(|_|!freeze_clock){
                 for(i,(gl,gr))in automation.gains(pos,frames,gain,pan).enumerate(){let(gl,gr)=if audible{(gl,gr)}else{(0.,0.)};bl[i]*=gl;br[i]*=gr;ml[i]+=bl[i];mr[i]+=br[i];}
-            }else{let(gl,gr)=if audible{crate::automation_clock::balance_gains(gain,pan)}else{(0.,0.)};for i in 0..frames{bl[i]*=gl;br[i]*=gr;ml[i]+=bl[i];mr[i]+=br[i];}}
+            }else{let(gl,gr)=if audible{automation.map_or_else(||crate::automation_clock::balance_gains(gain,pan),|a|a.gains_at(pos,gain,pan))}else{(0.,0.)};for i in 0..frames{bl[i]*=gl;br[i]*=gr;ml[i]+=bl[i];mr[i]+=br[i];}}
             ctl.peak_l.fetch_max(peak(bl).to_bits(),Ordering::Relaxed);ctl.peak_r.fetch_max(peak(br).to_bits(),Ordering::Relaxed);
         }
         if include_material{if let Some(clicks)=self.current.as_ref().and_then(|t|t.metronome.as_ref()){clicks.mix(pos,ml,mr);}}
@@ -1056,12 +1121,15 @@ impl RtState {
             let schedules=self.current.as_ref().map(|t|t.master_native_automation.as_slice()).unwrap_or(&[]);
             let keys=self.current.as_ref().map(|t|t.keys.as_slice()).unwrap_or(&[]);
             let key=|processor:usize|keys.iter().find(|k|k.route.track as usize==MASTER_BUS&&k.route.processor as usize==processor).map(|k|(&k.out_l[..frames],&k.out_r[..frames]));
-            if !process_chain(&mut chain.chain,schedules,pos,ml,mr,&mut self.parameter_events,&key){self.shared.automation_fault.store(true,Ordering::Release);return false;}
+            if !process_chain(&mut chain.chain,schedules,pos,freeze_clock,ml,mr,&mut self.parameter_events,&key){self.shared.automation_fault.store(true,Ordering::Release);return false;}
         }
         let master_muted=self.shared.master.mute.load(Ordering::Relaxed);
         let gain=f32::from_bits(self.shared.master.gain.load(Ordering::Relaxed));let pan=f32::from_bits(self.shared.master.pan.load(Ordering::Relaxed));
         if master_muted{ml.fill(0.);mr.fill(0.);}
-        else if let Some(timeline)=&self.current{for(i,(gl,gr))in timeline.automation.master.gains(pos,frames,gain,pan).enumerate(){ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
+        else if let Some(timeline)=&self.current{
+            if freeze_clock{let(gl,gr)=timeline.automation.master.gains_at(pos,gain,pan);for i in 0..frames{ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
+            else{for(i,(gl,gr))in timeline.automation.master.gains(pos,frames,gain,pan).enumerate(){ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
+        }
         else{let(gl,gr)=crate::automation_clock::balance_gains(gain,pan);for i in 0..frames{ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
         self.shared.master.peak_l.fetch_max(peak(ml).to_bits(),Ordering::Relaxed);self.shared.master.peak_r.fetch_max(peak(mr).to_bits(),Ordering::Relaxed);
         for(i,frame)in out.chunks_exact_mut(channels).enumerate(){if channels==1{frame[0]=0.5*(ml[i]+mr[i]);}else{frame[0]=ml[i];frame[1]=mr[i];}}

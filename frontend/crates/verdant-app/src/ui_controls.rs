@@ -575,6 +575,7 @@ pub fn numeric_label_zh(id: Num) -> &'static str {
         Num::PhonemeInitialPercent => "初声占比",
         Num::PhonemeFinalPercent => "韵母占比",
         Num::PhonemePercent => "音素占比",
+        Num::ConsonantVelocity => "VEL · 字头速度",
     }
 }
 
@@ -708,6 +709,12 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
     config.double_action = "edit";
     config.tap_action = if matches!(id, Num::SnapGridTicks | Num::DefaultNoteTicks) { "activate" } else { "none" };
     config.preview_echo = true;
+    config.disabled = id == Num::ConsonantVelocity && match &arg {
+        Arg::Note(note) => ed.active_track().and_then(|track| ed.index.note(track, note))
+            .is_none_or(|note| ed.consonant_velocity_disabled_reason(note).is_some()),
+        _ => true,
+    };
+    let disabled = config.disabled;
     let scalar = scalar(entity, key.clone(), config,
         |_, _, initial| Sample { value: initial, fine: initial, jump: false },
         move |display, actions, _, cx| {
@@ -716,6 +723,7 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
             let stepper = |direction: f64, symbol: &'static str| {
                 let actions = actions.clone();
                 action(symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
+                    .disabled(disabled)
                     .w(px(if compact { 24.0 } else { 30.0 })).h_full().flex_none()
                     .flex().items_center().justify_center().border_l_1().border_color(th.shade)
                     .text_color(th.text).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
@@ -731,7 +739,8 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
                 .overflow_hidden()
                 .child(div().h_full().px(px(if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
-                    .when(compact, |d| d.justify_center()).text_sm().text_color(th.text).child(text))
+                    .when(compact, |d| d.justify_center()).text_sm()
+                    .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
                 .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).into_any_element()
         },
         move |ed, event, window, cx| {

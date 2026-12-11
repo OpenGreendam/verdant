@@ -93,6 +93,9 @@ pub fn interpolate<P>(points: &[P], tick: f64, default: f64, mode: Interpolation
 }
 
 pub fn validate_note(note: &Note) -> Result<(), String> {
+    if note.pronunciation.consonant_velocity.is_some_and(|value| value > 127) {
+        return Err("consonant_velocity must be in 0..=127".into());
+    }
     for key in ["muted", "continuation"] {
         if note.unknown.get(key).is_some_and(|v| !v.is_boolean()) { return Err(format!("{key} must be a boolean")); }
     }

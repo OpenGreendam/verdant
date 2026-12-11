@@ -89,8 +89,23 @@ places the chosen sensitivity at the part start, converts the pitch points at
 destination ticks, and reports bend quantization. BRE, BRI, CLE, GEN, POR, OPE
 and GWL remain editable integer lanes from 0 through 127. Compatible exports
 with extension retention preserve original controllers for unchanged lanes,
-including events outside notes. Per-note integer velocity is preserved. Accent
-and part-level velocity or accent controllers remain source fields in the report.
+including events outside notes. VSQX/VPR per-note VEL maps to
+`pronunciation.consonant_velocity` (0–127, neutral 64), which controls consonant
+timing. MIDI note force remains independently stored as `midi_velocity`; neither
+field is numerically relabelled as the other. Unedited normalized VPR velocity
+retains its original fractional value on compatible exports; an edited VEL
+exports the authored integer. Accent and part-level velocity or accent
+controllers remain source fields in the report.
+
+Older native projects may contain a VOCALOID VEL stored as `midi_velocity`.
+Only a note with retained VSQX/VPR source metadata receives that legacy
+compatibility treatment during interchange: the value roundtrips as VEL and
+does not become MIDI note force. Loading such a project does not activate VEL
+or change its existing synthesis. Reimport the source VSQX/VPR, or explicitly
+set `pronunciation.consonant_velocity`, to enable the new timing control.
+Legacy values without source metadata remain ambiguous and are not guessed.
+Exports to MIDI, SVP, UFDATA, UST and USTX report singing VEL as unsupported;
+UTAU sample stretching has no admitted numerical equivalence to this control.
 
 Except for UFDATA's explicitly reported fixed-480-PPQ quantization, ordinary note
 onsets, lengths, map positions and controller ticks that change resolution must

@@ -92,6 +92,8 @@ SOFTWARE.
 
 ## 受乐谱约束的状态时长分配：研究引用
 
+VEL 字头速度的参数含义参考 Yamaha 的 [VOCALOID7 Reference Manual](https://rsc-net.vocaloid.com/assets/pdf_files/cc/VOCALOID7_Reference_Manual_ENG.pdf)，第 39、49 页：调节起始辅音的长度，数值越大越短，元音起始时不调整。Verdant 的 `2^((64 - VEL) / 64)`、音素下限、手工时长优先与元音对拍衔接为独立工程实现；没有复制其代码，也不声称还原原厂时长曲线或音色。
+
 Native 0.4.0 的整数 Gaussian 时长分配为本项目新实现；数学依据引用 Keijiro Saino、Heiga Zen、Yoshihiko Nankaku、Akinobu Lee、Keiichi Tokuda，**An HMM-based Singing Voice Synthesis System**，Interspeech 2006，§2.3，[论文](https://www.isca-archive.org/interspeech_2006/saino06_interspeech.pdf)，DOI [10.21437/Interspeech.2006-584](https://doi.org/10.21437/Interspeech.2006-584)。本项目在固定乐谱边界下最小化状态时长的 Gaussian 负对数似然，没有复制论文代码、训练其 time-lag 模型或声称恢复原商业引擎的时长语义。
 
 声码器、带宽扩展及歌唱对齐的进一步研究归属与采用范围见根目录 `SYNTHESIS-FIDELITY.md`：SiFi-GAN、AP-BWE、LSE/Vocos2D、DiTSinger 等均保留作者来源链接；仅调研的方案不标为已集成能力。

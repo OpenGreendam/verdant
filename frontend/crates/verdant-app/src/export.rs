@@ -92,7 +92,7 @@ impl Editor {
             let _ = this.update(cx, |ed, cx| {
                 ed.export_busy = false;
                 match result {
-                    Ok(output) => ed.notice(format!("已导出 {revision} · {:.2} 秒 · {}", output.frames as f64 / rate as f64, path.display())),
+                    Ok(output) => ed.notice(format!("已导出 {revision} · {:.2} 秒 · 工程零拍位于文件第 {} 帧（{:.3} 秒） · {}", output.frames as f64 / rate as f64, output.score_zero_frame, output.score_zero_frame as f64 / rate as f64, path.display())),
                     Err(error) => ed.notice(format!("离线导出失败：{error}")),
                 }
                 cx.notify();

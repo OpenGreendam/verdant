@@ -53,15 +53,23 @@ impl PhraseSource {
 pub struct MediaPreparation<'a> { pub cache:&'a mut WaveformCache,pub previews:&'a mut HashMap<String,Arc<WaveformPreview>> }
 pub struct PreparedTimeline {
     pub timeline:Timeline,pub phrase_pcm:PhrasePcmCache,pub phrase_count:usize,pub media_count:usize,
+    /// Audio before score zero, kept on its own nonnegative sample clock.
+    /// `length` is the number of frames before score zero in a full render.
+    /// Clips retain their track ownership so pre-roll uses the ordinary mixer
+    /// and insert chains. The main timeline still starts exactly at score zero.
+    pub preroll:Timeline,
     /// Instrument tracks that rendered at least one note.
     pub instrument_count:usize,
 }
 pub fn prepare_timeline(project:&Project,sources:&[PhraseSource],policy:AssetPolicy,rate:u32,mut cache:PhrasePcmCache,media:Option<&mut MediaPreparation>)->Result<PreparedTimeline,String>{
+    if rate==0{return Err("渲染采样率必须大于零".into());}
     let tempo=TempoMap::new(&project.tempo_map,project.ppq).map_err(|e|e.to_string())?;
+    let starts=sources.iter().map(|source|signed_sample_at(source.start_seconds,rate)).collect::<Result<Vec<_>,_>>()?;
+    let preroll_frames=starts.iter().copied().min().unwrap_or(0).min(0).unsigned_abs();
+    let mut prefix_clips=Vec::new();
     let mut clips=Vec::with_capacity(sources.len());
-    for source in sources {
+    for (source,start) in sources.iter().zip(starts) {
         let index=project.tracks.iter().position(|t|t.id==source.track).ok_or("渲染结果所属轨道已不存在")?;
-        if !source.start_seconds.is_finite()||source.start_seconds<0.{return Err("渲染结果位置无效".into());}
         let key = source.pcm_key(rate);
         let cached = key.as_ref().and_then(|key| cache.0.get(key))
             .filter(|pcm| Arc::ptr_eq(&pcm.original, &source.audio.samples));
@@ -76,9 +84,20 @@ pub fn prepare_timeline(project:&Project,sources:&[PhraseSource],policy:AssetPol
             }
             prepared
         };
-        clips.push(Clip{start:(source.start_seconds*rate as f64).round()as u64,samples,gain:0.9,track:index as u16});
+        if start<0 {
+            let negative_frames=start.unsigned_abs();
+            let prefix=usize::try_from(negative_frames.min(samples.len()as u64)).map_err(|_|"渲染预滚长度溢出")?;
+            if prefix>0 {
+                prefix_clips.push(Clip{start:preroll_frames-negative_frames,samples:Arc::from(&samples[..prefix]),gain:0.9,track:index as u16});
+            }
+            if prefix<samples.len() {
+                clips.push(Clip{start:0,samples:Arc::from(&samples[prefix..]),gain:0.9,track:index as u16});
+            }
+        } else {
+            clips.push(Clip{start:start as u64,samples,gain:0.9,track:index as u16});
+        }
     }
-    let phrase_count=clips.len();let importer=MediaImporter::new(policy,ImportLimits::default());
+    let phrase_count=sources.len();let importer=MediaImporter::new(policy,ImportLimits::default());
     let prepared_media=match media{
         Some(preparation)=>importer.prepare_project_clips_with(project,&tempo,rate,|clip,audio|{
             let frames=audio.frames();let start=clip.source_offset_frames.min(frames);let end=clip.source_offset_frames.saturating_add(clip.duration_frames).min(frames);
@@ -95,7 +114,19 @@ pub fn prepare_timeline(project:&Project,sources:&[PhraseSource],policy:AssetPol
     }
     for clip in prepared_media{if clip.channels==1{clips.push(Clip{start:clip.start,samples:clip.samples,gain:clip.gain,track:clip.track});}else{stereo.push(StereoClip{start:clip.start,samples:clip.samples,gain:clip.gain,pan:clip.pan,track:clip.track});}}
     let mut timeline=Timeline::with_stereo(rate,clips,stereo);timeline.automation=verdant_backend::automation_plan::compile_automation(project,rate).map_err(|e|e.to_string())?;
-    Ok(PreparedTimeline{timeline,phrase_pcm:cache,phrase_count,media_count,instrument_count})
+    let mut preroll=Timeline::new(rate,prefix_clips);preroll.length=preroll_frames;preroll.automation=timeline.automation.clone();
+    Ok(PreparedTimeline{timeline,preroll,phrase_pcm:cache,phrase_count,media_count,instrument_count})
+}
+
+/// Use one signed, absolute boundary quantizer for placement and retiming.
+/// Casting a negative float directly to an unsigned clip position would move
+/// its consonants and vowel later instead of preserving the score-zero cut.
+fn signed_sample_at(seconds:f64,rate:u32)->Result<i64,String>{
+    let sample=(seconds*rate as f64).round();
+    if rate==0||!sample.is_finite()||sample<i64::MIN as f64||sample>=i64::MAX as f64 {
+        return Err("渲染结果位置无效或超出采样时钟范围".into());
+    }
+    Ok(sample as i64)
 }
 
 pub fn master_insert_specs(project:&Project)->Vec<verdant_plugins::InsertSpec>{
@@ -486,9 +517,61 @@ fn realtime_sidechains(project:&Project,bindings:&NativeBindings)->Vec<verdant_a
     routes
 }
 
-/// Prepare verified phrase PCM for playback and offline export. Apply the
-/// current score's DYN envelope once on the verified render-to-score time map,
-/// always from the original PCM.
+/// Materialize the verified phone boundaries on the output sample clock. The
+/// worker's acoustic clock is coarser (normally 5 ms); changing only its trace
+/// would leave the audible nucleus and phrase endpoint on that coarse grid.
+/// Every interval is resampled once, combining rate conversion and correction
+/// to the author's clock. Zero-frame acoustic gaps regain their score silence.
+/// Absolute rounding prevents a separately rounded phrase start and duration
+/// from putting a shared note boundary one sample on the wrong side.
+fn retime_phrase_pcm(audio:&VerifiedAudio,start_seconds:f64,sample_rate:u32)->Result<(Arc<[f32]>,verdant_backend::post::TimeMap),String>{
+    use verdant_backend::post::TimeMap;
+    let map=audio.time_map.as_ref().ok_or("phoneme-timed audio requires the verified render-to-score time map")?;
+    let map=TimeMap::new(map.render_seconds.clone(),map.authored_seconds.clone())?;
+    let origin=signed_sample_at(start_seconds,sample_rate)?;
+    let source_boundaries=map.render_seconds.iter().map(|&time|{
+        let frame=signed_sample_at(time,audio.sample_rate)?;
+        let frame=usize::try_from(frame).map_err(|_|"rendered time-map boundary is outside the PCM")?;
+        if frame>audio.samples.len(){return Err("rendered time-map boundary is outside the PCM".into());}
+        Ok(frame)
+    }).collect::<Result<Vec<_>,String>>()?;
+    let target_boundaries=map.authored_seconds.iter().map(|&time|{
+        let frame=signed_sample_at(start_seconds+time,sample_rate)?;
+        let relative=frame.checked_sub(origin).ok_or("authored time-map sample offset overflow")?;
+        usize::try_from(relative).map_err(|_|"authored time-map boundary is outside the output PCM".into())
+    }).collect::<Result<Vec<_>,String>>()?;
+    let output_frames=*target_boundaries.last().ok_or("empty authored time map")?;
+    if output_frames==0{return Err("phoneme-timed audio is shorter than one output frame".into());}
+    let output_map=TimeMap::new(target_boundaries.iter().map(|&frame|frame as f64/sample_rate as f64).collect(),map.authored_seconds)?;
+    if source_boundaries==target_boundaries&&output_frames==audio.samples.len(){
+        // Already materialized on the requested sample grid: no filtering,
+        // allocation or PCM change, including neutral VEL at native rate.
+        return Ok((audio.samples.clone(),output_map));
+    }
+    let mut pcm=Vec::new();pcm.try_reserve_exact(output_frames).map_err(|_|"phoneme-timed output PCM is too large")?;
+    for (input,output) in source_boundaries.windows(2).zip(target_boundaries.windows(2)) {
+        let count=output[1]-output[0];
+        if count==0{continue;}
+        let samples=&audio.samples[input[0]..input[1]];
+        if samples.is_empty(){pcm.resize(pcm.len()+count,0.);}
+        else if samples.len()==count{pcm.extend_from_slice(samples);}
+        else {
+            // Frame counts encode the exact ratio for the shared sinc
+            // converter; they are not a change of the device sample rate.
+            let from=u32::try_from(samples.len()).map_err(|_|"rendered phone interval is too large")?;
+            let to=u32::try_from(count).map_err(|_|"authored phone interval is too large")?;
+            let corrected=verdant_audio::resample(samples,from,to);
+            if corrected.len()!=count{return Err("phone time correction produced an unexpected frame count".into());}
+            pcm.extend(corrected);
+        }
+    }
+    Ok((pcm.into(),output_map))
+}
+
+/// Prepare verified phrase PCM for playback and offline export. Explicit
+/// phone timing first corrects the audio itself to the score sample clock;
+/// DYN then uses that corrected map exactly once. Untraced legacy artifacts
+/// retain their existing resampling and DYN arithmetic.
 pub fn prepare_phrase_pcm(
     audio: &VerifiedAudio,
     notes: &[&Note],
@@ -497,6 +580,14 @@ pub fn prepare_phrase_pcm(
     phoneme_timing: Option<&PhonemeTimingTrace>,
     sample_rate: u32,
 ) -> Result<Arc<[f32]>, String> {
+    if phoneme_timing.is_some() {
+        let (pcm,map)=retime_phrase_pcm(audio,start_seconds,sample_rate)?;
+        if let Some(mut gain)=verdant_backend::post::dyn_envelope_for_phrase(notes,tempo,start_seconds,sample_rate,pcm.len(),Some(&map),phoneme_timing)? {
+            for (gain,sample) in gain.iter_mut().zip(pcm.iter()){*gain*=sample;}
+            return Ok(gain.into());
+        }
+        return Ok(pcm);
+    }
     let resampled = (audio.sample_rate != sample_rate)
         .then(|| verdant_audio::resample(&audio.samples, audio.sample_rate, sample_rate));
     let pcm = resampled.as_deref().unwrap_or(&audio.samples);
@@ -577,6 +668,10 @@ pub fn channel_settings(header: &verdant_domain::model::TrackHeader, any_solo: b
 #[cfg(test)]
 #[path="project_audio_tempo_tests.rs"]
 mod tempo_tests;
+
+#[cfg(test)]
+#[path="project_audio_timing_tests.rs"]
+mod timing_tests;
 
 #[cfg(test)]
 mod tests{

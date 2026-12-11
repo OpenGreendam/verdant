@@ -2,8 +2,9 @@
 //!
 //! Existing phone allocation supplies consonant budgets, not recovered OTO.
 //! A consonant lead first consumes a rest, then available vowel time in the
-//! previous note. Any remaining consonants sound inside their own note. An
-//! event without a native nucleus occupies its original beat and duration.
+//! previous note. When a sequential score cannot preserve both vowel anchors,
+//! separate requests overlap on the timeline. Song-opening leads may start
+//! before zero. An event without a nucleus owns its original beat and duration.
 
 use std::sync::Arc;
 
@@ -16,9 +17,9 @@ use crate::wire::{Capabilities, ContinuousRuns, NativeScore, PhonemeTimingNote, 
 
 const EPSILON: f64 = 1e-10;
 
-/// The note-local allocation before optional vowel-anchor scheduling. The UI
-/// shows this separately from the materialized plan: neighboring consonants
-/// can trim a scheduled vowel without changing its authored allocation.
+/// The authored note-local allocation before VEL and vowel-anchor scheduling.
+/// The UI edits these permille budgets separately from materialized pre-roll;
+/// VEL never renormalizes this table or its vowel allocations.
 #[derive(Clone, Debug)]
 pub struct PhonemeBudget {
     pub labels: Vec<String>,
@@ -41,6 +42,9 @@ impl PhonemeBudget {
 /// canonical symbol can expand into several segments; never split by text.
 pub fn note_budget(note: &Note, tempo: &TempoMap, caps: &Capabilities, route: Route) -> Result<PhonemeBudget, String> {
     if note.is_continuation() { return Err("延音沿用前一音符的元音，没有独立音素边界".into()); }
+    let mut authored = note.clone();
+    authored.pronunciation.consonant_velocity = None;
+    let note = &authored;
     let total = tempo.seconds_at(note.end_tick() as f64) - tempo.seconds_at(note.start_tick as f64);
     let floor = minimum_segment_seconds(route, caps);
     if !total.is_finite() || total < floor - EPSILON {
@@ -49,17 +53,14 @@ pub fn note_budget(note: &Note, tempo: &TempoMap, caps: &Capabilities, route: Ro
     let explicit = note.pronunciation.phoneme_durations_permille.as_deref();
     let (labels, durations) = match note_support(note, caps).map_err(|d| d.message)? {
         NoteSupport::Phonemes(reading) => {
-            let durations = crate::phonemes::allocate_for_note_with_minimum(&reading, total, explicit,
-                note.pronunciation.mora_weights.as_deref(), floor)?;
+            let durations = crate::adapter::source_phone_durations(note, &reading, total, floor, false)?;
             let labels = reading.phones.iter().map(|phone|
                 format!("{} → {}", phone.canonical.symbol, phone.native_key)).collect();
             (labels, durations)
         }
         NoteSupport::Pinyin(token) if !token.initial.is_empty() => {
-            let initial = explicit.and_then(|w| w.first()).map_or_else(
-                || crate::pinyin::bounded_initial_seconds(&token, total, floor),
-                |&w| total * w as f64 / 1000.0);
-            (vec![token.initial, token.final_], vec![initial, total - initial])
+            let durations = crate::reading::pinyin_durations(&note.pronunciation, &token, total, floor)?;
+            (vec![token.initial, token.final_], durations)
         }
         NoteSupport::Pinyin(token) => (vec![token.final_], vec![total]),
         NoteSupport::VowelProxy { vowel } => (vec![vowel], vec![total]),
@@ -160,7 +161,6 @@ struct Scheduled<'a> {
     segments: Vec<Segment>,
     nuclei: Vec<bool>,
     nucleus: Option<usize>,
-    desired_prefix: f64,
     prefix: f64,
     start: f64,
     onset: f64,
@@ -169,22 +169,11 @@ struct Scheduled<'a> {
 }
 
 impl Scheduled<'_> {
-    fn place_after(&mut self, earliest: f64) {
-        let desired = self.onset - self.desired_prefix;
-        self.start = desired.max(earliest).clamp(0.0, self.onset);
-        // Preserve the original budget for an on-beat anchor, including
-        // arithmetic residue at an exactly shared native segment boundary.
-        self.prefix = if snap_seconds_bound(self.start, desired) == desired { self.desired_prefix }
-            else { (self.onset - self.start).clamp(0.0, self.desired_prefix) };
-    }
-
-    fn nucleus_delay(&self) -> f64 { self.desired_prefix - self.prefix }
-
     fn earliest_end(&self, floor: f64) -> f64 {
         let Some(first) = self.nucleus else { return self.nominal_end };
         let tail: f64 = self.segments[first..].iter().zip(&self.nuclei[first..])
             .map(|(s, &vowel)| if vowel { floor } else { s.duration_seconds }).sum();
-        (self.onset + self.nucleus_delay() + tail).min(self.nominal_end)
+        (self.onset + tail).min(self.nominal_end)
     }
 
     fn fit_vowels(&mut self, floor: f64) -> bool {
@@ -204,7 +193,7 @@ impl Scheduled<'_> {
                 fixed += segment.duration_seconds;
             }
         }
-        let target = self.end - self.onset - self.nucleus_delay() - fixed;
+        let target = self.end - self.onset - fixed;
         let minimum = f64::from(count) * floor;
         if target < minimum - EPSILON { return false; }
         let scale = target / total;
@@ -245,25 +234,13 @@ struct Group {
     within_limits: bool,
 }
 
-fn fit_request_span(notes: &mut [Scheduled<'_>], end: f64, max_phrase: f64, floor: f64) {
-    let first = &mut notes[0];
-    if snap_seconds_bound(end - first.start, max_phrase) <= max_phrase { return; }
-    first.place_after(end - max_phrase);
-    // Shortening the first lead can leave less room for the next one.
-    for index in 1..notes.len() {
-        let earliest = notes[index - 1].earliest_end(floor);
-        if earliest <= notes[index].start { break; }
-        notes[index].place_after(earliest);
-    }
-}
-
 fn diagnostic(note: &Note, code: &'static str, message: String, detail: String) -> Diagnostic {
     Diagnostic { code, severity: Severity::Error, note_id: Some(note.id.clone()), message, detail }
 }
 
-/// Transform only an explicitly opted-in plan. Legacy expansion remains the
-/// source of legal model paths and initial duration budgets; no worker ID is
-/// used to guess phonetic boundaries here.
+/// Transform a plan that uses explicit vowel timing or a typed VEL field.
+/// Legacy expansion supplies legal model paths and initial duration budgets;
+/// no worker ID is used to guess phonetic boundaries here.
 pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap, caps: &Capabilities, expression_point_limit: usize) {
     let floor = minimum_segment_seconds(plan.route, caps);
     let Some(template) = plan.phrases.first().cloned() else { return };
@@ -290,13 +267,13 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
             // barrier even when it is followed by one or more muted notes.
             let preceding = track.notes[..note_index].iter().rposition(|n| !n.is_muted());
             let previous = scheduled.last().filter(|n| Some(n.note_index) == preceding);
-            let earliest = previous.map_or_else(
-                || preceding.map_or(0.0, |i| tempo.seconds_at(track.notes[i].end_tick() as f64)),
-                |n| n.earliest_end(floor));
-            let mut event = Scheduled { note, note_index, follows_previous: previous.is_some(), segments, nuclei, nucleus, desired_prefix,
-                prefix: 0.0, start: onset, onset, nominal_end, end: nominal_end };
-            event.place_after(earliest);
-            scheduled.push(event);
+            let start = snap_seconds_bound(onset - desired_prefix, 0.0);
+            // A single native score is sequential. If the previous note has
+            // insufficient releasable tail, preserve its vowel and start a
+            // separate overlapping request instead of delaying this nucleus.
+            let follows_previous = previous.is_some_and(|n| start >= n.earliest_end(floor) - DURATION_ROUNDOFF_SECONDS);
+            scheduled.push(Scheduled { note, note_index, follows_previous, segments, nuclei, nucleus,
+                prefix: desired_prefix, start, onset, nominal_end, end: nominal_end });
         }
         assert_eq!(offset, phrase.score.segments.len());
     }
@@ -333,15 +310,13 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
         }
         units.push(Group { notes: index..index + 1, segments: note.segments.len(), within_limits: false });
     }
-    // An incoming lead can take an otherwise legal request past its duration
-    // ceiling. Work right to left so that only a successor within its limits
-    // can borrow a tail, and any excess lead returns to its own note.
+    // Work right to left so that only an admitted successor borrows a tail.
+    // A resource limit cannot shorten a lead or move a vowel off its beat.
     let segment_limit = continuity.map_or(MAX_SCORE_SEGMENTS, |c| c.max_segments);
     let mut next_within_limits = false;
     for unit in units.iter_mut().rev() {
         let last = unit.notes.end - 1;
         let end = if next_within_limits { scheduled_end(&scheduled, last) } else { scheduled[last].nominal_end };
-        fit_request_span(&mut scheduled[unit.notes.clone()], end, max_phrase, floor);
         unit.within_limits = unit.segments <= segment_limit
             && snap_seconds_bound(end - scheduled[unit.notes.start].start, max_phrase) <= max_phrase;
         next_within_limits = unit.within_limits;
@@ -378,7 +353,7 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
         if group.within_limits && end != scheduled[last_index].end {
             // An ordinary merged request may need its last source chain in
             // a separate job once the tail is restored. Keep chains intact.
-            if continuity.is_none() && snap_seconds_bound(end - scheduled[group.notes.start].onset, max_phrase) > max_phrase {
+            if continuity.is_none() && snap_seconds_bound(end - scheduled[group.notes.start].start, max_phrase) > max_phrase {
                 let split = (group.notes.start + 1..=last_index).rev().find(|&i| !scheduled[i].note.is_continuation());
                 if let Some(split) = split {
                     let tail = Group { notes: split..group.notes.end,
@@ -389,7 +364,6 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
                     group = tail;
                 }
             }
-            fit_request_span(&mut scheduled[group.notes.clone()], end, max_phrase, floor);
             for index in group.notes.start..last_index {
                 scheduled[index].end = scheduled_end(&scheduled, index);
             }
@@ -421,11 +395,10 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
                 plan.diagnostics.push(diagnostic(note.note, "E_PHONEME_TIMING_BUDGET",
                     format!("「{}」的时间区间无法容纳全部音素，每段须保留至少 {:.0} ms", note.note.lyric, floor * 1000.0),
                     format!("scheduled={:.12}..{:.12}; note_onset={:.12}", note.start, note.end, note.onset)));
-            } else if !constrained_nucleus_timing && (note.nucleus.is_none() || note.nucleus_delay() > 0.0) {
+            } else if !constrained_nucleus_timing && note.nucleus.is_none() {
                 feasible = false;
-                let reason = if note.nucleus.is_none() { "没有元音核" } else { "元音核须在拍点之后起音" };
                 plan.diagnostics.push(diagnostic(note.note, "E_PHONEME_TIMING_CAPABILITY",
-                    format!("「{}」{reason}；请选择支持此类音符的新版合成后端", note.note.lyric),
+                    format!("「{}」没有元音核；请选择支持此类音符的新版合成后端", note.note.lyric),
                     "This acoustic group requires native_score.phoneme_timing.constrained_nucleus_timing".into()));
             }
         }
@@ -463,7 +436,7 @@ pub(crate) fn anchor_plan(plan: &mut PhrasePlan, track: &Track, tempo: &TempoMap
                 note_end_seconds: note.nominal_end - phrase.start_seconds,
                 first_segment_index: offset,
                 nucleus_segment_index: note.nucleus.map(|n| offset + n),
-                nucleus_delay_seconds: note.nucleus_delay(),
+                nucleus_delay_seconds: 0.0,
                 end_segment_index: offset + note.segments.len(),
                 prefix_seconds: note.prefix,
                 tail_trim_seconds: (note.nominal_end-note.end).max(0.0),

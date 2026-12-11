@@ -214,7 +214,7 @@ pub(crate) fn export(project: &Project, options: &ExportOptions, report: &mut Ex
                 let phoneset=meta.get("reference").and_then(|v|v.get("database")).and_then(|v|v.get("phoneset")).and_then(Value::as_str).unwrap_or("synthv-source-phoneset");
                 map.insert("phonemes".into(), destination_phonemes(n,&[phoneset],report,&path).into()); map.insert("detune".into(), (f64::from(n.detune_millicents) / 1000.0).into());
                 let mut attrs = map.get("attributes").and_then(Value::as_object).cloned().unwrap_or_default(); attrs.insert("muted".into(), (n.is_muted() && !part.muted).into()); map.insert("attributes".into(), attrs.into());
-                if n.unknown.contains_key("midi_velocity") { report.issue(format!("{path}/midi_velocity"), D::Unsupported, json!(velocity(n)?), "SVP has no MIDI note velocity field; no consonant strength is guessed."); }
+                if n.unknown.contains_key("midi_velocity") && !legacy_vocaloid_velocity(n) { report.issue(format!("{path}/midi_velocity"), D::Unsupported, json!(velocity(n)?), "SVP has no MIDI note velocity field; no consonant timing is guessed."); }
                 for p in &n.curves.pitch_millicent_points {
                     insert_curve(&mut pitch, scale(n.start_tick - part.start + p.tick, project.ppq, BLICKS, &path)?, p.millicents as f64/1000.0, &path)?;
                 }

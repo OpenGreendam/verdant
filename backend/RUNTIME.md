@@ -79,8 +79,9 @@ Windows 缺少 `LOCALAPPDATA` 时用用户目录的 `AppData/Local`。无法解�
 | 普通任务 | 最长 30 秒。 |
 | 连续段 | 协商 `continuous-runs-v1` 及 `vowel-anchor-v1` 后，最长 120 秒、2,048 段、32,768 控制点；单个音素仍最长 30 秒，休止最短 5 ms。 |
 
-`phoneme_timing.notes` 逐音符记录谱面拍点、声学片段范围和实际提前量 `prefix_seconds`。元音能对拍时，元音核的首段从拍点开始。提前空间不足时，`nucleus_delay_seconds` 表示元音核起点比拍点晚多少秒，省略表示零。没有元音核的读音保留其原生片段，`nucleus_segment_index` 为 `null`。
-只有声明 `native_score.phoneme_timing.constrained_nucleus_timing: true` 的后端才会收到无元音核或元音核延后的乐句，旧后端仍可渲染元音核全部对拍的乐句。
+`phoneme_timing.notes` 逐音符记录谱面拍点、声学片段范围和拍前字头长度 `prefix_seconds`。新计划严格固定首元音核在拍点；`nucleus_delay_seconds` 保留作历史协议兼容，新生成的有核音符始终为零。没有元音核的读音保留其原生片段，`nucleus_segment_index` 为 `null`。
+歌首的乐句可以从负的谱面时间开始，worker 内部仍使用非负的乐句相对时间。主程序分离预滚与谱面零点之后的 PCM；不能把整个负起点乐句移到零点。相邻前导无法在保留音素下限的条件下串行容纳时，使用独立的重叠乐句，不能把元音延后。
+只有声明 `native_score.phoneme_timing.constrained_nucleus_timing: true` 的后端才会收到无元音核乐句。VEL 已在主程序编译为辅音时长，不作为输出 DSP 参数传入；元音、后续音素预算不参与 VEL 缩放。主程序按已验证的 rendered/authored time map 将声学帧边界校正到输出采样点，播放和导出一致。
 
 连接段共用一份帧计划、参数生成和状态，前端不在任意传输边界切断。普通话拼音库存含 418 个拼写；IPA、X-SAMPA 和日语假名保留目标及实际选用音素。日语为明确的跨语言近似。文本读音与声学准入分别判断。[多语言合同](../spec/MULTILINGUAL-PHONEMES.md)
 

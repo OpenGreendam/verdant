@@ -280,6 +280,7 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
         let artifacts = rendered.paths.iter().map(|path| artifact(path, "audio")).collect::<Result<Vec<_>, _>>()?;
         let mut result = json!({"schema":"verdant-render/1","job_id":context.id,"project_id":project.project_id,
             "revision":project.revision,"project_sha256":project_digest,"input_sha256":pin,"frames":rendered.frames,
+            "score_zero_frame":rendered.score_zero_frame,
             "fingerprint":context.fingerprint,"request_digest":context.request_digest,
             "sample_rate":settings.options.sample_rate,"processing_sample_rate":settings.options.sample_rate,"audio":settings.options,"range_ticks":range_ticks,"seed":seed,
             "worker_sha256":worker_sha,"voices":worker.voices,"media":media_pins,"effects":effects,"phrases":phrase_pins,

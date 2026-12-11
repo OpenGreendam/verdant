@@ -32,6 +32,14 @@ Verdant CLI 在无显示、声卡和 MIDI 设备的环境中编辑、检查和�
 
 工程操作覆盖轨道、parts、音符、歌词、读音、字典、tempo、meter、十项表达曲线、混音、素材、效果和自动化。`project apply` 使用稳定对象 ID 和单一原子批次。`--dry-run` 检查批次，返回预演结果。批次中没有有效变化时 revision 不递增。
 
+每音符歌声 VEL 使用 `set_pronunciation` 中的 `pronunciation.consonant_velocity`（整数 0–127），
+与连续表达曲线和 MIDI 力度分开。此操作替换整个读音对象：先检查音符，保留其余读音字段，再设置该值；
+删除该字段或设为 `null` 可恢复词典／64 默认值。手工 `phoneme_durations_permille` 优先。
+`render.plan` 返回已经应用 VEL 的实际 segment 时长和元音对拍记录，桌面、CLI、DSH 使用同一分配实现。
+有元音核的音符固定在原谱拍点，字头可使 `phrase.start_seconds` 为负；不能把负起点直接截为零后平移整段音频。
+完整 `render`/`export.audio` 包含预滚，结果的 `score_zero_frame` 表示谱面零点在 WAV 中的帧偏移。
+显式选区输出从选区起点开始；其有符号 `score_zero_frame` 可为负，依旧不改变谱面时钟。
+
 ## 输入和输出
 
 路径既可为命令参数，也可随 JSON 提供。`--params FILE` 读取参数对象。`--json` 输出一个结构化结果；`--events` 输出逐行 JSON，末行是终态。音频保存到指定文件。
