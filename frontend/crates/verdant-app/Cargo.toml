@@ -19,6 +19,8 @@ path = "src/main.rs"
 gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
 verdant-action-control = { package = "generated-gpui-verdant-action-control", path = "../../proto-ui-04/generated/action-control" }
+verdant-continuous-control = { package = "generated-gpui-verdant-continuous-control", path = "../../proto-ui-04/generated/continuous-control" }
+verdant-normalized-knob = { package = "generated-gpui-verdant-normalized-knob", path = "../../proto-ui-04/generated/normalized-knob" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
 verdant-backend = { path = "../verdant-backend" }

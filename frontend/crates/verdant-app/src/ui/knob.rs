@@ -8,9 +8,10 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, App, Bounds, CursorStyle, ElementId, Entity, FocusHandle, Focusable, HitboxBehavior, IntoElement, KeyDownEvent,
+    AccessibleAction, App, AppContext as _, Bounds, CursorStyle, ElementId, Entity, FocusHandle, Focusable, HitboxBehavior, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, Pixels, RenderOnce, Role, SharedString, WeakEntity, Window, canvas, div, prelude::*, px, quad,
 };
+use verdant_normalized_knob::{VerdantNormalizedKnob, VerdantNormalizedKnobProps, VerdantNormalizedKnobSignal};
 use verdant_plugins::{InsertKey, ParamDesc};
 use verdant_session::{ControlEffect, ControlGesturePlanner, ControlGuards, GestureEvent, GesturePhase};
 
@@ -205,6 +206,9 @@ struct KnobState {
     focus: FocusHandle,
     target: Rc<RefCell<Target>>,
     basis: Rc<RefCell<Option<KnobBasis>>>,
+    proto: Entity<VerdantNormalizedKnob>,
+    label: String,
+    step_count: i64,
     accepted_norm: Cell<f64>,
     default_norm: Cell<f64>,
     live_norm: Cell<f64>,
@@ -219,6 +223,47 @@ struct KnobState {
     hitbox: RefCell<Option<gpui::HitboxId>>,
     lease: Option<Rc<MoveGestureLease>>,
     _blur_sub: gpui::Subscription,
+    _signal_sub: gpui::Subscription,
+}
+
+/// Stable textual identity of the current drag basis, so the generated state
+/// machine can reject a gesture that outlived the parameter it started on.
+fn basis_key(basis: Option<&KnobBasis>) -> String {
+    match basis {
+        Some(b) => format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            b.project, b.generation, b.revision, b.slot, b.key.0, b.param_id, b.value
+        ),
+        None => String::new(),
+    }
+}
+
+fn input_kind_name(input: MoveGestureInput) -> String {
+    match input {
+        MoveGestureInput::Mouse => "mouse",
+        MoveGestureInput::Touch => "touch",
+    }
+    .to_owned()
+}
+
+/// Value the generated state machine considers authoritative without the host
+/// pushing a redundant props write on every frame.
+fn proto_props(
+    label: &str,
+    accepted_norm: f64,
+    default_norm: f64,
+    step_norm: f64,
+    disabled: bool,
+    basis: Option<&KnobBasis>,
+) -> VerdantNormalizedKnobProps {
+    VerdantNormalizedKnobProps {
+        label: label.to_owned(),
+        acceptedNorm: accepted_norm,
+        defaultNorm: default_norm,
+        stepNorm: step_norm,
+        disabled,
+        basisKey: basis_key(basis),
+    }
 }
 
 impl Focusable for KnobState {
@@ -345,12 +390,34 @@ impl MoveGestureBinding for KnobBinding {
             match effect {
                 ControlEffect::Select => {}
                 ControlEffect::Reset => {
+                    let (proto, label, step_norm, disabled) = {
+                        let s = entity.read(cx);
+                        (s.proto.clone(), s.label.to_owned(), keyboard_step_norm(s.step_count), s.disabled.get())
+                    };
+                    proto.update(cx, |ctrl, cx| {
+                        let _ = ctrl.set_props(
+                            proto_props(&label, accepted_norm, default_norm, step_norm, disabled, current_basis.as_ref()),
+                            cx,
+                        );
+                        let _ = ctrl.actions(cx).begin(input_kind_name(sample.input), true);
+                    });
                     if let Some(basis) = current_basis.as_ref() {
                         commit_normalized(&target, basis, default_norm, cx);
                     }
                     contact.input.set(None);
                 }
                 ControlEffect::Begin => {
+                    let (proto, label, step_norm, disabled) = {
+                        let s = entity.read(cx);
+                        (s.proto.clone(), s.label.to_owned(), keyboard_step_norm(s.step_count), s.disabled.get())
+                    };
+                    proto.update(cx, |ctrl, cx| {
+                        let _ = ctrl.set_props(
+                            proto_props(&label, accepted_norm, default_norm, step_norm, disabled, current_basis.as_ref()),
+                            cx,
+                        );
+                        let _ = ctrl.actions(cx).begin(input_kind_name(sample.input), false);
+                    });
                     entity.update(cx, |state, cx| {
                         state.phase.set(plan.next_phase);
                         state.initial_norm.set(accepted_norm);
@@ -413,17 +480,26 @@ impl MoveGestureBinding for KnobBinding {
             GestureEvent::Move,
             ControlGuards { hit_control: true, threshold_crossed: threshold, ..Default::default() },
         );
-        entity.update(cx, |state, cx| {
+        let preview_norm = entity.update(cx, |state, cx| {
             state.phase.set(plan.next_phase);
+            let mut preview = None;
             if plan.effects.contains(&ControlEffect::Preview) {
                 if let Ok(next) =
                     ControlGesturePlanner::drag_normalized(start_norm, -sample.total_delta.y, KNOB_DRAG_TRAVEL, sample.modifiers.shift)
                 {
                     state.live_norm.set(next);
+                    preview = Some(next);
                 }
             }
             cx.notify();
+            preview
         });
+        if let Some(next) = preview_norm {
+            let proto = entity.read(cx).proto.clone();
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).preview(next, threshold);
+            });
+        }
         let _ = target;
     }
 
@@ -464,6 +540,10 @@ impl MoveGestureBinding for KnobBinding {
                 state.live_norm.set(accepted_norm);
                 cx.notify();
             });
+            let proto = entity.read(cx).proto.clone();
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).cancel("pointer-exited".to_owned());
+            });
             return;
         }
         let plan = ControlGesturePlanner::plan(phase, GestureEvent::Up, ControlGuards::default());
@@ -477,6 +557,12 @@ impl MoveGestureBinding for KnobBinding {
             state.live_norm.set(accepted_norm);
             cx.notify();
         });
+        {
+            let proto = entity.read(cx).proto.clone();
+            proto.update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).finish(final_norm.unwrap_or(accepted_norm), final_norm.is_some());
+            });
+        }
         if let (Some(norm), Some(basis)) = (final_norm, drag_basis.as_ref()) {
             commit_normalized(&target, basis, norm, cx);
         }
@@ -501,6 +587,10 @@ impl MoveGestureBinding for KnobBinding {
         if let Some(cap) = capture {
             cap.release(window, cx);
         }
+        let proto = entity.read(cx).proto.clone();
+        proto.update(cx, |ctrl, cx| {
+            let _ = ctrl.actions(cx).cancel("host-cancel".to_owned());
+        });
         let _ = accepted_norm;
     }
 }
@@ -568,7 +658,7 @@ impl RenderOnce for Knob {
             let contact = Rc::new(Contact::default());
             contact.window.set(Some(window.window_handle()));
             let focus = cx.focus_handle().tab_stop(!disabled).tab_index(0);
-            let lease = MoveGestureLease::new(Box::new(KnobBinding { state: weak }));
+            let lease = MoveGestureLease::new(Box::new(KnobBinding { state: weak.clone() }));
             *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
             let blur_lease = lease.clone();
             let blur_contact = contact.clone();
@@ -584,10 +674,57 @@ impl RenderOnce for Knob {
                     }
                 });
             });
+            let proto = cx.new(|_| {
+                VerdantNormalizedKnob::new(proto_props(
+                    &self.label,
+                    norm,
+                    default_norm,
+                    keyboard_step_norm(desc.step_count),
+                    disabled,
+                    basis.as_ref(),
+                ))
+            });
+            // The compiled state machine owns the typed transition; host domain
+            // writes (and the exact-entry dialog) are dispatched from its typed
+            // signals so the authority/basis checks stay on the generated side.
+            let signal_weak = weak.clone();
+            let subscription = cx.subscribe(
+                &proto,
+                move |_state: &mut KnobState,
+                      _emitter: Entity<VerdantNormalizedKnob>,
+                      signal: &VerdantNormalizedKnobSignal,
+                      cx: &mut gpui::Context<KnobState>| {
+                    let Some(entity) = signal_weak.upgrade() else {
+                        return;
+                    };
+                    match signal {
+                        VerdantNormalizedKnobSignal::valueCommit(event) => {
+                            let (target, basis) = {
+                                let s = entity.read(cx);
+                                (s.target.borrow().clone(), s.basis.borrow().clone())
+                            };
+                            if let Some(basis) = basis.as_ref() {
+                                commit_normalized(&target, basis, event.normalized, cx);
+                            }
+                        }
+                        VerdantNormalizedKnobSignal::exactEntryRequested(_) => {
+                            let (target, basis) = {
+                                let s = entity.read(cx);
+                                (s.target.borrow().clone(), s.basis.borrow().clone())
+                            };
+                            open_exact_value(&target, basis.as_ref(), cx);
+                        }
+                        _ => {}
+                    }
+                },
+            );
             KnobState {
                 focus,
                 target: Rc::new(RefCell::new(target.clone())),
                 basis: Rc::new(RefCell::new(basis.clone())),
+                proto,
+                label: self.label.clone(),
+                step_count: desc.step_count,
                 accepted_norm: Cell::new(norm),
                 default_norm: Cell::new(default_norm),
                 live_norm: Cell::new(norm),
@@ -602,6 +739,7 @@ impl RenderOnce for Knob {
                 hitbox: RefCell::new(None),
                 lease: Some(lease),
                 _blur_sub: blur_sub,
+                _signal_sub: subscription,
             }
         });
 
@@ -613,6 +751,7 @@ impl RenderOnce for Knob {
             s.accepted_norm.set(norm);
             s.default_norm.set(default_norm);
             s.disabled.set(disabled);
+            s.step_count = desc.step_count;
             if s.phase.get() == GesturePhase::Idle {
                 s.live_norm.set(norm);
             }
@@ -622,6 +761,33 @@ impl RenderOnce for Knob {
         if cancel_needed {
             if let Some(lease) = state.read(cx).lease.clone() {
                 lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
+            }
+        }
+
+        // Sync the compiled state machine: typed props first, then focused, both
+        // guarded by a change check so an idle re-render never stages a write.
+        let proto = state.read(cx).proto.clone();
+        {
+            let (label, accepted, default, step, disabled_flag, key) = {
+                let s = state.read(cx);
+                (s.label.clone(), norm, default_norm, keyboard_step_norm(s.step_count), disabled, s.basis.borrow().clone())
+            };
+            let next = proto_props(&label, accepted, default, step, disabled_flag, key.as_ref());
+            let current = proto.read(cx).projection();
+            let unchanged = current.label() == next.label.as_str()
+                && current.acceptedNorm().to_bits() == next.acceptedNorm.to_bits()
+                && current.defaultNorm().to_bits() == next.defaultNorm.to_bits()
+                && current.stepNorm().to_bits() == next.stepNorm.to_bits()
+                && current.disabled() == next.disabled
+                && current.basisKey() == next.basisKey.as_str();
+            if !unchanged {
+                let idle = state.read(cx).phase.get() == GesturePhase::Idle;
+                proto.update(cx, |ctrl, cx| {
+                    let _ = ctrl.set_props(next, cx);
+                    if idle {
+                        let _ = ctrl.actions(cx).syncIdle(accepted);
+                    }
+                });
             }
         }
 
@@ -636,6 +802,14 @@ impl RenderOnce for Knob {
             )
         };
         let focused = focus.is_focused(window);
+        {
+            let p = proto.read(cx).projection();
+            if p.focused() != focused {
+                proto.update(cx, |ctrl, cx| {
+                    let _ = ctrl.actions(cx).setFocused(focused);
+                });
+            }
+        }
         let th = self.theme;
         let size = self.size;
         let value_text = format_value(&desc, from_norm(&desc, display_norm));
