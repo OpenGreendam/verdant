@@ -129,6 +129,103 @@ fn singing_surplus_preserves_all_protected_transition_counts() {
     let (consonant,_) = allocate_singing_state_durations(400,&means,&variances,Some("zh:s"),Some(58),&spectral,"singing",0.005).unwrap();
     assert_eq!(consonant,allocate_state_durations(400,&means,&variances).unwrap());
 }
+
+#[test]
+fn singing_short_rime_reserves_a_body_by_minimum_gaussian_loss() {
+    // Selected statistics from the connected /e iang4/ regression. A 160 ms
+    // source formerly spent only four of its 32 frames in the steady candidate.
+    let means = [11.24444,7.882716,4.594444,8.164198,4.120988];
+    let variances = [38.53296,60.94563,33.58441,73.53365,45.70524];
+    let spectral = vec![0.;5*3*41];
+    let baseline = allocate_state_durations(32,&means,&variances).unwrap();
+    assert_eq!(baseline,[11,7,4,7,3]);
+    let (counts,evidence) = allocate_singing_state_durations(32,&means,&variances,
+        Some("zh:iang"),Some(16),&spectral,"singing",0.005).unwrap();
+    assert_eq!(counts,[8,4,16,3,1]);
+    assert_eq!(evidence["singing_body_reserve"]["transferred_frames"],12);
+    assert_eq!(evidence["phone_timeline_changed"],false);
+    let objective = duration_objective(&counts,&means,&variances);
+    // Independent exhaustive oracle for the bounded donor problem. No donor
+    // grows; all five selected observations and the exact 32-frame clock stay.
+    for a in 1..=baseline[0] { for b in 1..=baseline[1] {
+        for d in 1..=baseline[3] { for e in 1..=baseline[4] {
+            if a+b+d+e == 16 {
+                assert!(objective <= duration_objective(&[a,b,16,d,e],&means,&variances));
+            }
+        } }
+    } }
+}
+
+#[test]
+fn singing_reserve_crosses_model_reference_without_a_policy_jump() {
+    let means = [11.24444,7.882716,4.594444,8.164198,4.120988];
+    let variances = [38.53296,60.94563,33.58441,73.53365,45.70524];
+    let mut spectral = vec![0.;5*3*41];
+    for state in 0..5 { for column in 0..24 {
+        spectral[state*123+57+column] = if state == 3 {0.} else {1.};
+    } }
+    for (key,phone,expected) in [("zh:iang",16,2),("zh:uo",38,3),
+        ("zh:a",3,3),("zh:i",13,3),("zh:ang",6,2)] {
+        let mut previous: Option<Vec<usize>> = None;
+        for total in 5..=100 {
+            let (counts,evidence) = allocate_singing_state_durations(total,&means,&variances,
+                Some(key),Some(phone),&spectral,"singing",0.005).unwrap();
+            assert_eq!(evidence["sustain_state_index_0based"],expected);
+            assert_eq!(counts.iter().sum::<usize>(),total);
+            assert!(counts.iter().all(|&n| n > 0));
+            assert!(counts[expected] >= total.div_ceil(2).min(total-4));
+            // Around the 36-frame model reference, one added frame may move
+            // one old frame, but cannot abruptly replace an acoustic phase.
+            if let Some(before) = &previous { if (34..=39).contains(&total) {
+                assert!(counts.iter().zip(before).map(|(&a,&b)|a.abs_diff(b)).sum::<usize>() <= 3,
+                    "{key}: {before:?} -> {counts:?}");
+            } }
+            previous = Some(counts);
+        }
+    }
+}
+
+#[test]
+fn singing_reserve_leaves_adequate_short_and_long_sources_unchanged() {
+    let spectral = vec![0.;5*3*41];
+    let means = [7.00973,3.130811,20.04757,4.951352,2.681081];
+    let variances = [18.6618,1.023159,30.13963,16.32871,3.928831];
+    let baseline = allocate_state_durations(32,&means,&variances).unwrap();
+    assert_eq!(baseline,[5,3,18,4,2]);
+    let (actual,evidence) = allocate_singing_state_durations(32,&means,&variances,
+        Some("zh:iang"),Some(16),&spectral,"singing",0.005).unwrap();
+    assert_eq!(actual,baseline);
+    assert_eq!(evidence["applied"],false);
+    assert_eq!(evidence["singing_body_reserve"]["transferred_frames"],0);
+
+    let means = [11.24444,7.882716,4.594444,8.164198,4.120988];
+    let variances = [38.53296,60.94563,33.58441,73.53365,45.70524];
+    let mut original_long = allocate_state_durations(36,&means,&variances).unwrap();
+    original_long[2] += 400-36;
+    let (actual,evidence) = allocate_singing_state_durations(400,&means,&variances,
+        Some("zh:iang"),Some(16),&spectral,"singing",0.005).unwrap();
+    assert_eq!(actual,original_long);
+    assert_eq!(evidence["protected_counts_unchanged"],true);
+}
+
+#[test]
+fn singing_reserve_does_not_change_model_consonant_or_unknown_phone_modes() {
+    let spectral = vec![0.;5*3*41];
+    let means = [11.24444,7.882716,4.594444,8.164198,4.120988];
+    let variances = [38.53296,60.94563,33.58441,73.53365,45.70524];
+    for total in [5,16,32,36,37,80] {
+        let baseline = allocate_state_durations(total,&means,&variances).unwrap();
+        for (mode,key,phone) in [("model",Some("zh:iang"),Some(16)),
+            ("singing",Some("zh:s"),Some(58)),("singing",None,Some(16)),
+            ("singing",Some("zh:iang"),None)] {
+            let (actual,evidence) = allocate_singing_state_durations(total,&means,&variances,
+                key,phone,&spectral,mode,0.005).unwrap();
+            assert_eq!(actual,baseline);
+            assert_eq!(evidence["applied"],false);
+        }
+    }
+}
+
 #[test]
 fn banded_normal_equations_match_independent_original_receipt() {
     let fixture = acoustic_fixture();

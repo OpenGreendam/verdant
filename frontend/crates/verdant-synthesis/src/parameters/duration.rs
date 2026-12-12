@@ -48,6 +48,36 @@ pub fn allocate_state_durations(total: usize, means: &[f64], variances: &[f64]) 
     Ok(counts)
 }
 
+/// Keep the selected singing body from disappearing into its surrounding
+/// model states. The source-phone clock and all five observations survive.
+/// Only remove frames from other states, choosing the least increase in the
+/// original Gaussian objective each time. Exact marginal costs retain the
+/// allocator's deterministic behavior even for very small variances.
+fn reserve_sustain_frames(counts: &mut [usize], chosen: usize, minimum: usize,
+    means: &[f64], variances: &[f64]) -> Result<usize>
+{
+    let transfer = minimum.saturating_sub(counts[chosen]);
+    if transfer == 0 { return Ok(0); }
+    let mut heap = BinaryHeap::with_capacity(counts.len());
+    let mut increments = Vec::with_capacity(counts.len());
+    for (state, ((&count, &mean), &variance)) in counts.iter().zip(means).zip(variances).enumerate() {
+        let mean = BigRational::from_float(mean).context("nonfinite state mean")?;
+        let variance = BigRational::from_float(variance).context("nonfinite state variance")?;
+        let cost = (mean-BigRational::from_integer(BigInt::from(count))
+            +BigRational::new(BigInt::from(1),BigInt::from(2))) / &variance;
+        increments.push(variance.recip());
+        if state != chosen && count > 1 { heap.push(Marginal { cost,state }); }
+    }
+    for _ in 0..transfer {
+        let mut entry = heap.pop().context("singing sustain reserve exceeds the five-state budget")?;
+        counts[entry.state] -= 1;
+        counts[chosen] += 1;
+        entry.cost += &increments[entry.state];
+        if counts[entry.state] > 1 { heap.push(entry); }
+    }
+    Ok(transfer)
+}
+
 pub(super) fn allocation_metadata() -> Value {
     json!({"algorithm":"constrained_gaussian_maximum_likelihood_integer_state_duration_allocation",
         "objective":"minimize sum((d_i - mean_i)**2 / (2*variance_i)) subject to integer d_i >= 1 and sum(d_i) == requested total frames",
@@ -69,6 +99,7 @@ fn candidates(key: &str) -> (&'static [usize], &'static str) {
         _ => (&[1,2,3], "vowel/syllabic nucleus: choose a spectrally steady interior state"),
     }
 }
+
 pub(super) fn is_nucleus(phone_id: i64) -> bool {
     // These are the role ranges in the pinned native inventory, not an
     // inference from labels, IPA or a selected HMM state number.
@@ -104,10 +135,6 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     let reference_frames = rounded.to_usize().context("model duration reference budget overflow")?.max(5);
     evidence["reference_total_frames"] = json!(reference_frames);
     evidence["reference_budget_policy"] = json!("nearest integer to sum of the selected model's duration means, minimum five; original mean units remain the recorded frame-unit interpretation");
-    if total <= reference_frames {
-        evidence["reason"] = json!("Requested vowel is no longer than the selected model duration; short-note allocation preserved exactly");
-        return Ok((model_counts,evidence));
-    }
     let reference = allocate_state_durations(reference_frames, means, variances)?;
     let (eligible, rationale) = candidates(key);
     let mut ranking = [0.0_f64;5];
@@ -123,22 +150,38 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     let chosen = *eligible.iter().min_by(|&&a,&&b| {
         ranking[a].total_cmp(&ranking[b]).then_with(|| a.abs_diff(2).cmp(&b.abs_diff(2))).then(a.cmp(&b))
     }).context("no admissible sustain state")?;
-    let mut counts = reference.clone();
-    let surplus = total-reference_frames;
+    let surplus = total.saturating_sub(reference_frames);
+    let mut counts = if surplus > 0 { reference.clone() } else { model_counts.clone() };
     counts[chosen] += surplus;
+    let before_reserve = counts.clone();
+    // This is a declared singing allocation, not a recovered state boundary:
+    // keep at least half the phone in its existing steady interior candidate,
+    // unless preserving every one of the five states leaves less room. Apply
+    // the same floor on both sides of the model-duration reference, avoiding
+    // a short/long-note switch and leaving an already adequate body unchanged.
+    let minimum_sustain = total.div_ceil(2).min(total-4);
+    let transferred = reserve_sustain_frames(&mut counts,chosen,minimum_sustain,means,variances)?;
     ensure!(counts.iter().sum::<usize>() == total && counts.iter().all(|&n| n >= 1),
         "articulation changed the requested frame budget");
     let protected: Vec<usize> = (0..5).filter(|&state| state != chosen).collect();
-    for &state in &protected { ensure!(counts[state] == reference[state], "articulation stretched a protected transition state"); }
+    for &state in &protected { ensure!(counts[state] <= before_reserve[state], "articulation stretched a protected transition state"); }
     let object = evidence.as_object_mut().context("invalid articulation evidence")?;
-    for (name,value) in json!({"applied":true,
-        "reason":"Preserve model-sized transitions; allocate long-note surplus to an interior sustain state",
+    for (name,value) in json!({"applied":surplus > 0 || transferred > 0,
+        "reason":if transferred > 0 {"Reserve a singing body in the selected interior state while retaining every model state and the source-phone clock"}
+            else if surplus > 0 {"Preserve model-sized transitions; allocate long-note surplus to an interior sustain state"}
+            else {"Short-note model allocation already retains the declared singing body; unchanged"},
         "reference_counts":reference,"counts":counts,"sustain_state_index_0based":chosen,
         "candidate_state_indices_0based":eligible,"candidate_policy":rationale,
         "ranking_policy":"Minimum mean squared selected temporal-delta LSF among semantic candidates; exact ties prefer center then earlier state",
         "mean_squared_temporal_delta_lsf_radians":ranking,
         "ranking_measurement_scope":"selected HMM delta means before MLPG/LSF correction; not measured generated-trajectory velocity or a certified vowel-boundary alignment",
-        "protected_state_indices_0based":protected,"extra_sustain_frames":surplus,"protected_counts_unchanged":true,
+        "protected_state_indices_0based":protected,"extra_sustain_frames":surplus,
+        "protected_counts_unchanged":transferred == 0,
+        "singing_body_reserve":{"policy":"interior-sustain-majority-v1",
+            "minimum_sustain_frames":minimum_sustain,"counts_before_reserve":before_reserve,
+            "transferred_frames":transferred,"other_states_only_shortened":true,
+            "allocation":"least exact Gaussian marginal loss when removing a frame; every other state retains at least one frame",
+            "scope":"native singing duration reconstruction; not an energy envelope or a certified phonetic alignment"},
         "model_boundary_state_frames":model_counts[0]+model_counts[4],
         "singing_boundary_state_frames":counts[0]+counts[4],
         "references":["https://www.isca-archive.org/interspeech_2007/saitou07_interspeech.pdf (preserve consonant-vowel boundary duration, extend vowel)",
