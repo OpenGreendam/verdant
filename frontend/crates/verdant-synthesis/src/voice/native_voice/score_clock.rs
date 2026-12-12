@@ -119,7 +119,7 @@ fn derive_graph(original:&[u8])->Result<Vec<u8>>{
 }
 
 #[derive(Clone,Copy,Debug)]
-struct Position{r:f64,index:usize,lo:usize,hi:usize}
+struct Position{r:f64,score_time:f64,index:usize,lo:usize,hi:usize}
 #[derive(Debug)]
 struct Clock{source:Vec<usize>,score:Vec<f64>,origin:f64,frames:usize,count:usize}
 impl Clock{
@@ -150,14 +150,27 @@ impl Clock{
         let (lo,hi)=(self.source[j],self.source[j+1]);
         if lo==hi{return None}
         let r=lo as f64+(hi-lo) as f64*(sample-b[j]) as f64/(b[j+1]-b[j]) as f64;
-        Some(Position{r,index:(r.floor() as usize).clamp(lo,hi-1),lo,hi})
+        // Sample-center evaluation in the authored interval, with only integer
+        // boundary quantization (not the native 5 ms quantization).
+        let score_time=self.score[j]+(self.score[j+1]-self.score[j])*
+            ((sample-b[j]) as f64+0.5)/(b[j+1]-b[j]) as f64;
+        Some(Position{r,score_time,index:(r.floor() as usize).clamp(lo,hi-1),lo,hi})
     }
 }
-struct Acoustic<'a>{a:&'a Arrays,semantic:&'a[f32]}
+struct Acoustic<'a>{a:&'a Arrays,semantic:&'a[f32],authored:Option<&'a parameters::AuthoredControl>}
 impl Acoustic<'_>{
     fn active(&self,p:Position)->bool{self.a["active"].values[p.index]==1.}
-    fn voiced(&self,p:Position)->bool{self.a["voiced"].values[p.index]==1.&&self.active(p)}
-    fn hz(&self,p:Position)->f32{self.a["f0_hz"].values[p.index] as f32}
+    // The existing controller was conditioned on this native frame mask.
+    // Do not turn a frame rejected by it into a newly voiced acoustic frame.
+    // Direct authored UV can further gate this mask at the sample boundary.
+    fn voiced(&self,p:Position)->bool{
+        self.a["voiced"].values[p.index]==1.&&self.active(p)
+            &&self.authored.is_none_or(|track|track.sample(p.score_time)>0.)
+    }
+    fn hz(&self,p:Position)->f32{
+        self.authored.map_or_else(||self.a["f0_hz"].values[p.index] as f32,
+            |track|track.sample(p.score_time) as f32)
+    }
     fn bracket(&self,p:Position)->(usize,usize,f32){
         let x=p.r-0.5;
         let l=x.floor() as isize;
@@ -170,6 +183,9 @@ impl Acoustic<'_>{
         (choose(l),choose(l+1),(x-x.floor()) as f32)
     }
     fn interpolated_hz(&self,p:Position)->f32{
+        // The authored wire track already defines interpolation in score time.
+        // Do not reinterpolate its earlier acoustic-center samples.
+        if self.authored.is_some(){return self.hz(p);}
         let (l,r,w)=self.bracket(p);
         let v=&self.a["f0_hz"].values;
         v[l] as f32*(1.-w)+v[r] as f32*w
@@ -213,6 +229,28 @@ fn samples(clock:&Clock,a:&Acoustic<'_>,rate:usize)->SampleGrid{
     }
     grid
 }
+/// One physical phase integral, sampled on both oscillator clocks. A low
+/// increment is the sum of the three corresponding high-rate increments.
+/// Carry the float32 rounding residual so it cannot accumulate across cores.
+/// This does not change the high-rate F0 or apply a time-map derivative.
+fn share_phase_clock(low:&mut SampleGrid,high:&SampleGrid)->Result<()>{
+    ensure!(low.f0.len()*3==high.f0.len()&&low.prefix.len()==high.prefix.len(),
+        "physical oscillator grids disagree");
+    low.prefix.clear();low.prefix.push(0.);
+    let mut phase=0.;let mut residual=0.;
+    for (n,(hz,three)) in low.f0.iter_mut().zip(high.f0.chunks_exact(3)).enumerate(){
+        let exact=three.iter().map(|&v|f64::from(v)).sum::<f64>()/3.+residual;
+        *hz=exact as f32;
+        residual=exact-f64::from(*hz);
+        phase+=f64::from(*hz)/16000.;
+        if (n+1)%80==0{
+            let expected=high.prefix[low.prefix.len()];
+            ensure!((phase-expected).abs()<1e-6,"low/high physical phase divergence");
+            low.prefix.push(phase);
+        }
+    }
+    Ok(())
+}
 fn phase_error(a:f64,b:f64)->f64{((a-b+0.5).rem_euclid(1.)-0.5).abs()}
 
 fn frame_controls(clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32>>)
@@ -254,8 +292,9 @@ fn decode(package:&VoicePackage,clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<
     for (_,name) in EDGES{abi.push((name,1,&[1,-1]));}
     session.require_interface(&abi,outputs)?;
     let (frames,voiced,active)=frame_controls(clock,a,controls);
-    let low=samples(clock,a,16000);
     let high=samples(clock,a,48000);
+    let mut low=samples(clock,a,16000);
+    share_phase_clock(&mut low,&high)?;
     let mut pcm=Vec::with_capacity(clock.count);
     for first in (0..clock.frames).step_by(CORE){
         let last=(first+CORE).min(clock.frames);
@@ -333,7 +372,10 @@ pub fn render_score(package:&VoicePackage,score:&Value,provided_control:Option<&
     let mut accepted=GraphSession::new(&package.local_graph,options,2)?;
     super::controls::require_accepted_abi(&accepted)?;
     let controls=super::controls::predict(&controller,n,&mut recurrent,&mut accepted,&package.phone_table)?;
-    let a=Acoustic{a:&target,semantic:&semantic};
+    let authored=provided_control.filter(|v|!v.is_null()).map(|track|
+        parameters::AuthoredControl::new(track,parameters::CONTINUITY_MAX_CONTROL_POINTS,
+            parameters::CONTINUITY_MAX_SECONDS,parameters::NATIVE_F0_RANGE)).transpose()?;
+    let a=Acoustic{a:&target,semantic:&semantic,authored:authored.as_ref()};
     let samples=decode(package,&clock,&a,&controls,options,seed)?;
     Ok(PhysicalPhrase{samples,sample_rate:48000,score_origin_seconds:origin_seconds,
         acoustic_frames:n,physical_filter_frames:clock.frames})
@@ -362,6 +404,47 @@ mod tests{
         assert!(Clock::new(&[0.,0.006],&[0.,0.006],1,0.).is_err());
     }
     #[test]
+    fn authored_subframe_control_and_shared_phase_clock(){
+        use serde_json::json;
+        use crate::NumericArray;
+        let c=Clock::new(&[0.,0.085],&[0.,0.081081],17,-0.037619).unwrap();
+        let mut arrays=Arrays::new();
+        for (key,kind,value) in [("active","bool",1.),("voiced","bool",1.),("f0_hz","float32",220.)]{
+            arrays.insert(key.into(),NumericArray::new(vec![17],kind,vec![value;17]).unwrap());
+        }
+        let semantic=vec![0.;17*16];
+        let track=parameters::AuthoredControl::new(&json!({
+            "frame_times_seconds":[0.,0.030,0.031,0.033,0.034,0.060,0.061,0.081081],
+            "f0_hz":[220.,220.,246.,246.,220.,0.,220.,0.],
+            "uv":[false,false,false,false,false,true,false,true]
+        }),32,1.,parameters::NATIVE_F0_RANGE).unwrap();
+        let a=Acoustic{a:&arrays,semantic:&semantic,authored:Some(&track)};
+        let high=samples(&c,&a,48000);
+        let mut low=samples(&c,&a,16000);
+        assert!((high.f0[1536]-246.).abs()<1e-5,"subframe PIT plateau must survive");
+        assert_eq!(high.f0[2904],300.,"authored UV does not borrow a pitched cycle");
+        assert_eq!(high.gate[2904],0.);
+        assert_eq!(high.active[2904],1.,"UV is not a rest");
+        share_phase_clock(&mut low,&high).unwrap();
+        for (&lo,&hi) in low.prefix.iter().zip(&high.prefix){assert!((lo-hi).abs()<1e-7);}
+    }
+    #[test]
+    fn long_phase_clock_does_not_accumulate_f32_rounding(){
+        // Adversarial non-grid ratios, long enough to expose accumulated phase.
+        let f0:Vec<f32>=(0..240*2000).map(|i| 200.+1800.*((i%137)as f32/137.)).collect();
+        let mut prefix=vec![0.];let mut phase=0.;
+        for (i,&hz) in f0.iter().enumerate(){
+            phase+=f64::from(hz)/48000.;
+            if (i+1)%240==0{prefix.push(phase);}
+        }
+        let n=f0.len()/3;
+        let high=SampleGrid{f0,gate:vec![],active:vec![],high:vec![],prefix};
+        let mut low=SampleGrid{f0:vec![300.;n],gate:vec![],active:vec![],high:vec![],prefix:vec![0.;high.prefix.len()]};
+        share_phase_clock(&mut low,&high).unwrap();
+        for (&lo,&hi) in low.prefix.iter().zip(&high.prefix){assert!((lo-hi).abs()<1e-7);}
+    }
+
+    #[test]
     #[ignore="requires canonical independently pinned voice and ORT library"]
     fn real_score_clock_decoder(){
         use serde_json::json;
@@ -379,6 +462,36 @@ mod tests{
         for (start,end) in [(0.081081,0.082081),(0.125216,0.126216)]{
             assert_eq!(sample(end)-sample(start),48);
             assert!(result.samples[sample(start)..sample(end)].iter().all(|&s|s==0.));
+        }
+        // A real-graph authored curve, including an intra-hop pitch excursion
+        // and a terminal sentinel. The oscillator must accept the actual
+        // track rather than only the earlier controller's center samples.
+        let curve_score=json!({"title":"direct authored control","synthesis":{"prosody_mode":"step","vowel_balance_db":0},
+            "segments":[{"vowel":"a","duration_seconds":0.401081,"midi_note":69}]});
+        let curve=json!({"frame_times_seconds":[0.,0.070,0.071,0.073,0.074,0.190,0.195,0.275,0.280,0.401081],
+            "f0_hz":[440.,440.,493.,493.,440.,440.,523.25,523.25,440.,0.],
+            "uv":[false,false,false,false,false,false,false,false,false,true]});
+        let result=render_score(&voice,&curve_score,Some(&curve),&json!({}),0.,10008).unwrap();
+        assert_eq!(result.samples.len(),(0.401081*48000_f64).round() as usize);
+        assert!(result.samples.iter().all(|s|s.is_finite()));
+        for (start,end,hz) in [(0.095_f64,0.175_f64,440.),(0.210,0.260,523.25)]{
+            let x=&result.samples[(start*48000.).round() as usize..(end*48000.).round() as usize];
+            let rms=(x.iter().map(|&v|f64::from(v).powi(2)).sum::<f64>()/x.len() as f64).sqrt();
+            assert!(rms>0.005,"voiced plateau collapsed");
+            let lag=48000./hz;
+            let lo=(lag*0.8)as usize;let hi=(lag*1.2)as usize;
+            let corr=|k:usize|{
+                let (mut ab,mut aa,mut bb)=(0.,0.,0.);
+                for (&a,&b) in x.iter().zip(&x[k..]){
+                    let (a,b)=(f64::from(a),f64::from(b));ab+=a*b;aa+=a*a;bb+=b*b;
+                }
+                ab/(aa*bb).sqrt().max(1e-20)
+            };
+            let best=(lo..=hi).max_by(|&a,&b|corr(a).total_cmp(&corr(b))).unwrap();
+            assert!(best>lo&&best<hi&&corr(best)>0.7,"plateau lacks periodicity");
+            let (l,m,r)=(corr(best-1),corr(best),corr(best+1));
+            let sub=best as f64+0.5*(l-r)/(l-2.*m+r);
+            assert!((1200.*((48000./sub)/hz).log2()).abs()<5.,"actual PCM plateau is out of tune");
         }
         for midi in [57,69,78]{
             let durations=[0.162162,0.126486,0.081081,0.043135,0.050919];

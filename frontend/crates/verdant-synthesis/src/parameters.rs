@@ -16,6 +16,7 @@ mod control;
 mod source;
 mod native_reference;
 pub(crate) use timing::excitation_f0;
+pub(crate) use control::AuthoredControl;
 
 pub use timing::{validate_score_continuity, validate_score_phoneme_timing, plan_score_timing,
     SegmentTiming, TimingPlan, CONTINUITY_MAX_SECONDS, CONTINUITY_MAX_SEGMENTS,
