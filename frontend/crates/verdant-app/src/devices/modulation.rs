@@ -19,8 +19,8 @@ impl gpui::Render for DragLabel {
 fn source_authority(ed:&Editor,target:&Target)->UiAuthority {
     UiAuthority::for_editor(ed).with_scope(format!("mod:{}", target.key.0))
 }
-pub(super) fn accept_source_drop(source:&SourceDrag, _window:&mut Window, _cx:&mut gpui::App)->bool {
-    source.lease.borrow().as_ref().is_some_and(|lease| lease.is_current())
+pub(super) fn accept_source_drop(source:&SourceDrag, window:&mut Window, cx:&mut gpui::App)->bool {
+    source.lease.borrow().as_ref().is_some_and(|lease| lease.accept(window, cx))
 }
 fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,label:&str,docked:bool)->gpui::AnyElement {
     let th=ed.theme;
