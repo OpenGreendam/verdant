@@ -1,15 +1,20 @@
-name: Physical score-clock experiment
+name: Physical score-clock default render
 on:
   pull_request:
     paths:
       - 'frontend/crates/verdant-synthesis/**'
+      - 'frontend/crates/verdant-worker/**'
+      - 'frontend/crates/verdant-backend/**'
+      - 'frontend/crates/verdant-service/**'
+      - 'frontend/crates/verdant-cli/**'
+      - 'tools/consonant-velocity/probe.py'
       - '.github/workflows/physical-score-clock.yml'
 permissions:
   contents: read
 jobs:
   native-decoder:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Acquire fixed released voice and ONNX Runtime
@@ -19,7 +24,7 @@ jobs:
           mkdir -p .ci
           curl --fail --location --retry 3 --max-time 300 https://github.com/OpenGreendam/verdant/releases/download/v0.1.0-rc.9/verdant-0.1.0-linux-x86_64.tar.gz -o .ci/rc9.tar.gz
           printf '%s  %s\n' 330a16871d620897e5f62007a0b19a1b190dd89f21bfd6e587cfeaf7de4c82ba .ci/rc9.tar.gz | sha256sum -c -
-          tar -xzf .ci/rc9.tar.gz -C .ci verdant-0.1.0-linux-x86_64/share/verdant/bundled-voice verdant-0.1.0-linux-x86_64/lib/libonnxruntime.so.1.23.2
+          tar -xzf .ci/rc9.tar.gz -C .ci verdant-0.1.0-linux-x86_64/share/verdant/bundled-voice verdant-0.1.0-linux-x86_64/share/verdant/BUNDLE-POLICY.json verdant-0.1.0-linux-x86_64/lib/libonnxruntime.so.1.23.2
       - name: Compile and test the native direct decoder with canonical graph
         working-directory: frontend
         env:
@@ -34,3 +39,42 @@ jobs:
           export VERDANT_ONNXRUNTIME_LIBRARY="$root/lib/libonnxruntime.so.1.23.2"
           cargo test --locked -p verdant-synthesis --lib score_clock::tests
           cargo test --locked -p verdant-synthesis --lib real_score_clock_decoder -- --ignored --nocapture
+      - name: Install headless CLI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y build-essential clang cmake ninja-build pkg-config libasound2-dev libudev-dev libssl-dev libsndfile1
+      - name: Verify PCM admission and timeline processing
+        working-directory: frontend
+        env:
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: |
+          cargo test --locked -p verdant-worker --lib minimal_physical_npz
+          cargo test --locked -p verdant-service --lib physical_pcm_keeps_score_clock
+      - name: Build actual CLI and worker
+        working-directory: frontend
+        env:
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: cargo build --locked -p verdant-worker -p verdant-cli --bins
+      - name: Render and verify the negotiated default on the canonical voice
+        shell: bash
+        run: |
+          root="$GITHUB_WORKSPACE/.ci/verdant-0.1.0-linux-x86_64"
+          export VERDANT_DATA_DIR="$root/share/verdant"
+          python3 -B tools/consonant-velocity/probe.py --pitch-matrix --physical-clock \
+            --cli frontend/target/debug/verdant-cli --worker frontend/target/debug/verdant-worker \
+            --voice-registry "$RUNNER_TEMP/physical-voices.json" \
+            --onnxruntime-library "$root/lib/libonnxruntime.so.1.23.2" --output .ci/physical-probe
+      - name: Retain actual CLI, worker and probe evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: physical-clock-linux-probe
+          path: |
+            frontend/target/debug/verdant-cli
+            frontend/target/debug/verdant-worker
+            .ci/physical-probe/*.json
+            .ci/physical-probe/*.wav
+            .ci/physical-probe/*.stderr.txt
+          if-no-files-found: warn

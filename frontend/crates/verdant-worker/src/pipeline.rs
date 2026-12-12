@@ -868,4 +868,26 @@ mod tests {
         assert_eq!(&*decoded.tracks[0].hz, &[220.0_f32, 220.0, 0.0, 330.0]);
         assert!(decoded.time_map.is_some());
     }
+
+    #[test]
+    fn minimal_physical_npz_round_trips(){
+        let dir=TempDir::new();
+        let control=AcousticControlTrack{
+            f0_hz:vec![220.,220.,0.,330.],voiced:vec![true,true,false,true],
+            phonetic_classes:vec!["vowel".into();4],phone_identity:vec![1,1,0,2],
+            segment_identity:vec![0,0,-1,1],continuity_identity:vec![0,0,-1,0],
+            period_seconds:0.005,origin_seconds:0.,
+        };
+        let mapping=(vec![0.,0.01,0.01,0.02],vec![0.,0.01,0.015,0.025]);
+        let rests=[[0.01,0.015]];
+        write_minimal_native_npz(&dir.0,&control,&mapping,Some((-0.037619,&rests))).unwrap();
+        let bytes=fs::read(dir.0.join("native.npz")).unwrap();
+        let map=verdant_backend::artifact::read_pitch_from_npz(&bytes).unwrap().time_map.unwrap();
+        assert_eq!(map.render_seconds,mapping.0);
+        assert_eq!(map.authored_seconds,mapping.1);
+        let clock=map.pcm_clock.unwrap();
+        assert_eq!(clock.origin_seconds,-0.037619);
+        assert_eq!(clock.rest_intervals,rests);
+        clock.validate(0.025,48000,clock.frame(0.025,48000).unwrap()).unwrap();
+    }
 }

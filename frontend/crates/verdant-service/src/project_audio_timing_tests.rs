@@ -140,3 +140,30 @@ fn dyn_inside_a_retimed_vowel_uses_the_corrected_clock_once(){
     assert!((at(1.05)-0.5*10f32.powf(-6./20.)).abs()<1e-6,"DYN halfway to an interior note point must not be remapped through the old acoustic clock");
     assert!((at(1.1)-0.5).abs()<1e-6);
 }
+
+#[test]
+fn physical_pcm_keeps_score_clock(){
+    use verdant_backend::post::PhysicalPcmClock;
+    let (_,source)=marker_source(true,0.037619,48_000);
+    let mut audio=source.audio;
+    let origin=-0.037619;
+    let clock=PhysicalPcmClock{origin_seconds:origin,rest_intervals:vec![[0.081081,0.082081]]};
+    let mut map=TimeMap::new(vec![0.,0.085,0.085,0.125],vec![0.,0.081081,0.082081,0.125216]).unwrap();
+    let count=clock.frame(0.125216,48_000).unwrap();
+    let lo=clock.frame(0.081081,48_000).unwrap();
+    let hi=clock.frame(0.082081,48_000).unwrap();
+    let mut samples=(0..count).map(|i|(i as f64*std::f64::consts::TAU*440./48000.).sin()as f32).collect::<Vec<_>>();
+    samples[lo..hi].fill(0.);
+    audio.samples=samples.into();
+    map.pcm_clock=Some(clock.clone());
+    audio.time_map=Some(map);
+    let (same,physical)=retime_phrase_pcm(&audio,origin,48_000).unwrap();
+    assert!(Arc::ptr_eq(&same,&audio.samples),"already physical PCM must never be warped");
+    assert_eq!(physical.render_seconds[1],lo as f64/48000.);
+    let (converted,_)=retime_phrase_pcm(&audio,origin,44_100).unwrap();
+    assert_eq!(converted.len(),clock.frame(0.125216,44_100).unwrap());
+    let lo44=clock.frame(0.081081,44_100).unwrap();
+    let hi44=clock.frame(0.082081,44_100).unwrap();
+    assert!(converted[lo44..hi44].iter().all(|x|*x==0.));
+    assert!(retime_phrase_pcm(&audio,origin+0.001,48_000).is_err());
+}

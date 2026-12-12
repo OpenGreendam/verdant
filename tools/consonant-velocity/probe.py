@@ -18,6 +18,7 @@ from pathlib import Path
 import subprocess
 import sys
 import wave
+import zipfile
 
 
 def vowel_metrics(samples, hz):
@@ -52,7 +53,17 @@ def vowel_metrics(samples, hz):
                 brightness_db=10 * math.log10(brightness))
 
 
-def pitch_matrix(request, template, worker, output):
+def assert_physical_cache(workspace):
+    files = sorted((workspace / "cache").glob("*/native.npz"))
+    assert files, f"no verified phrase artifacts in {workspace}"
+    for path in files:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            assert "pcm_score_origin_seconds_v1.npy" in names, path
+            assert "pcm_score_rest_intervals_v1.npy" in names, path
+
+
+def pitch_matrix(request, template, worker, output, physical_clock=False):
     # Independent neutral /a/ notes with no PIT, DYN, vibrato or effects.
     # Compare each with a matched integral-hop note from the same voice.
     cases = [(midi, ms) for midi in (57, 69, 78)
@@ -82,6 +93,8 @@ def pitch_matrix(request, template, worker, output):
         rendered = request(f'render-{bpm}', 'render', dict(path=str(path), output=str(wav),
             workspace=str(output / f'jobs-{bpm}'), encoding='Pcm16', sample_rate=48000,
             channels=1, effects=False, seed=42, **worker))
+        if physical_clock:
+            assert_physical_cache(output / f'jobs-{bpm}')
         with wave.open(str(wav), 'rb') as audio:
             assert (audio.getsampwidth(), audio.getnchannels(), audio.getframerate()) == (2, 1, 48000)
             pcm = array.array('h', audio.readframes(audio.getnframes()))
@@ -109,6 +122,7 @@ def pitch_matrix(request, template, worker, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pitch-matrix', action='store_true')
+    parser.add_argument('--physical-clock', action='store_true', help='require negotiated physical PCM in every verified cache artifact')
     for name in ("cli", "worker", "voice-registry", "onnxruntime-library", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
@@ -142,11 +156,13 @@ def main():
         return response["result"]
 
     admitted = request("voice", "voice.verify", worker)
+    if args.physical_clock:
+        assert admitted["capabilities"]["physical_score_clock"] == "score-clock-v1", admitted
     base = output / "base.verp"
     request("new-base", "project.new", {"output": str(base)})
     template = request("inspect-base", "project.inspect", {"path": str(base)})["project"]
     if args.pitch_matrix:
-        pitch_matrix(request, template, worker, output)
+        pitch_matrix(request, template, worker, output, args.physical_clock)
     samples, rows = {}, []
     for scenario, start_tick in (("regular", 1920), ("opening", 0), ("overlap", 24)):
         scenario_rows = []
@@ -194,6 +210,8 @@ def main():
                 "workspace": str(workspace), "job_id": rendered["job_id"],
             })
             assert verified["artifacts_verified"], verified
+            if args.physical_clock:
+                assert_physical_cache(workspace)
             with wave.open(str(wav), "rb") as audio:
                 assert (audio.getsampwidth(), audio.getnchannels(), audio.getframerate()) == (2, 1, 48000)
                 frames = audio.getnframes()
@@ -231,6 +249,25 @@ def main():
                 with wave.open(str(selected), "rb") as audio:
                     assert audio.getnframes() == 24000
                     assert audio.readframes(24000) == pcm[origin * 2:], "selection shifted the vowel"
+                if args.physical_clock:
+                    full44 = output / "opening-64-44100.wav"
+                    selection44 = output / "opening-64-44100-selection.wav"
+                    params44 = {"path": str(path), "workspace": str(workspace),
+                                "encoding": "Pcm16", "sample_rate": 44100, "channels": 1,
+                                "effects": False, "seed": 42, **worker}
+                    result44 = request("render-44100", "render", {**params44, "output": str(full44)})
+                    origin44 = result44["score_zero_frame"]
+                    assert origin44 == max(0, -round(min(p["start_seconds"] for p in phrases) * 44100))
+                    selected44 = request("render-selection-44100", "render", {**params44,
+                        "output": str(selection44), "start_tick": 0, "end_tick": 960})
+                    assert selected44["score_zero_frame"] == 0
+                    with wave.open(str(full44), "rb") as audio:
+                        assert audio.getframerate() == 44100 and audio.getnframes() == origin44 + 22050
+                        data44 = audio.readframes(audio.getnframes())
+                    with wave.open(str(selection44), "rb") as audio:
+                        assert audio.getframerate() == 44100 and audio.getnframes() == 22050
+                        assert audio.readframes(22050) == data44[origin44 * 2:], "44.1 kHz selection shifted the vowel"
+                    assert_physical_cache(workspace)
         assert scenario_rows[1]["consonant_seconds"] > scenario_rows[2]["consonant_seconds"] > scenario_rows[3]["consonant_seconds"]
         assert samples[f"{scenario}-none"] == samples[f"{scenario}-64"], "neutral VEL changed PCM"
         assert samples[f"{scenario}-32"] != samples[f"{scenario}-64"]
@@ -245,6 +282,8 @@ def main():
     summary = {"schema": "verdant-velocity-audio-probe/1", "seed": 42,
                "voice_catalog": admitted["capabilities"]["voices"],
                "neutral_pcm_identical": True, "all_variants_fresh_render": True,
+               "physical_clock_verified": args.physical_clock,
+               "selection_44100_verified": args.physical_clock,
                "comparisons": rows, "scenarios": ["regular", "opening", "overlap"],
                "selection_matches_full_after_preroll": True, "comparison_order": [32, 64, 96],
                "comparison_interval_seconds": 2,
