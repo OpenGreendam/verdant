@@ -195,13 +195,27 @@ impl Acoustic<'_>{
     }
 }
 struct SampleGrid{f0:Vec<f32>,gate:Vec<f32>,active:Vec<f32>,high:Vec<f32>,prefix:Vec<f64>}
+/// Neumaier compensated accumulation. A plain f64 sum of a constant fraction
+/// drifts by a per-step rounding bias once the total reaches the next binade,
+/// and over a long constant-frequency segment that bias exceeds the phase
+/// gate without any real divergence between the two oscillator clocks.
+struct PhaseSum{total:f64,correction:f64}
+impl PhaseSum{
+    fn new()->Self{Self{total:0.,correction:0.}}
+    fn add(&mut self,value:f64){
+        let next=self.total+value;
+        self.correction+=if self.total.abs()>=value.abs(){(self.total-next)+value}else{(value-next)+self.total};
+        self.total=next;
+    }
+    fn value(&self)->f64{self.total+self.correction}
+}
 fn samples(clock:&Clock,a:&Acoustic<'_>,rate:usize)->SampleGrid{
     let b=clock.boundaries(rate);
     let hop=rate/200;
     let len=clock.frames*hop;
     let mut grid=SampleGrid{f0:Vec::with_capacity(len),gate:Vec::with_capacity(len),
         active:Vec::with_capacity(len),high:Vec::with_capacity(len),prefix:vec![0.]};
-    let mut phase=0.;
+    let mut phase=PhaseSum::new();
     for n in 0..len{
         let p=clock.at(&b,n);
         let active=p.is_some_and(|p|a.active(p));
@@ -211,8 +225,8 @@ fn samples(clock:&Clock,a:&Acoustic<'_>,rate:usize)->SampleGrid{
         grid.gate.push(if voiced{1.}else{0.});
         grid.active.push(if active{1.}else{0.});
         grid.high.push(if active&&a.semantic[p.unwrap().index*16+6]<=0.5{1.}else{0.});
-        phase+=f64::from(hz)/rate as f64;
-        if (n+1)%hop==0{grid.prefix.push(phase);}
+        phase.add(f64::from(hz)/rate as f64);
+        if (n+1)%hop==0{grid.prefix.push(phase.value());}
     }
     // Native voiced transitions retain a short physical-time cosine gate.
     // Do not divide by duration or compensate amplitude.
@@ -235,21 +249,24 @@ fn samples(clock:&Clock,a:&Acoustic<'_>,rate:usize)->SampleGrid{
 /// One physical phase integral, sampled on both oscillator clocks. A low
 /// increment is the sum of the three corresponding high-rate increments.
 /// Carry the float32 rounding residual so it cannot accumulate across cores.
+/// Both accumulators are compensated so a long constant-frequency segment
+/// cannot turn per-step rounding bias into a false divergence.
 /// This does not change the high-rate F0 or apply a time-map derivative.
 fn share_phase_clock(low:&mut SampleGrid,high:&SampleGrid)->Result<()>{
     ensure!(low.f0.len()*3==high.f0.len()&&low.prefix.len()==high.prefix.len(),
         "physical oscillator grids disagree");
     low.prefix.clear();low.prefix.push(0.);
-    let mut phase=0.;let mut residual=0.;
+    let mut phase=PhaseSum::new();let mut residual=0.;
     for (n,(hz,three)) in low.f0.iter_mut().zip(high.f0.chunks_exact(3)).enumerate(){
         let exact=three.iter().map(|&v|f64::from(v)).sum::<f64>()/3.+residual;
         *hz=exact as f32;
         residual=exact-f64::from(*hz);
-        phase+=f64::from(*hz)/16000.;
+        phase.add(f64::from(*hz)/16000.);
         if (n+1)%80==0{
             let expected=high.prefix[low.prefix.len()];
-            ensure!((phase-expected).abs()<1e-6,"low/high physical phase divergence");
-            low.prefix.push(phase);
+            let value=phase.value();
+            ensure!((value-expected).abs()<1e-6,"low/high physical phase divergence");
+            low.prefix.push(value);
         }
     }
     Ok(())
@@ -519,6 +536,45 @@ mod tests{
         let n=f0.len()/3;
         let high=SampleGrid{f0,gate:vec![],active:vec![],high:vec![],prefix};
         let mut low=SampleGrid{f0:vec![300.;n],gate:vec![],active:vec![],high:vec![],prefix:vec![0.;high.prefix.len()]};
+        share_phase_clock(&mut low,&high).unwrap();
+        for (&lo,&hi) in low.prefix.iter().zip(&high.prefix){assert!((lo-hi).abs()<1e-7);}
+    }
+    #[test]
+    fn fully_voiced_constant_frequency_does_not_trip_the_phase_gate(){
+        // A constant 2000 Hz segment steps the low-rate grid by exactly 1/8 and
+        // the high-rate grid by a fraction that is not exactly 1/24. Once the
+        // physical phase enters the [2^16, 2^17) binade, a plain f64 high-side
+        // sum picks up a per-step rounding bias wide enough to exceed the whole
+        // 1e-6 gate tolerance, so the two grids may agree only under
+        // compensated accumulation. 46 s keeps the whole second half inside
+        // that binade and stays under the decoder frame limit.
+        let seconds=46;
+        let frames=200*seconds;
+        let drift=|prefix:&[f64]|prefix.iter().enumerate()
+            .map(|(k,&v)|(v-10.*k as f64).abs()).fold(0.,f64::max);
+        use crate::NumericArray;
+        // Assert the regime first: a plain sum must really exceed the gate.
+        // Without this the constant segment would pass either way.
+        let mut plain=vec![0.];let mut phase=0.;
+        for (i,&hz) in vec![2000_f32;frames*240].iter().enumerate(){
+            phase+=f64::from(hz)/48000.;
+            if (i+1)%240==0{plain.push(phase);}
+        }
+        assert!(drift(&plain)>1e-6,"plain 2000 Hz phase bias must exceed the gate, else this test proves nothing");
+        let c=Clock::new(&[0.,seconds as f64],&[0.,seconds as f64],frames,0.).unwrap();
+        let mut arrays=Arrays::new();
+        for (key,value) in [("active",1.),("voiced",1.),("f0_hz",2000.)]{
+            arrays.insert(key.into(),NumericArray::new(vec![frames],if key=="active"||key=="voiced"{"bool"}else{"float32"},
+                vec![value;frames]).unwrap());
+        }
+        let semantic=vec![0.;frames*16];
+        let a=Acoustic{a:&arrays,semantic:&semantic,authored:None};
+        let high=samples(&c,&a,48000);
+        let mut low=samples(&c,&a,16000);
+        assert!(high.f0.iter().all(|&v|v==2000.)&&low.f0.iter().all(|&v|v==2000.),
+            "a fully voiced constant segment must produce one constant frequency on both grids");
+        assert!(*high.prefix.last().unwrap()>65536.&&*high.prefix.last().unwrap()<131072.,
+            "the segment must reach the binade the gate is sensitive to");
         share_phase_clock(&mut low,&high).unwrap();
         for (&lo,&hi) in low.prefix.iter().zip(&high.prefix){assert!((lo-hi).abs()<1e-7);}
     }
