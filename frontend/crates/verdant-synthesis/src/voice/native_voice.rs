@@ -11,6 +11,7 @@ use super::{CONTROLS, RESOLVED_NEIGHBOR_ENCODING, neighbor_encoding_from_contrac
 
 mod controls;
 mod decode;
+pub mod score_clock;
 mod semantics;
 
 pub fn features(conditions: &Arrays, plan: &NativePlan) -> Result<Vec<f32>> {

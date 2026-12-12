@@ -1,0 +1,401 @@
+//! Experimental direct score-clock decoder for the admitted 0.1.0 voice.
+//! The 200 Hz learned controllers keep their original clock. Their spectral
+//! coefficients are sampled on a uniform physical 200 Hz lattice, while
+//! oscillator and activity masks are provided on the physical sample grids.
+//! This is an explicit offline API, not the worker's default output contract.
+use std::collections::BTreeMap;
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
+use sha2::{Digest,Sha256};
+use crate::{Arrays, graph::{GraphSession, GraphTensor, TensorData},
+    model::VoicePackage, parameters};
+use super::super::{CONTROLS,validate_conditions,white_noise};
+
+const SOURCE: &str = "8b6b7c584d1d2b0cd8550e38e3d303c24614e9a60f3689aea9320ad671f38412";
+const EDGES: [(&str,&str);7] = [
+    ("/low_decoder/Gather_4_output_0","score_f0_16"),
+    ("/fullband/synthesizer/Gather_2_output_0","score_f0_48"),
+    ("/low_decoder/Flatten_output_0","score_periodic_16"),
+    ("/fullband/synthesizer/Flatten_output_0","score_periodic_48"),
+    ("/low_decoder/Cast_11_output_0","score_active_16"),
+    ("/fullband/synthesizer/Cast_15_output_0","score_active_48"),
+    ("/fullband/Cast_output_0","score_highband_48"),
+];
+const CORE:usize=64;
+const CONTEXT:usize=16;
+const RATE:usize=48000;
+const HOP:usize=240;
+const MAX_FRAMES:usize=24000;
+
+/// The source graph is immutable and independently admitted. This small
+/// protobuf reader only derives a new interface from that exact graph.
+#[derive(Clone,Copy)]
+struct Field<'a>{number:u64,wire:u64,body:&'a[u8],raw:&'a[u8]}
+fn vi(bytes:&[u8],offset:&mut usize)->Result<u64>{
+    let mut result=0;
+    for shift in (0..64).step_by(7){
+        let value=*bytes.get(*offset).context("truncated protobuf varint")?;
+        *offset+=1;
+        ensure!(shift<63||value<=1,"protobuf varint overflow");
+        result|=u64::from(value&127)<<shift;
+        if value&128==0{return Ok(result)}
+    }
+    anyhow::bail!("protobuf varint overflow")
+}
+fn fields(bytes:&[u8])->Result<Vec<Field<'_>>>{
+    let mut offset=0;
+    let mut out=Vec::new();
+    while offset<bytes.len(){
+        let start=offset;
+        let tag=vi(bytes,&mut offset)?;
+        let (number,wire)=(tag>>3,tag&7);
+        ensure!(number!=0,"invalid protobuf field");
+        let size=match wire{
+            0=>{let b=offset;vi(bytes,&mut offset)?;out.push(Field{number,wire,body:&bytes[b..offset],raw:&bytes[start..offset]});continue},
+            1=>8,5=>4,
+            2=>usize::try_from(vi(bytes,&mut offset)?)?,
+            _=>anyhow::bail!("unsupported protobuf wire type"),
+        };
+        let end=offset.checked_add(size).filter(|&n|n<=bytes.len()).context("truncated protobuf field")?;
+        out.push(Field{number,wire,body:&bytes[offset..end],raw:&bytes[start..end]});
+        offset=end;
+    }
+    Ok(out)
+}
+fn put_varint(out:&mut Vec<u8>,mut value:u64){
+    while value>=128{out.push((value as u8&127)|128);value>>=7;}
+    out.push(value as u8)
+}
+fn blob(out:&mut Vec<u8>,number:u64,value:&[u8]){
+    put_varint(out,number*8+2);put_varint(out,value.len() as u64);out.extend_from_slice(value);
+}
+fn message(number:u64,value:&[u8])->Vec<u8>{
+    let mut out=Vec::new();blob(&mut out,number,value);out
+}
+fn input_info(name:&str)->Vec<u8>{
+    // ValueInfoProto(TypeProto.Tensor(FLOAT, [1, symbolic sample count])).
+    let mut shape=message(1,&[8,1]);
+    let dim=message(2,format!("score_samples_{}",name.rsplit('_').next().unwrap()).as_bytes());
+    blob(&mut shape,1,&dim);
+    let mut tensor=vec![8,1];blob(&mut tensor,2,&shape);
+    let mut info=message(1,name.as_bytes());blob(&mut info,2,&message(1,&tensor));info
+}
+fn derive_graph(original:&[u8])->Result<Vec<u8>>{
+    ensure!(hex::encode(Sha256::digest(original))==SOURCE,
+        "score-clock decoder requires the exact admitted 0.1.0 decoder; a new graph needs an explicit port");
+    let mut replaced=[false;7];
+    let mut model=Vec::with_capacity(original.len()+1024);
+    let mut graphs=0;
+    for field in fields(original)?{
+        if field.number!=7{model.extend_from_slice(field.raw);continue}
+        ensure!(field.wire==2,"invalid ModelProto graph");
+        graphs+=1;
+        let mut graph=Vec::with_capacity(field.body.len());
+        for item in fields(field.body)?{
+            if item.number==1 && item.wire==2{
+                let node=fields(item.body)?;
+                let outputs:Vec<_>=node.iter().filter(|f|f.number==2&&f.wire==2).collect();
+                if outputs.len()==1{
+                    if let Some(index)=EDGES.iter().position(|&(old,_)|old.as_bytes()==outputs[0].body){
+                        ensure!(!replaced[index],"duplicate pinned graph edge");
+                        replaced[index]=true;
+                        let (old,new)=EDGES[index];
+                        let mut identity=message(1,new.as_bytes());
+                        blob(&mut identity,2,old.as_bytes());
+                        blob(&mut identity,3,format!("score_clock/{new}").as_bytes());
+                        blob(&mut identity,4,b"Identity");
+                        blob(&mut graph,1,&identity);
+                        continue
+                    }
+                }
+            }
+            graph.extend_from_slice(item.raw);
+        }
+        for (_,name) in EDGES{blob(&mut graph,11,&input_info(name));}
+        blob(&mut model,7,&graph);
+    }
+    ensure!(graphs==1&&replaced.iter().all(|&v|v),"incomplete pinned score-clock graph derivation");
+    Ok(model)
+}
+
+#[derive(Clone,Copy,Debug)]
+struct Position{r:f64,index:usize,lo:usize,hi:usize}
+#[derive(Debug)]
+struct Clock{source:Vec<usize>,score:Vec<f64>,origin:f64,frames:usize,count:usize}
+impl Clock{
+    fn new(render:&[f64],score:&[f64],source_frames:usize,origin:f64)->Result<Self>{
+        ensure!(render.len()==score.len()&&(2..=8193).contains(&score.len())
+            &&(1..=MAX_FRAMES).contains(&source_frames)&&origin.is_finite()&&origin.abs()<1e8
+            &&render[0]==0.&&score[0]==0.
+            &&render.iter().chain(score).all(|v|v.is_finite())
+            &&render.windows(2).all(|w|w[0]<=w[1])
+            &&score.windows(2).all(|w|w[0]<w[1])
+            &&*score.last().unwrap()<=120.,"invalid physical score clock");
+        let source:Vec<_>=render.iter().map(|&t|(t*200.).round() as usize).collect();
+        ensure!(source.last()==Some(&source_frames)&&source.iter().zip(render)
+            .all(|(&n,&t)|(n as f64/200.-t).abs()<1e-8),"source boundaries must be on the acoustic lattice");
+        let mut clock=Self{source,score:score.to_vec(),origin,frames:0,count:0};
+        clock.count=*clock.boundaries(RATE).last().unwrap();
+        clock.frames=clock.count.div_ceil(HOP);
+        ensure!((1..=MAX_FRAMES).contains(&clock.frames),"empty or oversized physical decoder clock");
+        Ok(clock)
+    }
+    fn boundaries(&self,rate:usize)->Vec<usize>{
+        let zero=(self.origin*rate as f64).round() as i64;
+        self.score.iter().map(|&t|(((self.origin+t)*rate as f64).round() as i64-zero) as usize).collect()
+    }
+    fn at(&self,b:&[usize],sample:usize)->Option<Position>{
+        if sample>=*b.last()?{return None}
+        let j=b.partition_point(|&x|x<=sample)-1;
+        let (lo,hi)=(self.source[j],self.source[j+1]);
+        if lo==hi{return None}
+        let r=lo as f64+(hi-lo) as f64*(sample-b[j]) as f64/(b[j+1]-b[j]) as f64;
+        Some(Position{r,index:(r.floor() as usize).clamp(lo,hi-1),lo,hi})
+    }
+}
+struct Acoustic<'a>{a:&'a Arrays,semantic:&'a[f32]}
+impl Acoustic<'_>{
+    fn active(&self,p:Position)->bool{self.a["active"].values[p.index]==1.}
+    fn voiced(&self,p:Position)->bool{self.a["voiced"].values[p.index]==1.&&self.active(p)}
+    fn hz(&self,p:Position)->f32{self.a["f0_hz"].values[p.index] as f32}
+    fn bracket(&self,p:Position)->(usize,usize,f32){
+        let x=p.r-0.5;
+        let l=x.floor() as isize;
+        let choose=|i:isize|{
+            if i<p.lo as isize||i>=p.hi as isize{return p.index}
+            let i=i as usize;
+            if self.a["voiced"].values[i]!=self.a["voiced"].values[p.index]
+                ||self.a["active"].values[i]!=self.a["active"].values[p.index]{p.index}else{i}
+        };
+        (choose(l),choose(l+1),(x-x.floor()) as f32)
+    }
+    fn interpolated_hz(&self,p:Position)->f32{
+        let (l,r,w)=self.bracket(p);
+        let v=&self.a["f0_hz"].values;
+        v[l] as f32*(1.-w)+v[r] as f32*w
+    }
+}
+struct SampleGrid{f0:Vec<f32>,gate:Vec<f32>,active:Vec<f32>,high:Vec<f32>,prefix:Vec<f64>}
+fn samples(clock:&Clock,a:&Acoustic<'_>,rate:usize)->SampleGrid{
+    let b=clock.boundaries(rate);
+    let hop=rate/200;
+    let len=clock.frames*hop;
+    let mut grid=SampleGrid{f0:Vec::with_capacity(len),gate:Vec::with_capacity(len),
+        active:Vec::with_capacity(len),high:Vec::with_capacity(len),prefix:vec![0.]};
+    let mut phase=0.;
+    for n in 0..len{
+        let p=clock.at(&b,n);
+        let active=p.is_some_and(|p|a.active(p));
+        let voiced=p.is_some_and(|p|a.voiced(p));
+        let hz=if voiced{a.interpolated_hz(p.unwrap())}else{300.};
+        grid.f0.push(hz);
+        grid.gate.push(if voiced{1.}else{0.});
+        grid.active.push(if active{1.}else{0.});
+        grid.high.push(if active&&a.semantic[p.unwrap().index*16+6]<=0.5{1.}else{0.});
+        phase+=f64::from(hz)/rate as f64;
+        if (n+1)%hop==0{grid.prefix.push(phase);}
+    }
+    // Native voiced transitions retain a short physical-time cosine gate.
+    // Do not divide by duration or compensate amplitude.
+    let fade=rate/400;
+    let mut start=0;
+    while start<len{
+        if grid.gate[start]==0.{start+=1;continue}
+        let mut end=start+1;
+        while end<len&&grid.gate[end]!=0.{end+=1;}
+        let m=fade.min(end-start);
+        for i in 0..m{
+            let v=(std::f64::consts::FRAC_PI_2*i as f64/(fade-1) as f64).sin().powi(2) as f32;
+            grid.gate[start+i]*=v;
+            grid.gate[end-1-i]*=v;
+        }
+        start=end;
+    }
+    grid
+}
+fn phase_error(a:f64,b:f64)->f64{((a-b+0.5).rem_euclid(1.)-0.5).abs()}
+
+fn frame_controls(clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32>>)
+    ->(BTreeMap<String,Vec<f32>>,Vec<u8>,Vec<u8>){
+    let b=clock.boundaries(RATE);
+    let mut values:BTreeMap<String,Vec<f32>>=CONTROLS.into_iter().chain([("semantic",16),("f0_hz",1)])
+        .map(|(key,width)|(key.into(),Vec::with_capacity(clock.frames*width))).collect();
+    let mut voiced=Vec::with_capacity(clock.frames);
+    let mut active=Vec::with_capacity(clock.frames);
+    for frame in 0..clock.frames{
+        let center=frame*HOP+HOP/2;
+        let p=clock.at(&b,center).filter(|&p|a.active(p)).or_else(||
+            (frame*HOP..(frame+1)*HOP).filter_map(|n|clock.at(&b,n)
+                .filter(|&p|a.active(p)).map(|p|(n.abs_diff(center),p)))
+                .min_by_key(|&(distance,_)|distance).map(|(_,p)|p));
+        active.push(u8::from(p.is_some()));
+        voiced.push(u8::from(p.is_some_and(|p|a.voiced(p))));
+        for (key,width) in CONTROLS{
+            let row=values.get_mut(key).unwrap();
+            if let Some(p)=p{
+                let (l,r,w)=a.bracket(p);
+                let src=&controls[key];
+                row.extend((0..width).map(|i|src[l*width+i]*(1.-w)+src[r*width+i]*w));
+            }else{row.resize(row.len()+width,0.);}
+        }
+        let row=values.get_mut("semantic").unwrap();
+        if let Some(p)=p{row.extend_from_slice(&a.semantic[p.index*16..(p.index+1)*16]);}
+        else{row.resize(row.len()+16,0.);}
+        values.get_mut("f0_hz").unwrap().push(p.filter(|&p|a.voiced(p)).map_or(0.,|p|a.hz(p)));
+    }
+    (values,voiced,active)
+}
+fn decode(package:&VoicePackage,clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32>>,
+    options:&Value,seed:u64)->Result<Vec<f32>>{
+    let model=derive_graph(&package.decoder_graph)?;
+    let mut session=GraphSession::new(&model,options,2)?;
+    let (inputs,outputs)=super::decode::decoder_abi();
+    let mut abi=inputs.to_vec();
+    for (_,name) in EDGES{abi.push((name,1,&[1,-1]));}
+    session.require_interface(&abi,outputs)?;
+    let (frames,voiced,active)=frame_controls(clock,a,controls);
+    let low=samples(clock,a,16000);
+    let high=samples(clock,a,48000);
+    let mut pcm=Vec::with_capacity(clock.count);
+    for first in (0..clock.frames).step_by(CORE){
+        let last=(first+CORE).min(clock.frames);
+        let begin=first.saturating_sub(CONTEXT);
+        let end=(last+CONTEXT).min(clock.frames);
+        let count=end-begin;
+        let mut input=BTreeMap::new();
+        for (key,width) in CONTROLS.into_iter().chain([("semantic",16),("f0_hz",1)]){
+            let shape=if key=="f0_hz"{vec![1,count as i64]}else{vec![1,count as i64,width as i64]};
+            input.insert(key.into(),GraphTensor::f32(shape,frames[key][begin*width..end*width].to_vec())?);
+        }
+        for (key,v) in [("voiced",&voiced),("active",&active)]{
+            input.insert(key.into(),GraphTensor::new(vec![1,count as i64],TensorData::Bool(v[begin..end].to_vec()))?);
+        }
+        for (suffix,grid,hop,noise_seed) in [("16",&low,80,seed),("48",&high,240,seed^0x48000)]{
+            let (start,stop)=(begin*hop,end*hop);
+            for (key,v) in [("f0",&grid.f0),("periodic",&grid.gate),("active",&grid.active)]{
+                input.insert(format!("score_{key}_{suffix}"),GraphTensor::f32(vec![1,(stop-start) as i64],v[start..stop].to_vec())?);
+            }
+            if hop==240{input.insert("score_highband_48".into(),GraphTensor::f32(vec![1,(stop-start) as i64],grid.high[start..stop].to_vec())?);}
+            input.insert(format!("white_noise{suffix}"),GraphTensor::f32(vec![1,(stop-start) as i64],white_noise(noise_seed,stop-start,start))?);
+            input.insert(format!("phase{suffix}_in"),GraphTensor::new(vec![1],TensorData::F64(vec![grid.prefix[begin].rem_euclid(1.)]))?);
+        }
+        let output=session.run(input)?;
+        for (suffix,grid) in [("16",&low),("48",&high)]{
+            let value=&output[&format!("phase{suffix}_out")];
+            let actual=value.f64_values()?[0];
+            ensure!(value.shape==[1]&&(0. ..1.).contains(&actual)&&phase_error(actual,grid.prefix[end].rem_euclid(1.))<=1e-7,
+                "physical phase clock mismatch");
+        }
+        let wave=&output["waveform"];
+        ensure!(wave.shape==[1,(count*HOP) as i64],"physical waveform length mismatch");
+        pcm.extend_from_slice(&wave.f32_values()?[(first-begin)*HOP..(last-begin)*HOP]);
+    }
+    pcm.truncate(clock.count);
+    ensure!(pcm.len()==clock.count&&pcm.iter().zip(&high.active).all(|(&s,&active)|s.is_finite()&&(active!=0.||s==0.)),
+        "physical waveform failed length, finite or exact rest contract");
+    Ok(pcm)
+}
+
+/// A distinct PCM contract: these samples are ALREADY on the authored score
+/// clock. Passing this to legacy retime_phrase_pcm would be a caller error.
+#[derive(Debug)]
+pub struct PhysicalPhrase{
+    pub samples:Vec<f32>,
+    pub sample_rate:u32,
+    pub score_origin_seconds:f64,
+    pub acoustic_frames:usize,
+    pub physical_filter_frames:usize,
+}
+/// Render the admitted voice directly on the physical 48kHz score clock.
+/// No F0 derivative compensation, no post-decode per-phone resampling.
+/// The normal worker remains unchanged until its distinct PCM/cache/trace
+/// contract and output-rate conversion have been integrated and tested.
+pub fn render_score(package:&VoicePackage,score:&Value,provided_control:Option<&Value>,
+    options:&Value,origin_seconds:f64,seed:u64)->Result<PhysicalPhrase>{
+    let plan=parameters::plan_voice_score(&package.voice,score,provided_control,options)?;
+    let reference=parameters::plan_native_reference_score(&package.voice,score,provided_control,options)?;
+    let target=super::super::conditions_for_package(&plan,package)?;
+    let reference_conditions=super::super::conditions_for_package(&reference,package)?;
+    let reference_f0=super::super::native_reference_from_plan(&reference)?;
+    let semantic=super::features(&target,&plan)?;
+    let (controller,_)=super::super::controller_conditions(&target,&reference_f0,Some(&reference_conditions))?;
+    let n=validate_conditions(&target)?;
+    ensure!(semantic.len()==n*16&&semantic.iter().all(|v|v.is_finite()),"invalid semantic frame clock");
+    let render:Vec<f64>=serde_json::from_value(plan.metadata["time_map_render_seconds"].clone())?;
+    let score:Vec<f64>=serde_json::from_value(plan.metadata["time_map_authored_seconds"].clone())?;
+    let clock=Clock::new(&render,&score,n,origin_seconds)?;
+    let mut recurrent=GraphSession::new(&package.context_graph,options,2)?;
+    super::controls::require_recurrent_abi(&recurrent)?;
+    let mut accepted=GraphSession::new(&package.local_graph,options,2)?;
+    super::controls::require_accepted_abi(&accepted)?;
+    let controls=super::controls::predict(&controller,n,&mut recurrent,&mut accepted,&package.phone_table)?;
+    let a=Acoustic{a:&target,semantic:&semantic};
+    let samples=decode(package,&clock,&a,&controls,options,seed)?;
+    Ok(PhysicalPhrase{samples,sample_rate:48000,score_origin_seconds:origin_seconds,
+        acoustic_frames:n,physical_filter_frames:clock.frames})
+}
+
+#[cfg(test)]
+mod tests{
+    use super::*;
+    #[test]
+    fn physical_clock_retains_collapsed_gap_and_negative_origin(){
+        let c=Clock::new(&[0.,0.08,0.08,0.125],&[0.,0.081081,0.082081,0.125216],25,-0.037619).unwrap();
+        for rate in [16000,48000]{
+            let b=c.boundaries(rate);
+            assert_eq!(b[2]-b[1],rate/1000);
+            assert!(c.at(&b,b[1]-1).is_some());
+            assert!(c.at(&b,b[1]).is_none());
+            assert!(c.at(&b,b[2]-1).is_none());
+            assert_eq!(c.at(&b,b[2]).unwrap().index,16);
+            assert!(c.at(&b,*b.last().unwrap()).is_none());
+        }
+    }
+    #[test]
+    fn unadmitted_graph_and_invalid_clock_fail_closed(){
+        assert!(derive_graph(b"not the admitted graph").is_err());
+        assert!(Clock::new(&[0.,0.005],&[0.,0.],1,0.).is_err());
+        assert!(Clock::new(&[0.,0.006],&[0.,0.006],1,0.).is_err());
+    }
+    #[test]
+    #[ignore="requires canonical independently pinned voice and ORT library"]
+    fn real_score_clock_decoder(){
+        use serde_json::json;
+        let path=std::path::PathBuf::from(std::env::var_os("VERDANT_SCORE_CLOCK_VOICE").unwrap());
+        let pin=std::env::var("VERDANT_SCORE_CLOCK_MANIFEST_SHA256").unwrap();
+        let voice=crate::model::load_voice_package_with_manifest_pin(&path,&pin).unwrap();
+        for midi in [57,69,78]{
+            let durations=[0.162162,0.126486,0.081081,0.043135,0.050919];
+            let seg:Vec<_>=durations.iter().map(|&d|json!({"vowel":"a","duration_seconds":d,"midi_note":midi})).collect();
+            let score=json!({"title":"physical clock regression","synthesis":{"prosody_mode":"step","vowel_balance_db":0},"segments":seg});
+            let r=render_score(&voice,&score,None,&json!({}),0.,10008).unwrap();
+            let hz=440.*2f64.powf((midi as f64-69.)/12.);
+            let expected=(durations.iter().sum::<f64>()*48000.).round() as usize;
+            assert_eq!(r.samples.len(),expected);
+            let mut t=0.;
+            for d in durations{
+                let first=(t*48000_f64).round() as usize;
+                t+=d;
+                let last=(t*48000_f64).round() as usize;
+                let pad=480.min((last-first)/5);
+                let x=&r.samples[first+pad..last-pad];
+                let lag=48000./hz;
+                let lo=(lag*0.8) as usize;
+                let hi=((lag*1.2) as usize+2).min(x.len()/3);
+                let mean=x.iter().map(|&v|f64::from(v)).sum::<f64>()/x.len() as f64;
+                let x:Vec<_>=x.iter().map(|&v|f64::from(v)-mean).collect();
+                let corr=|k:usize|{
+                    let (mut ab,mut aa,mut bb)=(0.,0.,0.);
+                    for (a,b) in x.iter().zip(&x[k..]){ab+=a*b;aa+=a*a;bb+=b*b;}
+                    ab/(aa*bb).sqrt().max(1e-20)
+                };
+                let best=(lo..=hi).max_by(|&a,&b|corr(a).total_cmp(&corr(b))).unwrap();
+                let (l,m,r)=(corr(best-1),corr(best),corr(best+1));
+                assert!(m>0.7&&best>lo&&best<hi,"periodicity failed: {m}");
+                let sub=best as f64+0.5*(l-r)/(l-2.*m+r);
+                let cents=1200.*((48000./sub)/hz).log2();
+                assert!(cents.abs()<5.,"{midi} {d} {cents} cents");
+            }
+        }
+    }
+}
