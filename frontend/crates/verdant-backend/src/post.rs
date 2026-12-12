@@ -114,7 +114,7 @@ pub fn dyn_envelope_for_phrase(
     };
     const EPSILON: f64 = 1e-9;
     if timing.method != "vowel-anchor-v1" || timing.notes.is_empty()
-        || !start_seconds.is_finite() || start_seconds < 0.0 || sample_rate == 0 {
+        || !start_seconds.is_finite() || sample_rate == 0 {
         return Err("invalid explicit phoneme timing for DYN".into());
     }
     let map = time_map.ok_or("phoneme-timed DYN requires the verified render-to-score time map")?;

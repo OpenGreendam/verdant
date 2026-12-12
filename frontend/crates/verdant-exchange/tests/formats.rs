@@ -40,7 +40,7 @@ fn svp_blicks_edits_and_shared_library_identity_are_real_fields(){
 fn vsqx3_and_vsqx4_preserve_namespace_voice_controller_tail_and_editable_score(){
     for bytes in [include_bytes!("fixtures/score.vsqx").as_slice(),include_bytes!("fixtures/score-v3.vsqx").as_slice()]{let mut first=exchange::import(Format::Vsqx,bytes,&ImportOptions::default()).unwrap();assert_eq!(first.project.ppq,960);assert_eq!(first.project.tracks[0].notes[0].start_tick,3000);assert_eq!(first.project.tracks[0].notes[0].duration_tick,480);assert_eq!(first.project.tracks[0].notes[0].pronunciation.phonemes,["a","I"]);assert_eq!(first.project.time_signatures[1].tick,5760);
         first.project.tracks[0].notes[0].lyric="new <&\"詞>".into();let out=exchange::export(Format::Vsqx,&first.project,&ExportOptions::default()).unwrap();let text=std::str::from_utf8(&out.bytes).unwrap();let doc=roxmltree::Document::parse(text).unwrap();assert_eq!(doc.root_element().tag_name().namespace(),if text.contains("<vsq4"){Some("http://www.yamaha.co.jp/vocaloid/schema/vsq4/")}else{Some("http://www.yamaha.co.jp/vocaloid/schema/vsq3/")});assert!(doc.descendants().any(|n|n.is_element()&&n.tag_name().namespace()==Some("urn:verdant:test")&&n.tag_name().name()=="note"));assert!(text.contains("BNGW7FG7E5TRSNC3"));assert!(text.contains(">900<"));
-        let again=exchange::import(Format::Vsqx,&out.bytes,&ImportOptions::default()).unwrap();assert_eq!(again.project.tracks[0].notes[0].lyric,"new <&\"詞>");assert_eq!(again.project.tracks[0].unknown["vsqx_track_number"],5);assert_eq!(again.project.tracks[0].notes[0].unknown["midi_velocity"],91);assert_eq!(again.project.time_signatures,first.project.time_signatures);
+        let again=exchange::import(Format::Vsqx,&out.bytes,&ImportOptions::default()).unwrap();assert_eq!(again.project.tracks[0].notes[0].lyric,"new <&\"詞>");assert_eq!(again.project.tracks[0].unknown["vsqx_track_number"],5);assert_eq!(again.project.tracks[0].notes[0].pronunciation.consonant_velocity,Some(91));assert!(!again.project.tracks[0].notes[0].unknown.contains_key("midi_velocity"));assert_eq!(again.project.time_signatures,first.project.time_signatures);
     }
 }
 #[test]
@@ -56,6 +56,102 @@ fn vpr_real_archive_roundtrip_keeps_480_ticks_unknown_fields_and_members(){
     let source=json!({"version":{"major":5,"minor":0,"revision":0},"masterTrack":{"tempo":{"global":{"isEnabled":false,"value":12000},"events":[{"pos":0,"value":12345}]},"timeSig":{"events":[{"bar":0,"numer":3,"denom":4}]}},"tracks":[{"type":0,"name":"score","parts":[{"pos":17,"duration":960,"name":"part","voice":{"compID":"BNGW7FG7E5TRSNC3","langID":1},"notes":[{"pos":1,"duration":479,"number":62,"velocity":0.5,"lyric":"original","phoneme":"a I","customNote":{"retained":true}}],"controllers":[{"name":"pitchBend","events":[{"pos":0,"value":0},{"pos":900,"value":1000}]}],"customPart":8}]}],"customRoot":9});
     let bytes=archive(&source,&[("Project/vendor.txt",b"retained\0bytes")]);let mut first=exchange::import(Format::Vpr,&bytes,&ImportOptions::default()).unwrap();assert_eq!(first.project.ppq,480);assert_eq!(first.project.tracks[0].notes[0].start_tick,18);first.project.tracks[0].notes[0].lyric="edited".into();let out=exchange::export(Format::Vpr,&first.project,&ExportOptions::default()).unwrap();let data=sequence(&out.bytes);assert_eq!(data["tracks"][0]["parts"][0]["notes"][0]["lyric"],"edited");assert_eq!(data["tracks"][0]["parts"][0]["notes"][0]["velocity"],0.5);assert_eq!(data["tracks"][0]["parts"][0]["notes"][0]["customNote"]["retained"],true);assert_eq!(data["tracks"][0]["parts"][0]["controllers"][0]["events"][1]["pos"],900);assert_eq!(data["customRoot"],9);
     let mut z=ZipArchive::new(Cursor::new(&out.bytes)).unwrap();let mut kept=Vec::new();z.by_name("Project/vendor.txt").unwrap().read_to_end(&mut kept).unwrap();assert_eq!(kept,b"retained\0bytes");let again=exchange::import(Format::Vpr,&out.bytes,&ImportOptions::default()).unwrap();assert_eq!(again.project.ppq,480);assert_eq!(again.project.tracks[0].notes[0].start_tick,18);
+}
+
+#[test]
+fn vocaloid_velocity_is_editable_consonant_timing_in_vsqx3_vsqx4_and_vpr() {
+    for bytes in [include_bytes!("fixtures/score-v3.vsqx").as_slice(), include_bytes!("fixtures/score.vsqx").as_slice()] {
+        let mut imported = exchange::import(Format::Vsqx, bytes, &ImportOptions::default()).unwrap();
+        assert_eq!(imported.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(91));
+        for value in [0, 127] {
+            imported.project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(value);
+            let exported = exchange::export(Format::Vsqx, &imported.project, &ExportOptions::default()).unwrap();
+            let again = exchange::import(Format::Vsqx, &exported.bytes, &ImportOptions::default()).unwrap();
+            let note = &again.project.tracks[0].notes[0];
+            assert_eq!(note.pronunciation.consonant_velocity, Some(value));
+            assert!(!note.unknown.contains_key("midi_velocity"));
+            assert_eq!((note.start_tick, note.duration_tick), (3000, 480));
+        }
+    }
+    let mut source = vpr_controller_score();
+    source["tracks"][0]["parts"][0]["notes"][0]["velocity"] = json!(0.5);
+    let bytes = archive(&source, &[]);
+    let mut imported = exchange::import(Format::Vpr, &bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(imported.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(64));
+    assert!(!imported.project.tracks[0].notes[0].unknown.contains_key("midi_velocity"));
+    let exported = exchange::export(Format::Vpr, &imported.project, &ExportOptions::default()).unwrap();
+    assert_eq!(sequence(&exported.bytes)["tracks"][0]["parts"][0]["notes"][0]["velocity"], 0.5);
+    imported.project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(103);
+    let exported = exchange::export(Format::Vpr, &imported.project, &ExportOptions::default()).unwrap();
+    assert_eq!(sequence(&exported.bytes)["tracks"][0]["parts"][0]["notes"][0]["velocity"], 103);
+    let again = exchange::import(Format::Vpr, &exported.bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(again.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(103));
+    // VEL is an editable field, independent of optional source-extension retention.
+    let without_extensions = exchange::import(Format::Vpr, &bytes,
+        &ImportOptions { preserve_extensions: false, ..Default::default() }).unwrap();
+    assert_eq!(without_extensions.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(64));
+}
+
+#[test]
+fn midi_note_force_and_singing_vel_are_independent_in_both_directions() {
+    let bytes = smf(480, &[0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 0, 0, 0xff, 0x2f, 0]);
+    let mut imported = exchange::import(Format::Midi, &bytes, &ImportOptions::default()).unwrap();
+    let note = &imported.project.tracks[0].notes[0];
+    assert_eq!(note.unknown["midi_velocity"], 100);
+    assert_eq!(note.pronunciation.consonant_velocity, None);
+    let exported = exchange::export(Format::Vpr, &imported.project, &ExportOptions::default()).unwrap();
+    assert_eq!(sequence(&exported.bytes)["tracks"][0]["parts"][0]["notes"][0]["velocity"], 64);
+    assert!(exported.report.issues.iter().any(|i| i.path.ends_with("/midi_velocity") && i.disposition == Disposition::Unsupported));
+    imported.project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(17);
+    let exported = exchange::export(Format::Vpr, &imported.project, &ExportOptions::default()).unwrap();
+    assert_eq!(sequence(&exported.bytes)["tracks"][0]["parts"][0]["notes"][0]["velocity"], 17);
+    let exported = exchange::export(Format::Midi, &imported.project, &ExportOptions::default()).unwrap();
+    let again = exchange::import(Format::Midi, &exported.bytes, &ImportOptions::default()).unwrap();
+    assert_eq!(again.project.tracks[0].notes[0].unknown["midi_velocity"], 100);
+    assert_eq!(again.project.tracks[0].notes[0].pronunciation.consonant_velocity, None);
+    assert!(exported.report.issues.iter().any(|i| i.path.ends_with("/consonant_velocity") && i.disposition == Disposition::Unsupported));
+}
+
+#[test]
+fn legacy_source_qualified_vel_roundtrips_without_becoming_midi_force() {
+    let vpr = archive(&vpr_controller_score(), &[]);
+    for (format, bytes, expected) in [(Format::Vsqx, include_bytes!("fixtures/score.vsqx").as_slice(), 91),
+        (Format::Vpr, vpr.as_slice(), 92)] {
+        let mut imported = exchange::import(format, bytes, &ImportOptions::default()).unwrap();
+        let note = &mut imported.project.tracks[0].notes[0];
+        note.pronunciation.consonant_velocity = None;
+        note.unknown.insert("midi_velocity".into(), json!(expected));
+        let exported = exchange::export(format, &imported.project, &ExportOptions::default()).unwrap();
+        let again = exchange::import(format, &exported.bytes, &ImportOptions::default()).unwrap();
+        assert_eq!(again.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(expected));
+        assert_eq!(imported.project.tracks[0].notes[0].pronunciation.consonant_velocity, None);
+        let midi = exchange::export(Format::Midi, &imported.project, &ExportOptions::default()).unwrap();
+        let again = exchange::import(Format::Midi, &midi.bytes, &ImportOptions::default()).unwrap();
+        assert_eq!(again.project.tracks[0].notes[0].unknown["midi_velocity"], 64);
+        assert!(midi.report.issues.iter().any(|i| i.path.ends_with("/consonant_velocity") && i.value == expected));
+        // Activating a typed VEL must not reactivate its obsolete storage as
+        // MIDI force. The source-qualified legacy field remains only metadata.
+        imported.project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(17);
+        let exported = exchange::export(format, &imported.project, &ExportOptions::default()).unwrap();
+        let again = exchange::import(format, &exported.bytes, &ImportOptions::default()).unwrap();
+        assert_eq!(again.project.tracks[0].notes[0].pronunciation.consonant_velocity, Some(17));
+        let midi = exchange::export(Format::Midi, &imported.project, &ExportOptions::default()).unwrap();
+        let again = exchange::import(Format::Midi, &midi.bytes, &ImportOptions::default()).unwrap();
+        assert_eq!(again.project.tracks[0].notes[0].unknown["midi_velocity"], 64);
+    }
+}
+
+#[test]
+fn unsupported_formats_report_singing_vel_and_invalid_vel_is_rejected() {
+    let mut project = project();
+    project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(117);
+    for format in [Format::Midi, Format::Svp, Format::Ufdata, Format::Ust, Format::Ustx] {
+        let exported = exchange::export(format, &project, &ExportOptions::default()).unwrap();
+        assert!(exported.report.issues.iter().any(|i| i.path.ends_with("/consonant_velocity")
+            && i.value == 117 && i.disposition == Disposition::Unsupported), "{format:?}");
+    }
+    project.tracks[0].notes[0].pronunciation.consonant_velocity = Some(128);
+    assert!(exchange::export(Format::Vpr, &project, &ExportOptions::default()).is_err());
 }
 
 fn gain_nodes(note: &Note) -> Vec<(i64, i64)> {
@@ -76,7 +172,8 @@ fn vsqx_dynamics_projects_held_gain_and_retains_accent() {
         let note = &imported.project.tracks[0].notes[0];
         assert_eq!(gain_nodes(note), [(0, -60_000), (120, 0), (360, 12_000), (480, 12_000)]);
         assert_eq!(note.curves.interpolation("DYN"), verdant_domain::editing::Interpolation::Hold);
-        assert_eq!(note.unknown["midi_velocity"], 91);
+        assert_eq!(note.pronunciation.consonant_velocity, Some(91));
+        assert!(!note.unknown.contains_key("midi_velocity"));
         assert!(imported.report.issues.iter().any(|issue| issue.disposition == Disposition::RetainedUnsupported
             && (issue.path.ends_with("/nStyle") || issue.path.ends_with("/noteStyle"))));
         let exported = exchange::export(Format::Vsqx, &imported.project, &ExportOptions::default()).unwrap();
@@ -117,7 +214,8 @@ fn vpr_preserves_unedited_controller_nodes_and_reports_projection_quantization()
     let breath_nodes = |note: &Note| note.curves.expression("BRE").iter().map(|p| (p.tick, p.value)).collect::<Vec<_>>();
     assert_eq!(pitch_nodes(note), [(0, 24), (240, 100_000), (360, 100_000)]);
     assert_eq!(breath_nodes(note), [(0, 18), (240, 48), (360, 48)]);
-    assert_eq!(note.unknown["midi_velocity"], 92);
+    assert_eq!(note.pronunciation.consonant_velocity, Some(92));
+    assert!(!note.unknown.contains_key("midi_velocity"));
     let quantized = |report: &exchange::ExchangeReport| report.issues.iter().filter(|issue| issue.disposition == Disposition::Quantized)
         .map(|issue| issue.path.clone()).collect::<Vec<_>>();
     let expected_quantization = ["/tracks/0/parts/0/pitch/0", "/tracks/0/parts/0/controllers/dyn/120"];

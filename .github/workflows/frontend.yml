@@ -5,7 +5,19 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      bundle_voice:
+        description: Build packages with the pinned canonical Verdant Voice bundle
+        type: boolean
+        default: false
   workflow_call:
+    inputs:
+      bundle_voice:
+        type: boolean
+        default: false
+
+env:
+  VERDANT_BUNDLE_VOICE: ${{ inputs.bundle_voice && 'true' || 'false' }}
 
 permissions:
   contents: read
@@ -167,6 +179,9 @@ jobs:
           restore-keys: ${{ runner.os }}-verdant-
       - name: Build the development image
         run: docker build --tag verdant-dev --file frontend/Dockerfile frontend
+      - name: Prepare the pinned release voice
+        if: inputs.bundle_voice
+        run: sh tools/prepare-release-voice.sh .ci/release-voice
       - name: Resolve the Cargo identities, build, test, and package
         run: |
           mkdir -p .ci/cargo .ci/target
@@ -175,6 +190,7 @@ jobs:
             --mount type=bind,src="$PWD/.ci/cargo",dst=/cargo-cache \
             --mount type=bind,src="$PWD/.ci/target",dst=/build \
             --env CARGO_HOME=/cargo-cache --env GIT_CONFIG_COUNT=1 \
+            --env VERDANT_BUNDLE_VOICE \
             --env GIT_CONFIG_KEY_0=safe.directory --env GIT_CONFIG_VALUE_0=/workspace verdant-dev \
             sh /workspace/tools/check_frontend.sh
       - name: Retain the guarded Linux package
@@ -217,11 +233,16 @@ jobs:
       - name: Bind the packaged app and worker to this checkout
         id: package
         run: |
+          voice_checks=()
+          if [ "$VERDANT_BUNDLE_VOICE" = true ]; then
+            voice_checks=(--require-voice --artifact-policy frontend/packaging/verdant-voice/POLICY.json
+              --artifact-policy-sha256 0e94c67260a22a56ff2f38d41abadb60767ea8dccc81ad7737319b5b54bc9a15)
+          fi
           /usr/bin/python3 -B tools/native-input/ci.py prepare \
             --artifact-dir .ci/native-input-download --repo "$PWD" \
             --work-dir "$RUNNER_TEMP/verdant-native-package" \
             --evidence-dir .ci/native-input-evidence/package \
-            --expected-source-commit "$GITHUB_SHA"
+            --expected-source-commit "$GITHUB_SHA" "${voice_checks[@]}"
       - name: Run all 11 real X11 input and accessibility cases
         if: ${{ always() && steps.package.outcome == 'success' }}
         timeout-minutes: 8
@@ -296,6 +317,12 @@ jobs:
       - name: Fetch locked build inputs
         working-directory: frontend
         run: cargo fetch --locked
+      - name: Prepare the pinned release voice
+        if: inputs.bundle_voice
+        run: |
+          sh tools/prepare-release-voice.sh .ci/release-voice
+          policy_sha=$(jq -b -er .policy_sha256 .ci/release-voice/PREPARATION.json)
+          echo "VERDANT_BUNDLED_VOICE_POLICY_SHA256=$policy_sha" >> "$GITHUB_ENV"
       - name: Build and test native executables
         working-directory: frontend
         env:
@@ -328,14 +355,22 @@ jobs:
           release=frontend/target/release/verdant-release
           if [ "$RUNNER_OS" = Windows ]; then release="$release.exe"; fi
           runtime=$("$release" runtime-inputs --target "$VERDANT_PACKAGE_TARGET")
-          curl --fail --location --max-time 120 "$(jq -er .wheel_url <<< "$runtime")" --output .ci/runtime/onnxruntime.whl
-          selection_sha=$("$release" select-source --repo . --output .ci/source-selection.json | jq -er .sha256)
+          curl --fail --location --max-time 120 "$(jq -b -er .wheel_url <<< "$runtime")" --output .ci/runtime/onnxruntime.whl
+          selection_sha=$("$release" select-source --repo . --output .ci/source-selection.json | jq -b -er .sha256)
           export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
+          voice_args=()
+          voice_checks=()
+          if [ "$VERDANT_BUNDLE_VOICE" = true ]; then
+            policy=frontend/packaging/verdant-voice/POLICY.json
+            policy_sha=$(jq -b -er .policy_sha256 .ci/release-voice/PREPARATION.json)
+            voice_args=(--voice-bundle .ci/release-voice/voice --artifact-policy "$policy" --artifact-policy-sha256 "$policy_sha")
+            voice_checks=(--require-voice --artifact-policy "$policy" --artifact-policy-sha256 "$policy_sha")
+          fi
           "$release" package --repo . --binaries frontend/target/release --target "$VERDANT_PACKAGE_TARGET" \
             --onnxruntime-wheel .ci/runtime/onnxruntime.whl --output .ci/package \
-            --source-selection .ci/source-selection.json --source-selection-sha256 "$selection_sha"
+            --source-selection .ci/source-selection.json --source-selection-sha256 "$selection_sha" "${voice_args[@]}"
           "$release" check --check .ci/package --require-package --expected-source-commit "$GITHUB_SHA" \
-            --expected-source-selection-sha256 "$selection_sha"
+            --expected-source-selection-sha256 "$selection_sha" "${voice_checks[@]}"
       - name: Retain the guarded native package
         uses: actions/upload-artifact@v4
         with:

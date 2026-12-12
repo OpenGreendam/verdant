@@ -155,9 +155,10 @@ fn anchored_project(notes: Vec<Note>) -> Project {
 }
 
 #[test]
-fn seven_millisecond_pinyin_uses_a_full_or_partial_lead() {
+fn seven_millisecond_pinyin_uses_its_full_lead_even_before_score_zero() {
     let caps = caps(true);
-    for (start, lead) in [(1000, 0.005), (3, 0.003)] {
+    for start in [1000, 3, 0] {
+        let lead = 0.005;
         let mut p = anchored_project(vec![note(start, 7, "ba1")]);
         let before = p.clone();
         let track = &p.tracks[0];
@@ -177,12 +178,12 @@ fn seven_millisecond_pinyin_uses_a_full_or_partial_lead() {
         near(phrase.start_seconds + trace.note_onset_seconds, onset);
         near(phrase.start_seconds + trace.note_end_seconds, onset + 0.007);
         near(trace.prefix_seconds, lead);
-        near(trace.nucleus_delay_seconds, 0.005 - lead);
+        near(trace.nucleus_delay_seconds, 0.0);
         near(trace.tail_trim_seconds, 0.0);
         near(initial.duration_seconds, 0.005);
         near(initial.gap_after_seconds, 0.0);
-        near(initial.duration_seconds, trace.note_onset_seconds + trace.nucleus_delay_seconds);
-        near(vowel.duration_seconds, 0.007 - trace.nucleus_delay_seconds);
+        near(initial.duration_seconds, trace.note_onset_seconds);
+        near(vowel.duration_seconds, 0.007);
         near(vowel.gap_after_seconds, 0.0);
         near(initial.duration_seconds + vowel.duration_seconds, phrase.seconds);
         near(phrase.start_seconds + phrase.seconds, onset + 0.007);
@@ -196,15 +197,29 @@ fn seven_millisecond_pinyin_uses_a_full_or_partial_lead() {
 }
 
 #[test]
-fn an_impossible_opening_lead_blocks_only_its_phrase() {
+fn an_opening_lead_uses_negative_time_without_changing_the_later_phrase() {
     let p = anchored_project(vec![note(0, 7, "ba1"), note(7, 5, "a1"), note(1000, 7, "ba1")]);
     let track = &p.tracks[0];
     let result = plan_desktop(&p, &track.id, &caps(true));
-    assert!(result.errors_for(&track.notes[0].id).any(|d| d.code == "E_PHONEME_TIMING_BUDGET"));
-    let [blocked] = result.blocked.as_slice() else { panic!("expected just the opening phrase to be blocked") };
-    assert_eq!(blocked.note_ids, [track.notes[0].id.clone(), track.notes[1].id.clone()]);
-    assert_eq!((blocked.start_tick, blocked.end_tick), (0, 12));
-    let [later] = result.phrases.as_slice() else { panic!("the note after the long rest should render") };
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert!(result.blocked.is_empty());
+    let [opening, later] = result.phrases.as_slice() else { panic!("expected both phrases to render") };
+    assert_eq!(opening.note_ids, [track.notes[0].id.clone(), track.notes[1].id.clone()]);
+    assert_eq!((opening.start_tick, opening.end_tick), (0, 12));
+    near(opening.start_seconds, -0.005);
+    near(opening.seconds, 0.017);
+    let [initial, first_vowel, second_vowel] = opening.score.segments.as_slice() else { panic!("expected ba then a") };
+    near(initial.duration_seconds, 0.005);
+    near(first_vowel.duration_seconds, 0.007);
+    near(second_vowel.duration_seconds, 0.005);
+    let traces = &opening.score.phoneme_timing.as_ref().unwrap().notes;
+    for (trace, onset) in traces.iter().zip([0.0, 0.007]) {
+        near(opening.start_seconds + trace.note_onset_seconds, onset);
+        near(trace.nucleus_delay_seconds, 0.0);
+        near(trace.tail_trim_seconds, 0.0);
+    }
+    near(opening.start_seconds + initial.duration_seconds, 0.0);
+    near(opening.start_seconds + initial.duration_seconds + first_vowel.duration_seconds, 0.007);
     let isolated = anchored_project(vec![track.notes[2].clone()]);
     let single = plan_desktop(&isolated, &isolated.tracks[0].id, &caps(true));
     let [expected] = single.phrases.as_slice() else { panic!("expected the isolated short note to render") };
@@ -216,21 +231,51 @@ fn an_impossible_opening_lead_blocks_only_its_phrase() {
 }
 
 #[test]
-fn an_impossible_lead_cannot_trim_the_previous_request() {
+fn an_overlapping_lead_preserves_the_predecessor_floor_and_existing_request_budgets() {
     let p = anchored_project(vec![note(0, 30_000, "a1"), note(30_000, 500, "ma1"),
         note(30_500, 5, "a1"), note(30_505, 7, "ma1")]);
     let track = &p.tracks[0];
     let mut capabilities = caps(true);
     capabilities.native_score.as_mut().unwrap().inventory.push("ma".into());
     let result = plan_desktop(&p, &track.id, &capabilities);
-    assert!(result.errors_for(&track.notes[3].id).any(|d| d.code == "E_PHONEME_TIMING_BUDGET"));
-    let [blocked] = result.blocked.as_slice() else { panic!("expected just the successor group to be blocked") };
-    assert_eq!(blocked.note_ids, track.notes[1..].iter().map(|n| n.id.clone()).collect::<Vec<_>>());
-    let [phrase] = result.phrases.as_slice() else { panic!("expected the preceding vowel to render") };
-    assert_eq!(phrase.note_ids, [track.notes[0].id.clone()]);
-    near(phrase.seconds, 30.0);
-    near(phrase.score.segments[0].duration_seconds, 30.0);
-    near(phrase.score.phoneme_timing.as_ref().unwrap().notes[0].tail_trim_seconds, 0.0);
+    assert!(!result.has_errors(), "{:?}", result.diagnostics);
+    assert!(result.blocked.is_empty());
+    let [first, middle, overlap] = result.phrases.as_slice() else { panic!("expected a bounded request and an overlapping successor") };
+    assert_eq!(first.note_ids, [track.notes[0].id.clone()]);
+    assert_eq!(middle.note_ids, [track.notes[1].id.clone(), track.notes[2].id.clone()]);
+    assert_eq!(overlap.note_ids, [track.notes[3].id.clone()]);
+    // The admitted 500 ms note legitimately borrows 110 ms from the long
+    // vowel. The final note cannot borrow from a vowel already at its floor.
+    near(first.seconds, 29.89);
+    near(first.score.phoneme_timing.as_ref().unwrap().notes[0].tail_trim_seconds, 0.11);
+    let short = &middle.score.phoneme_timing.as_ref().unwrap().notes[1];
+    near(middle.score.segments[short.first_segment_index].duration_seconds, 0.005);
+    near(short.tail_trim_seconds, 0.0);
+    near(overlap.start_seconds, 30.5);
+    near(middle.start_seconds + middle.seconds, 30.505);
+    let trace = &overlap.score.phoneme_timing.as_ref().unwrap().notes[0];
+    near(trace.prefix_seconds, 0.005);
+    near(trace.nucleus_delay_seconds, 0.0);
+    near(overlap.start_seconds + trace.note_onset_seconds, 30.505);
+    near(overlap.score.segments[1].duration_seconds, 0.007);
+    near(overlap.start_seconds + overlap.seconds, 30.512);
+    // Adding that separate overlap leaves every existing phonetic interval
+    // and previous request boundary unchanged.
+    let baseline = anchored_project(track.notes[..3].to_vec());
+    let baseline = plan_desktop(&baseline, &baseline.tracks[0].id, &capabilities);
+    assert!(!baseline.has_errors(), "{:?}", baseline.diagnostics);
+    assert_eq!(baseline.phrases.len(), 2);
+    for (actual, expected) in result.phrases[..2].iter().zip(&baseline.phrases) {
+        assert_eq!(actual.note_ids, expected.note_ids);
+        assert_eq!(actual.score.phoneme_timing, expected.score.phoneme_timing);
+        near(actual.start_seconds, expected.start_seconds);
+        near(actual.seconds, expected.seconds);
+        assert_eq!(actual.score.segments.len(), expected.score.segments.len());
+        for (actual, expected) in actual.score.segments.iter().zip(&expected.score.segments) {
+            near(actual.duration_seconds, expected.duration_seconds);
+            near(actual.gap_after_seconds, expected.gap_after_seconds);
+        }
+    }
 }
 
 #[test]

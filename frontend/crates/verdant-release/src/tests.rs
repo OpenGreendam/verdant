@@ -113,6 +113,7 @@ const PUBLIC_TOOL_SOURCE_FILES: &[&str] = &[
     "tools/native-input/README.md", "tools/native-input/ci.py", "tools/native-input/probe.py", "tools/native-input/controls.py",
     "tools/native-input/run-linux-isolated.py", "tools/native-input/x11_screenshot.py", "tools/native-input/x11_keymap.py",
     "tools/native-input/test_ci.py", "tools/native-input/test_probe.py", "tools/native-input/test_x11_keymap.py",
+    "tools/consonant-velocity/README.md", "tools/consonant-velocity/probe.py",
     "frontend/scripts/generate-agent-skills.py",
     "frontend/scripts/generate-factory-presets.py", "frontend/scripts/verify-ffp-corpus.py",
 ];
@@ -173,6 +174,8 @@ fn unreviewed_python_paths_still_fail_source_selection_and_embedded_proofs() {
         "tools/a11y-copy/observe-atspi.py", "tools/native-input/unreviewed.py",
         "tools/native-input/nested/probe.py", "tools/native-input-copy/probe.py",
         "tools/native-input/nested/x11_keymap.py", "tools/native-input-copy/test_x11_keymap.py",
+        "tools/consonant-velocity/unreviewed.py", "tools/consonant-velocity/nested/probe.py",
+        "tools/consonant-velocity-copy/probe.py",
         "tools/unreviewed.py", "backend/worker.py", "frontend/scripts/unreviewed.py",
         "frontend/scripts/nested/generate-agent-skills.py", "frontend/scripts-copy/generate-factory-presets.py",
         "frontend/verify-ffp-corpus.py"] {
@@ -249,6 +252,24 @@ fn bundle_policy_requires_artifact_specific_complete_grants() {
     assert!(policy.validate().is_err());
     let mut policy = bundle_policy(); policy.compatible_app_version = "0.2.0".into();
     assert!(policy.validate().is_err());
+}
+
+#[test]
+fn repository_voice_policy_matches_current_format_and_release_guard_pin() {
+    let bytes = include_bytes!("../../../packaging/verdant-voice/POLICY.json");
+    let policy: policy::Policy = files::parse_json(bytes).unwrap();
+    policy.validate().unwrap();
+    let authorization = include_bytes!("../../../packaging/verdant-voice/AUTHORIZATION.json");
+    let authorization_sha = hex::encode(Sha256::digest(authorization));
+    for grant in &policy.grants {
+        assert_eq!(grant.evidence.path, "AUTHORIZATION.json");
+        assert_eq!(grant.evidence.bytes, authorization.len() as u64);
+        assert_eq!(grant.evidence.sha256, authorization_sha);
+    }
+    let workflow = include_str!("../../../../.github/workflows/release-guard.yml");
+    let pin = workflow.lines().find(|line| line.trim_start().starts_with("ARTIFACT_POLICY_SHA256:")).unwrap();
+    assert!(pin.contains(&hex::encode(Sha256::digest(bytes))),
+        "release guard's independently pinned policy must match the reviewed repository policy");
 }
 
 #[test]

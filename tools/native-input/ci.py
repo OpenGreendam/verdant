@@ -65,6 +65,16 @@ def observed_programs(manifest):
 
 
 def prepare(args):
+    policy_options = []
+    if (args.artifact_policy is None) != (args.artifact_policy_sha256 is None):
+        raise RuntimeError('Artifact policy path and reviewed SHA256 must be supplied together')
+    if args.require_voice and args.artifact_policy is None:
+        raise RuntimeError('Requiring voice needs an external artifact policy and reviewed SHA256')
+    if args.artifact_policy is not None:
+        policy_options = ['--artifact-policy', args.artifact_policy.resolve(strict=True),
+                          '--artifact-policy-sha256', args.artifact_policy_sha256]
+    if args.require_voice:
+        policy_options.append('--require-voice')
     artifact = args.artifact_dir.resolve(strict=True)
     repo = args.repo.resolve(strict=True)
     work, evidence = args.work_dir.absolute(), args.evidence_dir.absolute()
@@ -114,7 +124,7 @@ def prepare(args):
     if selected.get('source_commit') != expected or selection_sha != sha256(selection_path):
         raise RuntimeError('Fresh source selection does not bind the expected checkout')
     check_options = ['--require-package', '--expected-source-commit', expected,
-                     '--expected-source-selection-sha256', selection_sha]
+                     '--expected-source-selection-sha256', selection_sha, *policy_options]
     run_logged([checker, 'check', '--check', artifact, *check_options,
                 '--write', evidence / 'archive-check.json'], evidence, 'archive-check')
 
@@ -460,6 +470,10 @@ def arguments():
     for option in ('artifact-dir', 'repo', 'work-dir', 'evidence-dir'):
         prepare_parser.add_argument('--' + option, type=Path, required=True)
     prepare_parser.add_argument('--expected-source-commit', required=True)
+    prepare_parser.add_argument('--artifact-policy', type=Path,
+                                help='Reviewed external voice policy; never inferred from the package')
+    prepare_parser.add_argument('--artifact-policy-sha256', help='Independently reviewed policy SHA256')
+    prepare_parser.add_argument('--require-voice', action='store_true')
     run_parser = commands.add_parser('run', help='Run one complete backend using verified packaged programs')
     for option in ('package-info', 'repo', 'run-dir'):
         run_parser.add_argument('--' + option, type=Path, required=True)

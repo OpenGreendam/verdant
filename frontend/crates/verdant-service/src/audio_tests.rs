@@ -364,3 +364,83 @@ fn builtin_effect_inserts_render_in_process_without_plughost() {
     assert!(rendered.frames > 0);
     assert!(stereo_pcm(&out).iter().any(|v| v.abs() > 1e-4));
 }
+
+fn velocity_32_source(at_zero: bool) -> (Project, Source) {
+    use verdant_backend::wire::{PhonemeTimingNote, PhonemeTimingTrace};
+    let mut project = Project::new_empty();
+    project.tempo_map[0].micro_bpm = 120_000_000;
+    let start_tick = if at_zero { 0 } else { project.ppq * 2 };
+    let mut note = Note::new(start_tick, project.ppq, 60);
+    note.pronunciation.consonant_velocity = Some(32);
+    let prefix = 0.11 * 2.0_f64.sqrt();
+    let onset = if at_zero { 0. } else { 1. };
+    project.tracks[0].notes.push(note.clone());
+    let source = Source {
+        track: project.tracks[0].id.clone(), start_seconds: onset - prefix,
+        note_ids: vec![note.id.clone()], playback_key: None,
+        phoneme_timing: Some(PhonemeTimingTrace { method: "vowel-anchor-v1".into(), notes: vec![PhonemeTimingNote {
+            note_id: note.id.as_str().into(), note_onset_seconds: prefix, note_end_seconds: prefix + 0.5,
+            first_segment_index: 0, nucleus_segment_index: Some(1), nucleus_delay_seconds: 0.,
+            end_segment_index: 2, prefix_seconds: prefix, tail_trim_seconds: 0.,
+        }] }),
+        audio: VerifiedAudio {
+            path: "synthetic-velocity-32.wav".into(), sha256: "synthetic preverified fixture".into(),
+            sample_rate: RATE,
+            samples: std::iter::repeat_n(0.1, 7440).chain(std::iter::repeat_n(0.4, 24_000)).collect::<Vec<_>>().into(),
+            f0_tracks: Vec::new(),
+            time_map: Some(TimeMap::new(vec![0., 0.155, 0.655], vec![0., prefix, prefix + 0.5]).unwrap()),
+        },
+    };
+    (project, source)
+}
+
+#[test]
+fn velocity_32_export_materializes_the_vowel_and_note_end_on_the_score_sample_grid() {
+    let scratch = Scratch::new();
+    for rate in [48_000, 44_100] {
+        let (project, source) = velocity_32_source(false);
+        let mut options = settings(&project);
+        options.options.sample_rate = rate;
+        let path = scratch.0.join(format!("velocity-32-{rate}.wav"));
+        let output = render_outputs(&path, &project, vec![source], None, &options, false, &|| false).unwrap();
+        assert_eq!(output.frames, u64::from(rate) * 3 / 2, "the old 5-ms worker grid must not shorten the file");
+        assert_eq!(output.score_zero_frame, 0);
+        let pcm = verdant_media::decode_bytes(&std::fs::read(path).unwrap(), Some("wav"), Default::default()).unwrap();
+        let first_vowel = pcm.samples.chunks_exact(2).position(|frame| frame[0] > 0.2).unwrap();
+        assert_eq!(first_vowel, rate as usize, "VEL changes only consonants before the one-second beat");
+        assert!((pcm.samples[(rate as usize - 1) * 2] - 0.09).abs() < 1e-5);
+        assert!((pcm.samples[rate as usize * 2] - 0.36).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn full_export_keeps_negative_consonants_and_selection_is_the_exact_score_crop() {
+    let scratch = Scratch::new();
+    for rate in [48_000, 44_100] {
+        let (project, source) = velocity_32_source(true);
+        let mut options = settings(&project);
+        options.options.sample_rate = rate;
+        let full_path = scratch.0.join(format!("full-preroll-{rate}.wav"));
+        let full = render_outputs(&full_path, &project, vec![source.clone()], None, &options, false, &|| false).unwrap();
+        let prefix_frames = (0.11 * 2.0_f64.sqrt() * f64::from(rate)).round() as u64;
+        assert_eq!(full.score_zero_frame, prefix_frames as i64);
+        assert_eq!(full.frames, prefix_frames + u64::from(rate) / 2);
+        let full_pcm = verdant_media::decode_bytes(&std::fs::read(full_path).unwrap(), Some("wav"), Default::default()).unwrap();
+        assert_eq!(full_pcm.samples.chunks_exact(2).position(|frame| frame[0] > 0.2).unwrap(), prefix_frames as usize);
+
+        options.options.range = ExportRange::Selection;
+        options.range_ticks = Some((0, project.ppq));
+        let selected_path = scratch.0.join(format!("selected-{rate}.wav"));
+        let selected = render_outputs(&selected_path, &project, vec![source.clone()], None, &options, false, &|| false).unwrap();
+        assert_eq!(selected.score_zero_frame, 0);
+        assert_eq!(selected.frames, u64::from(rate) / 2);
+        let selected_pcm = verdant_media::decode_bytes(&std::fs::read(selected_path).unwrap(), Some("wav"), Default::default()).unwrap();
+        assert_eq!(&*selected_pcm.samples, &full_pcm.samples[prefix_frames as usize * 2..]);
+
+        options.range_ticks = Some((project.ppq / 2, project.ppq));
+        let later_path = scratch.0.join(format!("later-selection-{rate}.wav"));
+        let later = render_outputs(&later_path, &project, vec![source], None, &options, false, &|| false).unwrap();
+        assert_eq!(later.score_zero_frame, -i64::from(rate) / 4);
+        assert_eq!(later.frames, u64::from(rate) / 4);
+    }
+}

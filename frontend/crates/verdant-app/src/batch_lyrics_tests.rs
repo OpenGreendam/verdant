@@ -64,6 +64,33 @@ fn batch_reentering_the_same_lyric_preserves_authored_pronunciation_and_timing()
 }
 
 #[test]
+fn replacing_lyrics_and_explicit_phonemes_keeps_authored_consonant_velocity() {
+    let mut source = track(&["妈"]);
+    source.notes[0].pronunciation = manual("ma1");
+    source.notes[0].pronunciation.consonant_velocity = Some(103);
+    source.notes[0].unknown.insert("midi_velocity".into(), serde_json::json!(37));
+    for lyric in ["拿/na2", "沙/[zh:ʂ a]", "さ/[ja:s a]", "unknown-word"] {
+        let changed = lyric_note(&source.notes[0], lyric, &[]).unwrap();
+        assert_eq!(changed.pronunciation.consonant_velocity, Some(103), "{lyric}");
+        assert_eq!(changed.unknown["midi_velocity"], 37);
+        assert_eq!(changed.start_tick, source.notes[0].start_tick);
+        assert_eq!(changed.duration_tick, source.notes[0].duration_tick);
+    }
+}
+
+#[test]
+fn creating_continuation_retains_its_inactive_velocity_override() {
+    let mut source = track(&["妈", ""]);
+    source.notes[0].pronunciation = manual("ma1");
+    source.notes[1].pronunciation.consonant_velocity = Some(27);
+    let changed = continued_syllable(&source.notes, &source.notes).unwrap();
+    assert!(changed[1].is_continuation());
+    assert_eq!(changed[1].pronunciation.consonant_velocity, Some(27));
+    assert!(changed[1].pronunciation.pinyin.is_empty());
+    assert!(changed[1].pronunciation.phonemes.is_empty());
+}
+
+#[test]
 fn cyclic_shifts_wrap_readings_at_both_selection_edges() {
     let mut source = track(&["外", "妈", "拿", "拉", "外"]);
     for (note, reading) in source.notes[1..4].iter_mut().zip(["ma1", "na2", "la3"]) {

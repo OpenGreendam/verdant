@@ -47,11 +47,8 @@ fn assert_timing_geometry(project: &Project, plan: &PhrasePlan) {
     let tempo = TempoMap::new(&project.tempo_map, project.ppq).unwrap();
     assert!(plan.blocked.is_empty(), "{:?}", plan.blocked);
     assert!(plan.phrases.iter().flat_map(|p| &p.note_ids).eq(track.notes.iter().map(|n| &n.id)));
-    for pair in plan.phrases.windows(2) {
-        assert!(pair[0].start_seconds + pair[0].seconds <= pair[1].start_seconds + 1e-10);
-    }
     for phrase in &plan.phrases {
-        assert!(phrase.start_seconds >= 0.0);
+        assert!(phrase.start_seconds.is_finite());
         let mut starts = vec![0.0];
         for segment in &phrase.score.segments {
             assert!(segment.duration_seconds > 0.0 && segment.gap_after_seconds >= 0.0);
@@ -74,7 +71,8 @@ fn assert_timing_geometry(project: &Project, plan: &PhrasePlan) {
             near(starts[first], trace.note_onset_seconds - trace.prefix_seconds);
             if let Some(nucleus) = trace.nucleus_segment_index {
                 assert!((first..end).contains(&nucleus));
-                near(starts[nucleus], trace.note_onset_seconds + trace.nucleus_delay_seconds);
+                near(trace.nucleus_delay_seconds, 0.0);
+                near(starts[nucleus], trace.note_onset_seconds);
             } else {
                 near(trace.prefix_seconds, 0.0);
                 near(trace.nucleus_delay_seconds, 0.0);
@@ -147,85 +145,75 @@ fn explicit_phone_budget_stays_on_the_consonant_and_disabling_is_exact() {
 }
 
 #[test]
-fn score_start_keeps_the_weighted_consonant_and_reports_the_actual_vowel_onset() {
+fn score_start_uses_negative_pre_roll_without_delaying_the_vowel() {
     for start in [0, 48] {
         let mut note = cv(start, 960, 69, "ma1");
         note.pronunciation.phoneme_durations_permille = Some(vec![400, 600]);
         let p = project(vec![note]);
         let result = planned(&p, &caps());
-        assert_timing_geometry(&p, &result);
+        assert_anchor_geometry(&p, &result);
         let phrase = &result.phrases[0];
         let trace = &phrase.score.phoneme_timing.as_ref().unwrap().notes[0];
-        let segments = &phrase.score.segments;
-        assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].context.as_ref().unwrap().features["C_SM"], "m");
-        assert_eq!(segments[1].context.as_ref().unwrap().features["C_YM"], "a");
-        assert_eq!(trace.nucleus_segment_index, Some(1));
-        near(segments[0].duration_seconds, 0.2);
-        near(trace.prefix_seconds + trace.nucleus_delay_seconds, 0.2);
+        assert_eq!(phrase.score.segments.len(), 2);
+        near(phrase.score.segments[0].duration_seconds, 0.2);
+        near(phrase.score.segments[1].duration_seconds, 0.5);
+        near(trace.prefix_seconds, 0.2);
         near(trace.tail_trim_seconds, 0.0);
-        assert!(trace.nucleus_delay_seconds > 0.0);
-        near(trace.prefix_seconds, start as f64 / 1920.0);
+        near(phrase.start_seconds, start as f64 / 1920.0 - 0.2);
+        assert!(phrase.start_seconds < 0.0);
         assert_voiced_pitch(phrase, trace.note_onset_seconds, 440.0);
     }
 }
 
 #[test]
-fn a_minimum_length_predecessor_keeps_its_vowel_and_the_following_note_keeps_its_pitch() {
+fn a_minimum_length_predecessor_and_following_lead_render_as_overlapping_phrases() {
     let mut a = cv(960, 48, 60, "a");
     a.pronunciation.frontend_profile = "english-vowel-proxy-native-0.2".into();
     let mut ma = cv(1008, 960, 64, "ma1");
     ma.portamento_ms = Some(0);
     let p = project(vec![a, ma]);
     let result = planned(&p, &caps());
-    assert_timing_geometry(&p, &result);
-    assert_eq!(result.phrases.len(), 1);
-    let phrase = &result.phrases[0];
-    let traces = &phrase.score.phoneme_timing.as_ref().unwrap().notes;
-    let segments = &phrase.score.segments;
-    assert_eq!(segments.len(), 3);
-    assert_eq!(segments[0].vowel.as_deref(), Some("a"));
-    assert_eq!(segments[1].context.as_ref().unwrap().features["C_SM"], "m");
-    assert_eq!(segments[2].context.as_ref().unwrap().features["C_YM"], "a");
-    assert_eq!(traces[0].nucleus_segment_index, Some(0));
-    near(segments[0].duration_seconds, 0.025);
-    near(traces[0].tail_trim_seconds, 0.0);
-    assert_eq!(traces[1].nucleus_segment_index, Some(2));
-    near(traces[1].prefix_seconds, 0.0);
-    near(traces[1].nucleus_delay_seconds, segments[1].duration_seconds);
-    assert!(segments.iter().all(|s| s.duration_seconds >= 0.025 - 1e-10));
-    assert_voiced_pitch(phrase, traces[0].note_onset_seconds, 261.626);
-    assert_voiced_pitch(phrase, traces[1].note_onset_seconds, 329.628);
+    assert_anchor_geometry(&p, &result);
+    let [vowel, following] = result.phrases.as_slice() else { panic!("the 25 ms predecessor cannot donate its vowel") };
+    near(vowel.start_seconds, 0.5);
+    near(vowel.seconds, 0.025);
+    near(vowel.score.segments[0].duration_seconds, 0.025);
+    near(following.start_seconds, 0.525 - 0.11);
+    assert!(following.start_seconds < vowel.start_seconds);
+    near(following.score.segments[0].duration_seconds, 0.11);
+    near(following.score.segments[1].duration_seconds, 0.5);
+    let trace = &following.score.phoneme_timing.as_ref().unwrap().notes[0];
+    near(trace.prefix_seconds, 0.11);
+    // At absolute 0.500 the predecessor has its own pitch, while the
+    // overlapping nasal belongs to the new phrase and keeps its own control.
+    assert_voiced_pitch(vowel, 0.0, 261.626);
+    let overlap = 0.5 - following.start_seconds;
+    assert_voiced_pitch(following, overlap, 329.628);
+    assert_voiced_pitch(following, trace.note_onset_seconds, 329.628);
 }
 
 #[test]
-fn a_short_coda_retains_its_budget_when_the_following_consonant_needs_a_lead() {
+fn a_short_coda_and_vowel_keep_their_budgets_under_an_overlapping_lead() {
     let mut at = cv(960, 192, 60, "");
     at.pronunciation = Pronunciation { language: Some("en".into()), alphabet: Some("ipa".into()),
         phonemes: vec!["æ".into(), "t".into()], phoneme_durations_permille: Some(vec![500, 500]),
         source: PronunciationSource::Manual, ..Default::default() };
-    let mut ma = cv(1152, 960, 64, "ma1");
+    let mut ma = cv(1152, 960, 60, "ma1");
     ma.pronunciation.phoneme_durations_permille = Some(vec![300, 700]);
     let p = project(vec![at, ma]);
-    for (compact, floor) in [(false, 0.025), (true, 0.005)] {
+    for compact in [false, true] {
         let mut c = caps();
         c.native_score.as_mut().unwrap().compact_phone_states = compact;
         let result = planned(&p, &c);
-        assert_timing_geometry(&p, &result);
-        assert_eq!(result.phrases.len(), 1);
-        let phrase = &result.phrases[0];
-        let segments = &phrase.score.segments;
-        let traces = &phrase.score.phoneme_timing.as_ref().unwrap().notes;
-        assert_eq!(segments.len(), 4);
-        assert_eq!(traces[0].nucleus_segment_index, Some(0));
-        assert_eq!(traces[1].nucleus_segment_index, Some(3));
-        assert_eq!(segments[1].phoneme.as_ref().unwrap().native_key, "en:t");
-        near(segments[0].duration_seconds, floor);
-        near(segments[1].duration_seconds, 0.05);
-        near(segments[2].duration_seconds, 0.15);
-        near(traces[0].tail_trim_seconds, 0.05 - floor);
-        near(traces[1].prefix_seconds, traces[0].tail_trim_seconds);
-        near(traces[1].nucleus_delay_seconds, 0.15 - traces[1].prefix_seconds);
+        assert_anchor_geometry(&p, &result);
+        let [before, following] = result.phrases.as_slice() else { panic!("the requested lead exceeds the releasable tail") };
+        near(before.score.segments[0].duration_seconds, 0.05);
+        near(before.score.segments[1].duration_seconds, 0.05);
+        near(before.score.phoneme_timing.as_ref().unwrap().notes[0].tail_trim_seconds, 0.0);
+        near(following.start_seconds, 0.45);
+        near(following.score.segments[0].duration_seconds, 0.15);
+        near(following.score.segments[1].duration_seconds, 0.5);
+        near(following.score.phoneme_timing.as_ref().unwrap().notes[0].prefix_seconds, 0.15);
     }
 }
 
@@ -270,59 +258,40 @@ fn tempo_change_is_integrated_before_anchors_and_does_not_round_back_to_ticks() 
 }
 
 #[test]
-fn old_workers_keep_exact_on_beat_phrases_and_block_only_the_group_needing_extended_nuclei() {
+fn old_workers_keep_strict_anchors_and_block_only_groups_with_unsupported_nucleus_absence() {
     let mut modern = continuous_caps();
     modern.native_score.as_mut().unwrap().compact_phone_states = true;
-    let mut wire = serde_json::to_value(&modern).unwrap();
-    let timing = wire["native_score"]["phoneme_timing"].as_object_mut().unwrap();
-    assert_eq!(timing.remove("constrained_nucleus_timing"), Some(json!(true)));
-    let legacy: Capabilities = serde_json::from_value(wire).unwrap();
-    assert!(!legacy.native_score.as_ref().unwrap().phoneme_timing.as_ref().unwrap().constrained_nucleus_timing);
-
+    let mut legacy = modern.clone();
+    legacy.native_score.as_mut().unwrap().phoneme_timing.as_mut().unwrap().constrained_nucleus_timing = false;
     let mut stable = cv(1000, 500, 60, "ma1");
     stable.pronunciation.phoneme_durations_permille = Some(vec![250, 750]);
-    // This 5 ms vowel keeps its one native frame. The following 20 ms CV
-    // must put its entire 8 ms consonant after the beat.
     let vowel = cv(3000, 5, 60, "a1");
-    let mut delayed = cv(3005, 20, 60, "ma1");
-    delayed.pronunciation.phoneme_durations_permille = Some(vec![400, 600]);
+    let mut ma = cv(3005, 20, 60, "ma1");
+    ma.pronunciation.phoneme_durations_permille = Some(vec![400, 600]);
     let mut consonant = cv(3025, 50, 60, "s");
     consonant.pronunciation = Pronunciation { language: Some("en".into()), alphabet: Some("ipa".into()),
         phonemes: vec!["s".into()], source: PronunciationSource::Manual, ..Default::default() };
-    let mut p = project(vec![stable, vowel, delayed, consonant]);
+    let mut p = project(vec![stable, vowel, ma, consonant]);
     p.ppq = 1000;
     p.tempo_map[0].micro_bpm = 60_000_000;
-    let track = &p.tracks[0];
     let current = planned(&p, &modern);
-    let [ordinary, mixed] = current.phrases.as_slice() else { panic!("expected two acoustic groups") };
     assert_timing_geometry(&p, &current);
-    let traces = serde_json::to_value(&mixed.score.phoneme_timing.as_ref().unwrap().notes).unwrap();
-    assert_eq!(traces[0]["nucleus_segment_index"], 0);
-    assert!(traces[0].get("nucleus_delay_seconds").is_none());
-    assert_eq!(traces[1]["nucleus_segment_index"], 2);
-    near(traces[1]["nucleus_delay_seconds"].as_f64().unwrap(), 0.008);
-    assert_eq!(traces[2].get("nucleus_segment_index"), Some(&Value::Null));
-
-    let old = plan(&p, &track.id, Route::VerdantVoice, &legacy);
-    let [preserved] = old.phrases.as_slice() else { panic!("legacy worker should retain the on-beat group") };
-    let [blocked] = old.blocked.as_slice() else { panic!("only the mixed acoustic group needs the extension") };
-    assert_eq!(blocked.note_ids, mixed.note_ids);
-    assert_eq!((blocked.start_tick, blocked.end_tick), (3000, 3075));
-    let errors: Vec<_> = old.diagnostics.iter().filter(|d| d.code == "E_PHONEME_TIMING_CAPABILITY").collect();
-    assert_eq!(errors.len(), 2);
-    for (error, note) in errors.iter().zip(&track.notes[2..]) {
-        assert_eq!(error.note_id.as_ref(), Some(&note.id));
-        assert!(error.message.contains("新版合成后端"));
-        assert!(error.detail.contains("constrained_nucleus_timing"));
+    let [ordinary, short_vowel, mixed] = current.phrases.as_slice() else { panic!("the short vowel and next lead overlap in independent requests") };
+    let traces = &mixed.score.phoneme_timing.as_ref().unwrap().notes;
+    assert_eq!(traces[0].nucleus_segment_index, Some(1));
+    near(traces[0].prefix_seconds, 0.008);
+    near(traces[0].nucleus_delay_seconds, 0.0);
+    assert_eq!(traces[1].nucleus_segment_index, None);
+    let old = plan(&p, &p.tracks[0].id, Route::VerdantVoice, &legacy);
+    assert_eq!(old.phrases.len(), 2);
+    for (preserved, original) in old.phrases.iter().zip([ordinary, short_vowel]) {
+        assert_eq!(payload_for(preserved, old.route, 10008), payload_for(original, current.route, 10008));
     }
-    let payload = payload_for(preserved, old.route, 10008);
-    assert_eq!(payload, payload_for(ordinary, current.route, 10008));
-    let trace = serde_json::to_value(&payload).unwrap();
-    assert_eq!(trace["score"]["phoneme_timing"]["notes"], json!([{
-        "note_id":track.notes[0].id, "note_onset_seconds":0.125, "note_end_seconds":0.625,
-        "first_segment_index":0, "nucleus_segment_index":1, "end_segment_index":2,
-        "prefix_seconds":0.125, "tail_trim_seconds":0.0
-    }]));
+    let [blocked] = old.blocked.as_slice() else { panic!("only the group with a consonant-only event needs the extension") };
+    assert_eq!(blocked.note_ids, mixed.note_ids);
+    let errors: Vec<_> = old.diagnostics.iter().filter(|d| d.code == "E_PHONEME_TIMING_CAPABILITY").collect();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].note_id.as_ref(), Some(&p.tracks[0].notes[3].id));
 }
 
 #[test]
@@ -403,7 +372,7 @@ fn ipa_coda_budget_is_preserved_and_consonant_only_notes_have_no_invented_nucleu
 }
 
 #[test]
-fn desktop_requests_keep_the_moraic_nasal_geminate_and_separate_phrase_on_one_track() {
+fn desktop_requests_keep_moraic_nasals_and_geminates_while_following_vowels_stay_on_beat() {
     let notes = [("か", 0, 384, 60), ("ん", 384, 384, 64), ("か", 768, 480, 65),
         ("っ", 1248, 288, 62), ("か", 1536, 960, 67), ("ま", 4800, 960, 69)];
     let mut p = project(notes.into_iter().map(|(lyric, start, duration, midi)| {
@@ -421,13 +390,14 @@ fn desktop_requests_keep_the_moraic_nasal_geminate_and_separate_phrase_on_one_tr
     let [plan] = plans.as_slice() else { panic!("expected the project's single vocal track") };
     assert!(!plan.has_errors(), "{:?}", plan.diagnostics);
     assert_timing_geometry(&p, plan);
-    let [mixed, sibling] = plan.phrases.as_slice() else { panic!("the written rest separates two phrases") };
-    assert_eq!(mixed.note_ids.len(), 5);
-    let request = Request::render("morae", "morae", p.revision, plan.route, payload_for(mixed, plan.route, 10008));
-    let wire: Value = serde_json::from_str(&request.to_line().unwrap()).unwrap();
-    let score = &wire["payload"]["score"];
-    let traces = score["phoneme_timing"]["notes"].as_array().unwrap();
-    let segments = score["segments"].as_array().unwrap();
+    assert_eq!(plan.phrases.len(), 4, "the following leads overlap standalone consonant morae in separate requests");
+    let sibling = &plan.phrases[3];
+    let mut segments = Vec::new();
+    for (index, phrase) in plan.phrases[..3].iter().enumerate() {
+        let request = Request::render(format!("morae-{index}"), "morae", p.revision, plan.route, payload_for(phrase, plan.route, 10008));
+        let wire: Value = serde_json::from_str(&request.to_line().unwrap()).unwrap();
+        segments.extend(wire["payload"]["score"]["segments"].as_array().unwrap().iter().cloned());
+    }
     let phones = [(0, "k", "zh:g", false), (0, "a", "zh:a", true), (1, "ɴ", "en:ng", true),
         (2, "k", "zh:g", false), (2, "a", "zh:a", true), (3, "kː", "zh:g", false),
         (4, "k", "zh:g", false), (4, "a", "zh:a", true)];
@@ -441,19 +411,25 @@ fn desktop_requests_keep_the_moraic_nasal_geminate_and_separate_phrase_on_one_tr
         assert_eq!(segment["voiced"], voiced);
         near(segment["midi_note"].as_f64().unwrap(), f64::from(note.midi_note));
     }
-    for (owner, index, duration) in [(1, 2, 0.2), (3, 5, 0.15)] {
-        assert_eq!(traces[owner].get("nucleus_segment_index"), Some(&Value::Null));
-        assert!(traces[owner].get("nucleus_delay_seconds").is_none());
-        near(segments[index]["duration_seconds"].as_f64().unwrap(), duration);
-        near(traces[owner]["tail_trim_seconds"].as_f64().unwrap(), 0.0);
+    for (phrase, owner, duration) in [(0, 1, 0.2), (1, 3, 0.15)] {
+        let phrase = &plan.phrases[phrase];
+        let trace = &phrase.score.phoneme_timing.as_ref().unwrap().notes[1];
+        assert_eq!(trace.note_id, p.tracks[0].notes[owner].id.as_str());
+        assert_eq!(trace.nucleus_segment_index, None);
+        near(trace.tail_trim_seconds, 0.0);
+        near(phrase.score.segments[trace.first_segment_index].duration_seconds, duration);
     }
-    // Each /ka/ starts at score zero or immediately after a complete consonant-only mora.
-    for (owner, nucleus) in [(0, 1), (2, 4), (4, 7)] {
-        assert_eq!(traces[owner]["nucleus_segment_index"], json!(nucleus));
-        assert!(traces[owner]["nucleus_delay_seconds"].as_f64().unwrap() > 0.0);
+    for phrase in &plan.phrases[..3] {
+        let trace = &phrase.score.phoneme_timing.as_ref().unwrap().notes[0];
+        assert_eq!(trace.nucleus_segment_index, Some(1));
+        near(trace.nucleus_delay_seconds, 0.0);
+        assert!(trace.prefix_seconds > 0.0);
     }
-    assert_voiced_pitch(mixed, 0.3, 329.628);
-
+    let nasal = &plan.phrases[0].score.phoneme_timing.as_ref().unwrap().notes[1];
+    // The C4-to-E4 automatic glide is halfway at the written boundary (D4).
+    // Its later E4 plateau must remain voiced without moving the nasal start.
+    assert_voiced_pitch(&plan.phrases[0], nasal.note_onset_seconds, 293.665);
+    assert_voiced_pitch(&plan.phrases[0], 0.3, 329.628);
     let mut isolated = p.clone();
     isolated.tracks[0].notes = vec![p.tracks[0].notes[5].clone()];
     isolated.tracks[0].refresh_index();
@@ -467,32 +443,21 @@ fn desktop_requests_keep_the_moraic_nasal_geminate_and_separate_phrase_on_one_tr
     assert_eq!(sibling.score.segments, ordinary.score.segments);
     assert_eq!(sibling.score.phoneme_timing, ordinary.score.phoneme_timing);
     assert_eq!(sibling.control_track, ordinary.control_track);
-    let ordinary_wire = serde_json::to_value(payload_for(sibling, plan.route, 10008)).unwrap();
-    let ordinary_trace = &ordinary_wire["score"]["phoneme_timing"]["notes"][0];
-    assert_eq!(ordinary_trace["nucleus_segment_index"], 1);
-    assert!(ordinary_trace.get("nucleus_delay_seconds").is_none());
     assert_eq!(p, before);
 }
 
 #[test]
-fn a_single_note_uses_the_available_lead_within_its_request_limit() {
+fn a_request_limit_blocks_a_full_lead_instead_of_delaying_the_vowel() {
     let mut c = caps();
     c.max_phrase_seconds = 1.0;
     for duration in [1824, 1920] {
         let mut note = cv(960, duration, 60, "ma1");
         note.pronunciation.phoneme_durations_permille = Some(vec![200, 800]);
         let p = project(vec![note]);
-        let result = planned(&p, &c);
-        assert_timing_geometry(&p, &result);
-        let phrase = &result.phrases[0];
-        let trace = &phrase.score.phoneme_timing.as_ref().unwrap().notes[0];
-        let note_seconds = duration as f64 / 1920.0;
-        near(phrase.seconds, 1.0);
-        near(trace.prefix_seconds, 1.0 - note_seconds);
-        near(trace.tail_trim_seconds, 0.0);
-        assert_eq!(trace.nucleus_segment_index, Some(1));
-        near(phrase.score.segments[0].duration_seconds, 0.2 * note_seconds);
-        near(trace.nucleus_delay_seconds, 0.2 * note_seconds - trace.prefix_seconds);
+        let result = plan(&p, &p.tracks[0].id, Route::VerdantVoice, &c);
+        assert!(result.phrases.is_empty());
+        assert_eq!(result.blocked.len(), 1);
+        assert!(result.errors_for(&p.tracks[0].notes[0].id).any(|d| d.code == "E_PHONEME_TIMING_PHRASE_LIMIT"));
     }
 }
 
@@ -535,7 +500,8 @@ fn a_bare_vowel_below_the_native_phone_floor_blocks_only_its_own_phrase() {
     assert_eq!(ending.note_ids.as_slice(), std::slice::from_ref(&track.notes[2].id));
     let opening_trace = &opening.score.phoneme_timing.as_ref().unwrap().notes[0];
     assert_eq!(opening_trace.nucleus_segment_index, Some(1));
-    assert!(opening_trace.nucleus_delay_seconds > 0.0);
+    near(opening_trace.nucleus_delay_seconds, 0.0);
+    assert!(opening.start_seconds < 0.0);
     let ending_trace = &ending.score.phoneme_timing.as_ref().unwrap().notes[0];
     assert_eq!(ending_trace.nucleus_segment_index, Some(1));
     near(ending_trace.nucleus_delay_seconds, 0.0);
@@ -553,7 +519,7 @@ fn a_bare_vowel_below_the_native_phone_floor_blocks_only_its_own_phrase() {
 }
 
 #[test]
-fn a_muted_predecessor_frees_its_time_for_a_lead_but_a_blocked_phrase_is_a_barrier() {
+fn a_muted_or_blocked_predecessor_cannot_delay_a_valid_vowel() {
     let mut first = cv(0, 960, 60, "ma1");
     first.set_muted(true);
     let mut p = project(vec![first, cv(960, 960, 69, "ma1")]);
@@ -586,10 +552,10 @@ fn a_muted_predecessor_frees_its_time_for_a_lead_but_a_blocked_phrase_is_a_barri
     assert_eq!(blocked.note_ids.as_slice(), std::slice::from_ref(&p.tracks[0].notes[0].id));
     let [following] = with_barrier.phrases.as_slice() else { panic!("the second phrase must still render") };
     assert_eq!(following.note_ids, phrase.note_ids);
-    near(following.start_seconds, 0.500);
+    near(following.start_seconds, 0.390);
     let trace = &following.score.phoneme_timing.as_ref().unwrap().notes[0];
-    near(trace.prefix_seconds, 0.0);
-    near(trace.nucleus_delay_seconds, 0.110);
+    near(trace.prefix_seconds, 0.110);
+    near(trace.nucleus_delay_seconds, 0.0);
 }
 
 #[test]
@@ -735,24 +701,14 @@ fn a_late_origin_120_second_request_meets_the_native_cumulative_duration_and_fra
 }
 
 #[test]
-fn a_tight_continuous_run_keeps_both_adjacent_minimum_length_cvs() {
+fn a_tight_continuous_run_cannot_drop_its_lead_to_satisfy_a_resource_limit() {
     let p = project(vec![cv(960, 96, 60, "ma1"), cv(1056, 96, 64, "ma1")]);
     let mut c = continuous_caps();
     c.native_score.as_mut().unwrap().phoneme_timing.as_mut().unwrap().continuity.as_mut().unwrap().max_seconds = 0.1;
-    let result = planned(&p, &c);
-    assert_timing_geometry(&p, &result);
-    let [phrase] = result.phrases.as_slice() else { panic!("the two 50 ms notes fit one 100 ms request") };
-    near(phrase.start_seconds, 0.5);
-    near(phrase.seconds, 0.1);
-    assert_eq!(phrase.score.continuity.as_ref().unwrap().method, "continuous-runs-v1");
-    assert_eq!(phrase.score.segments.len(), 4);
-    for segment in &phrase.score.segments { near(segment.duration_seconds, 0.025); }
-    for (index, trace) in phrase.score.phoneme_timing.as_ref().unwrap().notes.iter().enumerate() {
-        assert_eq!(trace.nucleus_segment_index, Some(index * 2 + 1));
-        near(trace.nucleus_delay_seconds, 0.025);
-        near(trace.prefix_seconds, 0.0);
-        near(trace.tail_trim_seconds, 0.0);
-    }
+    let result = plan(&p, &p.tracks[0].id, Route::VerdantVoice, &c);
+    assert!(result.phrases.is_empty());
+    assert_eq!(result.blocked.len(), 1);
+    assert!(result.diagnostics.iter().any(|d| d.code == "E_CONTINUOUS_RUN_LIMIT"));
 }
 
 #[test]
@@ -840,4 +796,278 @@ fn timing_off_remains_legacy_and_malformed_continuity_capabilities_cannot_silent
     let result=plan(&p,&p.tracks[0].id,Route::VerdantVoice,&c);
     assert!(result.phrases.is_empty());
     assert!(result.diagnostics.iter().any(|d|d.code=="E_CONTINUITY_CAPABILITY"));
+}
+
+
+#[test]
+fn consonant_velocity_is_monotonic_with_fixed_score_times_and_tempo_changes() {
+    for anchored in [false, true] {
+        let mut p = project(vec![cv(960, 960, 60, "ma1"), cv(1920, 960, 64, "gu1")]);
+        if !anchored { p.render_preferences.phoneme_timing = None; }
+        p.tempo_map.push(TempoPoint { tick: 1440, micro_bpm: 183_000_000, unknown: Default::default() });
+        let tempo = TempoMap::new(&p.tempo_map, p.ppq).unwrap();
+        let mut consonants = Vec::new();
+        let mut digests = Vec::new();
+        for velocity in [32, 64, 96] {
+            p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+            let original = p.clone();
+            let result = planned(&p, &caps());
+            let phrase = &result.phrases[0];
+            consonants.push(phrase.score.segments[0].duration_seconds);
+            near(phrase.start_seconds + phrase.seconds, tempo.seconds_at(2880.0));
+            assert_anchor_geometry(&p, &result);
+            near(phrase.start_seconds + phrase.score.segments[0].duration_seconds, tempo.seconds_at(960.0));
+            digests.push(render_digest(&payload_for(phrase, Route::VerdantVoice, 10008), Route::VerdantVoice, &caps()));
+            assert_eq!(p, original, "planning must not rewrite authored note geometry");
+        }
+        assert!(consonants[0] > consonants[1] && consonants[1] > consonants[2]);
+        assert_ne!(digests[0], digests[1]);
+        assert_ne!(digests[1], digests[2], "effective phone timing must invalidate rendered audio");
+    }
+}
+
+#[test]
+fn neutral_velocity_and_manual_durations_keep_exact_payloads_and_ignore_midi_force() {
+    for anchored in [false, true] {
+        let mut p = project(vec![cv(960, 960, 60, "ma1")]);
+        if !anchored { p.render_preferences.phoneme_timing = None; }
+        for explicit in [false, true] {
+            p.tracks[0].notes[0].pronunciation.phoneme_durations_permille = explicit.then(|| vec![400, 600]);
+            // In legacy projects the typed field itself opts into vowel
+            // anchoring; once anchored, 64 and manual overrides are exact.
+            p.tracks[0].notes[0].pronunciation.consonant_velocity = (!anchored).then_some(64);
+            let baseline = payload_for(&planned(&p, &caps()).phrases[0], Route::VerdantVoice, 10008);
+            for velocity in if explicit { vec![0, 32, 64, 96, 127] } else { vec![64] } {
+                let note = &mut p.tracks[0].notes[0];
+                note.pronunciation.consonant_velocity = Some(velocity);
+                note.unknown.insert("midi_velocity".into(), json!(velocity));
+                assert_eq!(payload_for(&planned(&p, &caps()).phrases[0], Route::VerdantVoice, 10008), baseline);
+            }
+            p.tracks[0].notes[0].pronunciation.consonant_velocity = None;
+            let midi_baseline = payload_for(&planned(&p, &caps()).phrases[0], Route::VerdantVoice, 10008);
+            for force in [1, 127] {
+                p.tracks[0].notes[0].unknown.insert("midi_velocity".into(), json!(force));
+                assert_eq!(payload_for(&planned(&p, &caps()).phrases[0], Route::VerdantVoice, 10008), midi_baseline);
+            }
+        }
+    }
+}
+
+#[test]
+fn velocity_does_not_invent_an_onset_for_vowels_consonant_only_notes_or_continuations() {
+    let mut consonants = cv(960, 960, 60, "st");
+    consonants.pronunciation = verdant_backend::reading::parse_phonetic_input("st/[en:s t]").unwrap().unwrap().1;
+    let mut continuation = Note::new(1920, 960, 64);
+    continuation.lyric = "+".into();
+    let cases = [(vec![cv(960, 960, 60, "a1")], 0), (vec![consonants], 0),
+        (vec![cv(960, 960, 60, "ma1"), continuation], 1)];
+    for (notes, changed) in cases {
+        for anchored in [false, true] {
+            let mut p = project(notes.clone());
+            if !anchored { p.render_preferences.phoneme_timing = None; }
+            let baseline = payload_for(&planned(&p, &caps()).phrases[0], Route::VerdantVoice, 10008);
+            for velocity in [0, 127] {
+                p.tracks[0].notes[changed].pronunciation.consonant_velocity = Some(velocity);
+                let result = planned(&p, &caps());
+                if anchored { assert_timing_geometry(&p, &result); }
+                assert_eq!(payload_for(&result.phrases[0], Route::VerdantVoice, 10008), baseline);
+            }
+        }
+    }
+}
+
+#[test]
+fn velocity_keeps_later_syllables_morae_and_codas_at_their_original_boundaries() {
+    for (input, later, coda) in [("stack/[en:s t æ k . m æ t]", 4, Some(3)),
+        ("学校/[ja/kana-common:がっこう]", 2, None)] {
+        let mut note = cv(960, 1920, 60, "");
+        let (lyric, reading) = verdant_backend::reading::parse_phonetic_input(input).unwrap().unwrap();
+        note.lyric = lyric;
+        note.pronunciation = reading;
+        for anchored in [true] {
+            let mut p = project(vec![note.clone()]);
+            if !anchored { p.render_preferences.phoneme_timing = None; }
+            let baseline = planned(&p, &caps());
+            let before = &baseline.phrases[0];
+            let boundary = before.start_seconds + before.score.segments[..later].iter().map(|s| s.duration_seconds).sum::<f64>();
+            for velocity in [32, 96] {
+                p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+                let result = planned(&p, &caps());
+                let after = &result.phrases[0];
+                if anchored { assert_anchor_geometry(&p, &result); }
+                near(after.start_seconds + after.score.segments[..later].iter().map(|s| s.duration_seconds).sum::<f64>(), boundary);
+                for (after, before) in after.score.segments[later..].iter().zip(&before.score.segments[later..]) {
+                    let mut after = after.clone();
+                    if anchored {
+                        // The existing anchor scheduler puts the floating-point
+                        // remainder into its last vowel; all other data stays exact.
+                        near(after.duration_seconds, before.duration_seconds);
+                        after.duration_seconds = before.duration_seconds;
+                    }
+                    assert_eq!(&after, before);
+                }
+                if let Some(coda) = coda { assert_eq!(after.score.segments[coda], before.score.segments[coda]); }
+                assert_ne!(after.score.segments[0].duration_seconds, before.score.segments[0].duration_seconds, "{input}");
+            }
+        }
+    }
+}
+
+#[test]
+fn velocity_at_score_zero_changes_only_negative_leads_and_keeps_all_vowels_on_their_beats() {
+    for (input, nucleus) in [("stack/[en:s t æ k . m æ t]", 2),
+        ("学校/[ja/kana-common:がっこう]", 1)] {
+        let (lyric, reading) = verdant_backend::reading::parse_phonetic_input(input).unwrap().unwrap();
+        let mut note = cv(0, 1920, 60, "");
+        note.lyric = lyric;
+        note.pronunciation = reading;
+        let mut p = project(vec![note]);
+        let baseline = planned(&p, &caps());
+        for velocity in [0, 32, 64, 96, 127] {
+            p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+            let original = p.clone();
+            let result = planned(&p, &caps());
+            assert_anchor_geometry(&p, &result);
+            let phrase = &result.phrases[0];
+            let trace = &phrase.score.phoneme_timing.as_ref().unwrap().notes[0];
+            assert_eq!(trace.nucleus_segment_index, Some(nucleus));
+            near(trace.prefix_seconds, phrase.score.segments[..nucleus].iter().map(|s| s.duration_seconds).sum());
+            near(phrase.start_seconds + trace.note_onset_seconds, 0.0);
+            near(phrase.start_seconds + phrase.seconds, 1.0);
+            assert!(phrase.start_seconds < 0.0);
+            for (actual, before) in phrase.score.segments[nucleus..].iter().zip(&baseline.phrases[0].score.segments[nucleus..]) {
+                near(actual.duration_seconds, before.duration_seconds);
+            }
+            assert!(phrase.score.segments.iter().all(|s| s.duration_seconds >= 0.025 - 1e-10));
+            assert_eq!(p, original);
+        }
+    }
+}
+
+#[test]
+fn velocity_cannot_shrink_phones_below_the_worker_floor_or_lengthen_short_notes() {
+    for (compact, floor, ticks) in [(false, 0.025, 96), (true, 0.005, 24)] {
+        let mut c = caps();
+        c.native_score.as_mut().unwrap().compact_phone_states = compact;
+        for anchored in [false, true] {
+            let mut p = project(vec![cv(0, ticks, 60, "ma1")]);
+            if !anchored { p.render_preferences.phoneme_timing = None; }
+            for velocity in [0, 32, 64, 96, 127] {
+                p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+                let result = planned(&p, &c);
+                let phrase = &result.phrases[0];
+                assert!(phrase.score.segments.iter().all(|s| s.duration_seconds >= floor - 1e-10));
+                near(phrase.start_seconds + phrase.seconds, ticks as f64 / 1920.0);
+                assert_anchor_geometry(&p, &result);
+            }
+        }
+    }
+}
+
+#[test]
+fn automatic_readings_and_dictionary_defaults_preserve_note_velocity_precedence() {
+    let mut auto = Note::new(960, 960, 60);
+    auto.lyric = "ま".into();
+    auto.pronunciation.consonant_velocity = Some(96);
+    let mut dictionary_note = Note::new(3840, 960, 64);
+    dictionary_note.lyric = "custom".into();
+    let mut p = project(vec![auto, dictionary_note]);
+    let mut settings = PhonemizerSettings::default();
+    settings.dictionary = phonemizer::import_dictionary(r#"{
+        "schema_version":"verdant-pronunciation-dictionary/1",
+        "lyrics":{"custom":{"reading":{"pinyin":"ma1","source":"manual","consonant_velocity":32}}}
+    }"#).unwrap();
+    assert_eq!(phonemizer::import_dictionary(&phonemizer::export_dictionary(&settings.dictionary).unwrap()).unwrap(), settings.dictionary);
+    p.extensions.insert(phonemizer::EXTENSION_KEY.into(), phonemizer::settings_to_extension(&settings).unwrap());
+    for override_velocity in [None, Some(127)] {
+        p.tracks[0].notes[1].pronunciation.consonant_velocity = override_velocity;
+        let original = p.clone();
+        let resolved = phonemizer::resolve_track(&p.tracks[0], &settings);
+        assert!(resolved.diagnostics.is_empty(), "{:?}", resolved.diagnostics);
+        assert_eq!(resolved.notes[&p.tracks[0].notes[0].id].pronunciation.consonant_velocity, Some(96));
+        assert_eq!(resolved.notes[&p.tracks[0].notes[1].id].pronunciation.consonant_velocity, override_velocity.or(Some(32)));
+        assert_anchor_geometry(&p, &planned(&p, &caps()));
+        assert_eq!(p, original);
+    }
+}
+
+#[test]
+fn old_workers_ignore_noop_velocity_but_reject_a_real_consonant_duration_change() {
+    let mut c = caps();
+    c.native_score.as_mut().unwrap().phoneme_duration_control = false;
+    let mut proxy = cv(960, 960, 60, "a");
+    proxy.pronunciation.frontend_profile = "english-vowel-proxy-native-0.2".into();
+    let mut noops = vec![cv(960, 960, 60, "a1"), proxy];
+    for input in ["st/[en:s t]", "vowel-first/[en:æ . s ɑ]", "no-first-nucleus/[en:s . m ɑ]"] {
+        let (lyric, reading) = verdant_backend::reading::parse_phonetic_input(input).unwrap().unwrap();
+        let mut note = cv(960, 960, 60, "");
+        note.lyric = lyric;
+        note.pronunciation = reading;
+        noops.push(note);
+    }
+    for note in noops {
+        let mut p = project(vec![note]);
+        let baseline = payload_for(&planned(&p, &c).phrases[0], Route::VerdantVoice, 10008);
+        p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(96);
+        assert_eq!(payload_for(&planned(&p, &c).phrases[0], Route::VerdantVoice, 10008), baseline);
+    }
+    let mut sa = cv(960, 960, 60, "sa");
+    sa.pronunciation = verdant_backend::reading::parse_phonetic_input("sa/[en:s ɑ]").unwrap().unwrap().1;
+    for note in [cv(960, 960, 60, "ma1"), sa] {
+        let mut p = project(vec![note]);
+        planned(&p, &c);
+        p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(96);
+        let rejected = plan(&p, &p.tracks[0].id, Route::VerdantVoice, &c);
+        assert!(rejected.phrases.is_empty());
+        assert!(rejected.errors_for(&p.tracks[0].notes[0].id).any(|d|
+            d.code == "E_RENDER_CAPABILITY" && d.detail.contains("phoneme_duration_control")));
+    }
+}
+
+#[test]
+fn a_typed_velocity_keeps_legacy_projects_on_beat_after_reset_and_manual_override() {
+    let mut p = project(vec![cv(0, 960, 60, "ma1")]);
+    p.render_preferences.phoneme_timing = None;
+    let mut old = caps();
+    old.native_score.as_mut().unwrap().phoneme_timing = None;
+    assert!(planned(&p, &old).phrases[0].score.phoneme_timing.is_none());
+    for velocity in [96, 64] {
+        p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+        let rejected = plan(&p, &p.tracks[0].id, Route::VerdantVoice, &old);
+        assert!(rejected.phrases.is_empty());
+        assert!(rejected.diagnostics.iter().any(|d| d.code == "E_PHONEME_TIMING_CAPABILITY"));
+        let automatic = planned(&p, &caps());
+        assert_anchor_geometry(&p, &automatic);
+        assert!(automatic.phrases[0].start_seconds < 0.0);
+        near(automatic.phrases[0].score.segments[1].duration_seconds, 0.5);
+        assert!(p.render_preferences.phoneme_timing.is_none());
+        let mut explicit = p.clone();
+        explicit.render_preferences.phoneme_timing = Some(PhonemeTimingSettings::vowel_anchor_v1());
+        assert_eq!(payload_for(&automatic.phrases[0], Route::VerdantVoice, 10008),
+            payload_for(&planned(&explicit, &caps()).phrases[0], Route::VerdantVoice, 10008));
+    }
+    // Neutral 64 requires the anchor contract but no duration-edit capability.
+    let mut no_duration_control = caps();
+    no_duration_control.native_score.as_mut().unwrap().phoneme_duration_control = false;
+    assert_anchor_geometry(&p, &planned(&p, &no_duration_control));
+    let tempo = TempoMap::new(&p.tempo_map, p.ppq).unwrap();
+    let authored = verdant_backend::phoneme_timing::note_budget(&p.tracks[0].notes[0], &tempo, &caps(), Route::VerdantVoice).unwrap();
+    p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(32);
+    let same_budget = verdant_backend::phoneme_timing::note_budget(&p.tracks[0].notes[0], &tempo, &caps(), Route::VerdantVoice).unwrap();
+    assert_eq!(authored.durations_seconds, same_budget.durations_seconds);
+    assert_eq!(authored.weights_permille, same_budget.weights_permille);
+    // Editing the explicit phone budget overrides the VEL scale, while the
+    // persisted field keeps both 96 and its neutral reset on the same beat.
+    p.tracks[0].notes[0].pronunciation.phoneme_durations_permille = Some(vec![400, 600]);
+    let mut payloads = Vec::new();
+    for velocity in [96, 64] {
+        p.tracks[0].notes[0].pronunciation.consonant_velocity = Some(velocity);
+        let automatic = planned(&p, &caps());
+        assert_anchor_geometry(&p, &automatic);
+        near(automatic.phrases[0].start_seconds, -0.2);
+        near(automatic.phrases[0].score.segments[0].duration_seconds, 0.2);
+        near(automatic.phrases[0].score.segments[1].duration_seconds, 0.5);
+        payloads.push(payload_for(&automatic.phrases[0], Route::VerdantVoice, 10008));
+    }
+    assert_eq!(payloads[0], payloads[1]);
 }

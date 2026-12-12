@@ -93,7 +93,8 @@ pub fn pronunciation_for_lyric(
         }
         let readings = hanzi_readings(lyric);
         if readings.len() != 1 {
-            return (current != &Pronunciation::default()).then(Pronunciation::default);
+            let cleared = Pronunciation { consonant_velocity: current.consonant_velocity, ..Default::default() };
+            return (current != &cleared).then_some(cleared);
         }
         (readings.into_iter().next().unwrap(), PronunciationSource::ExplicitMap, HANZI_PINYIN_PROFILE)
     };

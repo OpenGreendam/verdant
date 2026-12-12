@@ -117,3 +117,21 @@ fn invalid_explicit_ownership_fails_instead_of_falling_back() {
     invalid.notes[1].note_onset_seconds += 0.01;
     assert!(dyn_envelope_for_phrase(&[&a, &b], &tempo, 0., 1000, 2000, Some(&map), Some(&invalid)).is_err());
 }
+
+#[test]
+fn negative_preroll_holds_the_note_dyn_until_its_fixed_vowel_beat() {
+    let tempo = TempoMap::constant(120.0);
+    let mut note = Note::new(0, 960, 60);
+    gain(&mut note, &[(0, -6000), (480, -18000)]);
+    let trace = PhonemeTimingTrace { method: "vowel-anchor-v1".into(), notes: vec![
+        anchor(&note, -0.1, 0, 0.1, 0.0),
+    ] };
+    let map = TimeMap::new(vec![0., 0.6], vec![0., 0.6]).unwrap();
+    let envelope = dyn_envelope_for_phrase(&[&note], &tempo, -0.1, 1000, 600,
+        Some(&map), Some(&trace)).unwrap().unwrap();
+    for &value in &envelope[..100] {
+        assert!((value - 0.5011872).abs() < 1e-6, "the negative prefix belongs to this note");
+    }
+    assert_eq!(envelope[99], envelope[100], "score zero does not restart the envelope");
+    assert!((envelope[225] - 0.25118864).abs() < 1e-6, "DYN continues on the unchanged score clock");
+}

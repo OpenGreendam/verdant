@@ -29,8 +29,11 @@ jobs:
     needs: guard
     runs-on: ubuntu-24.04
     env:
-      ARTIFACT_POLICY: ${{ inputs.artifact_policy || vars.VERDANT_RELEASE_ARTIFACT_POLICY || (github.event_name == 'release' && !github.event.release.prerelease && 'frontend/packaging/verdant-voice/POLICY.json') }}
-      ARTIFACT_POLICY_SHA256: ${{ inputs.artifact_policy_sha256 || vars.VERDANT_RELEASE_ARTIFACT_POLICY_SHA256 || (github.event_name == 'release' && !github.event.release.prerelease && '3056e223b2acb1c91da21d35e629c370a02897d8b0f4bd134064435fbc55464b') }}
+      # Prereleases may also carry the canonical voice bundle. Its external
+      # policy is required for auditing those bytes, independently of whether
+      # the release is required to include a voice at all.
+      ARTIFACT_POLICY: ${{ inputs.artifact_policy || vars.VERDANT_RELEASE_ARTIFACT_POLICY || (github.event_name == 'release' && 'frontend/packaging/verdant-voice/POLICY.json') }}
+      ARTIFACT_POLICY_SHA256: ${{ inputs.artifact_policy_sha256 || vars.VERDANT_RELEASE_ARTIFACT_POLICY_SHA256 || (github.event_name == 'release' && '0e94c67260a22a56ff2f38d41abadb60767ea8dccc81ad7737319b5b54bc9a15') }}
     steps:
       - uses: actions/checkout@v4
         with:

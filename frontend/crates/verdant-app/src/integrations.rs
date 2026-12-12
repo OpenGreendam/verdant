@@ -243,19 +243,20 @@ impl Editor {
     }
     fn start_midi_recording(&mut self,port:&MidiPort,channel:Option<u8>,cx:&mut Context<Self>)->Result<(),String>{
         if self.integrations.recording.is_some(){return Err("已有 MIDI 录音进行中".into());}if !self.commit_pending_lyric(cx){return Err("先完成歌词编辑".into());}
-        // Count-in bars delay both capture origin and playback by the same
-        // pre-roll: events pressed during the clicks land before the entry
-        // tick, exactly as if the take had started at the playhead.
+        // Count-in and any negative-score consonants share one boundary.
+        // Capture starts at that boundary while playback's score clock is held.
         let tick=self.tempo().tick_at(self.playhead_seconds()).round()as i64;let bars=self.playback_settings().count_in_bars;
-        let pre_roll=if bars>0{Some(super::workflow::count_in_track(self.project(),&self.tempo(),self.audio_info.sample_rate,tick,bars)?) }else{None};
+        let count_in=if bars>0{Some(super::workflow::count_in_track(self.project(),&self.tempo(),self.audio_info.sample_rate,tick,bars)?.count_in_pcm()?) }else{None};
+        let preroll=if self.audio.position()==0{self.timeline_preroll.clone()}else{verdant_audio::Timeline::new(self.audio_info.sample_rate,Vec::new())};
+        let preroll_frames=preroll.length.max(count_in.as_ref().map_or(0,|samples|samples.len()as u64));
         self.integrations.performance.capture=None;
         let track=self.session.track.clone();self.prepare_instrument_monitor(&track);
         let capture=MidiInputService::open(port,channel,65_536).map_err(|e|e.to_string())?;
-        let origin_micros=capture.timestamp_micros().saturating_add(pre_roll.as_ref().map_or(0,|clicks|(clicks.length as f64/f64::from(self.audio_info.sample_rate)*1e6).round()as u64));
+        let origin_micros=capture.timestamp_micros().saturating_add((preroll_frames as f64/f64::from(self.audio_info.sample_rate)*1e6).round()as u64);
         let take=MidiTake::new(CaptureOrigin{timestamp_micros:origin_micros,timeline_tick:tick},channel).map_err(|e|e.to_string())?;
         self.integrations.recording=Some(Recording{capture,take:Some(take),track:self.session.track.clone(),base:self.revision(),tempo:self.tempo(),origin_micros,origin_tick:tick});
         let channel_label=channel.map(|channel|format!("通道 {}",channel+1)).unwrap_or_else(||"所有通道".into());
-        let playing=match pre_roll{Some(clicks)=>self.audio.play_with_count_in(clicks.count_in_pcm()?),None=>{self.audio.play();true}};
+        let playing=self.audio.play_with_preroll(preroll,count_in);
         if !playing{self.cancel_midi_recording("预备拍队列忙，未开始录音；请重试");cx.notify();return Err("预备拍队列忙，未开始录音".into());}
         self.notice(format!("正在录制 {} · {}；完成后一次写入，编辑或定位会取消本次录音",port.name,channel_label));cx.notify();Ok(())
     }

@@ -26,6 +26,7 @@ use gpui::{
 #[cfg(test)]
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TouchDragEvent};
 use verdant_backend::f0::{automatic_transition, base_cents, note_cents_in_span};
+use verdant_backend::post::TimeMap;
 use verdant_backend::{CacheEntry, F0Kind, F0Track, RenderScheduler};
 use verdant_domain::timing::note_name;
 use verdant_domain::{Command, CommandBatch, Note, NoteId, Project, TempoMap, Track, TrackId};
@@ -152,6 +153,13 @@ struct PitchSpan {
     contour: Arc<PitchContour>,
 }
 
+impl PitchSpan {
+    fn new(start_seconds:f64,rendered_seconds:f64,contour:Arc<PitchContour>)->Self{
+        let seconds=contour.time_map.as_ref().and_then(|map|map.authored_seconds.last()).copied().unwrap_or(rendered_seconds);
+        Self{start_seconds,end_seconds:start_seconds+seconds,contour}
+    }
+}
+
 /// Sorted spans with subtree end bounds: one long phrase cannot turn a
 /// late, narrow viewport into a scan of every preceding phrase.
 #[derive(Default)]
@@ -191,24 +199,33 @@ impl PitchSpans {
 
 struct PitchContour {
     f0: F0Track,
+    /// Present only when playback materializes the verified render clock on
+    /// the authored clock. Untraced artifacts retain their original positions.
+    time_map: Option<TimeMap>,
+    /// Cached once per verified contour, then binary-searched for each view.
+    /// A frame outside the verified endpoint is an undrawable infinite tail.
+    mapped_seconds: Option<Vec<f64>>,
     /// Allows LOD to break at skipped unvoiced/invalid samples without
     /// scanning those samples on every paint or bridging separate syllables.
     unvoiced: Vec<Range<usize>>,
 }
 
 impl PitchContour {
-    fn new(f0: &F0Track) -> Self {
+    fn new(f0: &F0Track,time_map:Option<&TimeMap>) -> Self {
+        let mapped_seconds=time_map.map(|map|(0..f0.hz.len()).map(|i|{
+            map.authored_at(f0.first_frame_seconds+i as f64*f0.hop_seconds).unwrap_or(f64::INFINITY)
+        }).collect::<Vec<_>>());
         let mut unvoiced = Vec::new();
         let mut start = None;
         for (i, &hz) in f0.hz.iter().enumerate() {
-            if hz <= 0.0 || !hz.is_finite() {
+            if hz <= 0.0 || !hz.is_finite() || mapped_seconds.as_ref().is_some_and(|times|!times[i].is_finite()) {
                 if start.is_none() { start = Some(i); }
             } else if let Some(from) = start.take() {
                 unvoiced.push(from..i);
             }
         }
         if let Some(from) = start { unvoiced.push(from..f0.hz.len()); }
-        Self { f0: f0.clone(), unvoiced }
+        Self { f0: f0.clone(), time_map:time_map.cloned(),mapped_seconds,unvoiced }
     }
 
     fn points<'a>(&'a self, start_seconds: f64, end_seconds: f64, from: f64, to: f64, tempo: &'a TempoMap, vp: Viewport)
@@ -217,9 +234,18 @@ impl PitchContour {
         let valid = hop.is_finite() && hop > 0.0 && !self.f0.hz.is_empty();
         // Use the artifact's real first frame time, not an assumed half hop.
         // Include adjacent points so the viewport clips a crossing segment.
-        let origin = start_seconds + self.f0.first_frame_seconds;
-        let first = if valid { (((from - origin) / hop).floor().max(0.0) as usize).min(self.f0.hz.len()) } else { 0 };
-        let end = if valid { (((to - origin) / hop).ceil().max(0.0) as usize).saturating_add(1).min(self.f0.hz.len()) } else { 0 };
+        let origin = start_seconds + self.mapped_seconds.as_ref().and_then(|times|times.first()).copied().unwrap_or(self.f0.first_frame_seconds);
+        let (first,end)=if !valid{(0,0)}else if let Some(times)=&self.mapped_seconds{
+            let count=times.partition_point(|time|time.is_finite());
+            let times=&times[..count];
+            // Both culling and plotting use the materialized authored clock.
+            // Keep one neighbour on each side for clipped crossing segments.
+            (times.partition_point(|time|*time<from-start_seconds).saturating_sub(1),
+                times.partition_point(|time|*time<=to-start_seconds).saturating_add(1).min(count))
+        }else{
+            ((((from-origin)/hop).floor().max(0.)as usize).min(self.f0.hz.len()),
+                (((to-origin)/hop).ceil().max(0.)as usize).saturating_add(1).min(self.f0.hz.len()))
+        };
         let last = end.saturating_sub(1);
         // Choose LOD before reading F0 values or constructing a path. Scale
         // the budget by this span's own on-screen width, not the whole
@@ -235,8 +261,9 @@ impl PitchContour {
             });
             previous = Some(i);
             let hz = self.f0.hz[i];
-            let point = (hz > 0.0 && hz.is_finite()).then(|| {
-                let x = vp.tick_to_x(tempo.tick_at(origin + i as f64 * hop));
+            let seconds=self.mapped_seconds.as_ref().map_or(origin+i as f64*hop,|times|start_seconds+times[i]);
+            let point = (hz > 0.0 && hz.is_finite() && seconds.is_finite()).then(|| {
+                let x = vp.tick_to_x(tempo.tick_at(seconds));
                 (x, vp.pitch_to_y(69.0 + 12.0 * (hz as f64 / 440.0).log2() + 0.5))
             });
             [gap.then_some(None), Some(point)].into_iter().flatten()
@@ -250,12 +277,10 @@ impl RenderedPitchCache {
         for track in self.tracks.values_mut() { track.spans.clear(); }
         for (phrase, entry) in scheduler.playable_phrases() {
             for f0 in &entry.audio.f0_tracks {
-                let contour = self.contour(entry, &f0.track);
-                self.tracks.entry(phrase.track.clone()).or_default().spans.push(PitchSpan {
-                    start_seconds: phrase.start_seconds,
-                    end_seconds: phrase.start_seconds + entry.audio.samples.len() as f64 / entry.audio.sample_rate as f64,
-                    contour,
-                });
+                let time_map=phrase.score.phoneme_timing.as_ref().and(entry.audio.time_map.as_ref());
+                let contour = self.contour(entry, &f0.track,time_map);
+                self.tracks.entry(phrase.track.clone()).or_default().spans.push(PitchSpan::new(
+                    phrase.start_seconds,entry.audio.samples.len()as f64/entry.audio.sample_rate as f64,contour));
             }
         }
         self.tracks.retain(|_, track| !track.spans.is_empty());
@@ -264,17 +289,17 @@ impl RenderedPitchCache {
         self.plan_revision = Some(scheduler.plan_revision);
     }
 
-    fn contour(&mut self, entry: &CacheEntry, f0: &F0Track) -> Arc<PitchContour> {
+    fn contour(&mut self, entry: &CacheEntry, f0: &F0Track,time_map:Option<&TimeMap>) -> Arc<PitchContour> {
         let key = format!("{}:{:?}", entry.digest, f0.kind);
         if let Some(cached) = self.contours.get_mut(&key) {
             if !Arc::ptr_eq(&cached.contour.f0.hz, &f0.hz) || cached.contour.f0.hop_seconds != f0.hop_seconds
-                || cached.contour.f0.first_frame_seconds != f0.first_frame_seconds {
-                cached.contour = Arc::new(PitchContour::new(f0));
+                || cached.contour.f0.first_frame_seconds != f0.first_frame_seconds || cached.contour.time_map.as_ref()!=time_map {
+                cached.contour = Arc::new(PitchContour::new(f0,time_map));
             }
             cached.generation = self.generation;
             return cached.contour.clone();
         }
-        let contour = Arc::new(PitchContour::new(f0));
+        let contour = Arc::new(PitchContour::new(f0,time_map));
         self.contours.insert(key, CachedContour { contour: contour.clone(), generation: self.generation });
         contour
     }
@@ -394,6 +419,10 @@ mod other_track_tests;
 #[cfg(test)]
 #[path = "roll_native_tests.rs"]
 mod native_tests;
+
+#[cfg(test)]
+#[path = "roll_pitch_timing_tests.rs"]
+mod pitch_timing_tests;
 
 fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Window, cx: &App, texts: &mut Texts) {
     let o = bounds.origin;
@@ -1675,7 +1704,7 @@ mod contour_lod_tests {
         let tempo = TempoMap::constant(120.0);
         // 4 s span at 5 ms hop = 800 frames, but only ~40 px wide at this zoom.
         let f0 = F0Track { kind: F0Kind::NeuralEstimate, first_frame_seconds: 0.0, hop_seconds: 0.005, hz: (0..800).map(|i| 220.0 + i as f32 / 10.0).collect() };
-        let contour = PitchContour::new(&f0);
+        let contour = PitchContour::new(&f0,None);
         let mut vp = Viewport::default();
         vp.width = 1600.0;
         vp.px_per_tick = 5.0 / 960.0; // 5 px per quarter → 4 s span ≈ 40 px

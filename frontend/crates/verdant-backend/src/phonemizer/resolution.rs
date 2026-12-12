@@ -250,6 +250,11 @@ fn existing_builtin(note: &Note, selected: &str) -> bool {
 }
 
 fn checked(note: &Note, mut pronunciation: Cow<'_, Pronunciation>, origin: ReadingOrigin) -> Result<ResolvedNote, ReadingDiagnostic> {
+    if let Some(velocity) = note.pronunciation.consonant_velocity {
+        if pronunciation.consonant_velocity != Some(velocity) {
+            pronunciation.to_mut().consonant_velocity = Some(velocity);
+        }
+    }
     // A phone-boundary edit is authored on the original note even when its
     // reading is supplied by an automatic frontend or user dictionary. Preserve
     // that override, then validate it against the newly expanded phone count;

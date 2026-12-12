@@ -38,6 +38,10 @@ pub struct RenderedAudio {
     pub frames: u64,
     /// Actual published paths, including the generated names for stems.
     pub paths: Vec<PathBuf>,
+    /// File-frame coordinate of score tick zero, shared by every output stem.
+    /// Full exports retain negative-time consonants before this frame. A
+    /// range beginning after score zero reports a negative coordinate.
+    pub score_zero_frame: i64,
 }
 
 /// This private processor is constructed and driven exclusively on the export
@@ -82,7 +86,11 @@ pub fn render_outputs(
     if ![44_100,48_000,88_200,96_000,192_000].contains(&settings.options.sample_rate)||!matches!(settings.options.channels,1|2){return Err("不支持的 WAV 采样率或声道数".into());}
     let prepared=project_audio::prepare_timeline(project,&sources,settings.media_policy.clone(),settings.options.sample_rate,Default::default(),None)?;
     check_cancelled(cancelled)?;
-    if prepared.timeline.length==0{return Err("当前工程没有可导出的已校验音频".into());}
+    if prepared.timeline.length==0&&prepared.preroll.length==0{return Err("当前工程没有可导出的已校验音频".into());}
+    let score_zero_frame=if let Some((start,_))=settings.range_ticks{
+        let tempo=TempoMap::new(&project.tempo_map,project.ppq).map_err(|e|e.to_string())?;
+        tempo.sample_at(start,settings.options.sample_rate).max(0).checked_neg().ok_or("导出工程起点坐标溢出")?
+    }else{i64::try_from(prepared.preroll.length).map_err(|_|"导出预滚长度超出范围")?};
     let targets=match settings.options.scope{AudioScope::Mix=>vec![None],AudioScope::ActiveTrack=>vec![Some(settings.active_track.clone())],AudioScope::Stems=>project.tracks.iter().map(|t|Some(t.id.clone())).collect()};
     let mut outputs=Vec::new();let mut frames=0;
     for target in targets{
@@ -91,7 +99,7 @@ pub fn render_outputs(
             let index=project.tracks.iter().position(|t|Some(&t.id)==target.as_ref()).ok_or("分轨目标不存在")?;
             let stem=path.file_stem().unwrap_or_default().to_string_lossy();let track=&project.tracks[index];let name=track.name.chars().map(|c|if c.is_alphanumeric()||c=='-'||c=='_'{c}else{'_'}).take(80).collect::<String>();path.with_file_name(format!("{stem}-{:02}-{name}.wav",index+1))
         }else{path.to_path_buf()};
-        let(wav,count)=render_one(&destination,project,prepared.timeline.clone(),plugins,settings,target.as_ref(),cancelled)?;frames=frames.max(count);outputs.push(wav);
+        let(wav,count)=render_one(&destination,project,prepared.timeline.clone(),prepared.preroll.clone(),plugins,settings,target.as_ref(),cancelled)?;frames=frames.max(count);outputs.push(wav);
     }
     for output in &mut outputs {
         check_cancelled(cancelled)?;
@@ -107,15 +115,16 @@ pub fn render_outputs(
         output.publish(overwrite)?;
         paths.push(destination);
     }
-    Ok(RenderedAudio{frames,paths})
+    Ok(RenderedAudio{frames,paths,score_zero_frame})
 }
 fn check_cancelled(cancelled:&dyn Fn()->bool)->Result<(),String>{
     if cancelled(){Err("音频导出已取消".into())}else{Ok(())}
 }
 
-fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,plugins:Option<&PluginClient>,settings:&RenderSettings,target:Option<&TrackId>,cancelled:&dyn Fn()->bool)->Result<(AtomicWav,u64),String>{
+fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,mut preroll:verdant_audio::Timeline,plugins:Option<&PluginClient>,settings:&RenderSettings,target:Option<&TrackId>,cancelled:&dyn Fn()->bool)->Result<(AtomicWav,u64),String>{
     use verdant_audio::engine::ChainInput;
     let engine_rate=timeline.sample_rate;
+    let preroll_frames=preroll.length;
     let document=verdant_domain::automation::AutomationDocument::from_project(project).map_err(|e|e.to_string())?;
     let transport_tempo=project_audio::transport_tempo_curve(project,engine_rate)?;
     let errors=Arc::new(Mutex::new(None));let mut chains=Vec::with_capacity(project.tracks.len());let mut schedules=Vec::with_capacity(project.tracks.len());let mut latencies=Vec::with_capacity(project.tracks.len());let mut ends=Vec::with_capacity(project.tracks.len());
@@ -126,6 +135,7 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,p
         let mut keys:std::collections::BTreeSet<usize>=verdant_plugins::project::read_inserts(&project.tracks[slot].unknown).iter().filter_map(project_audio::sidechain_source).filter_map(|id|project.tracks.iter().position(|t|t.id.as_str()==id)).chain([slot]).collect();
         if settings.options.effects{keys.extend(project_audio::master_insert_specs(project).iter().filter(|s|!s.bypass).filter_map(project_audio::sidechain_source).filter_map(|id|project.tracks.iter().position(|t|t.id.as_str()==id)));}
         timeline.clips.retain(|c|keys.contains(&(c.track as usize)));timeline.stereo_clips.retain(|c|keys.contains(&(c.track as usize)));
+        preroll.clips.retain(|c|keys.contains(&(c.track as usize)));preroll.stereo_clips.retain(|c|keys.contains(&(c.track as usize)));
     }
     let builtin_fallback = if plugins.is_none() && settings.options.effects {
         Some(PluginClient::builtin_only(verdant_plugins::PluginClientOpts {
@@ -185,22 +195,24 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,p
     let latency=maximum.checked_add(master_latency).ok_or("总插件延迟超出范围")?;
     for(index,chain)in chains.iter_mut().enumerate(){
         let padding=maximum-latencies[index];if padding>0{chain.push(ChainInput::New(Box::new(verdant_plugins::DelayPad::new(padding))));schedules[index].push(None);}
-        if !chain.is_empty(){chain.push(ChainInput::New(Box::new(TailGate{position:0,end:ends[index].checked_add(u64::from(maximum)).ok_or("轨道尾音时钟溢出")?})));schedules[index].push(None);}
+        if !chain.is_empty(){chain.push(ChainInput::New(Box::new(TailGate{position:0,end:ends[index].checked_add(u64::from(maximum)).and_then(|end|end.checked_add(preroll_frames)).ok_or("轨道尾音时钟溢出")?})));schedules[index].push(None);}
     }
     let processed_end=length.checked_add(u64::from(latency)).ok_or("导出时钟溢出")?;
-    if !master_chain.is_empty(){master_chain.push(Box::new(TailGate{position:0,end:processed_end}));master_native.push(None);}
+    if !master_chain.is_empty(){master_chain.push(Box::new(TailGate{position:0,end:processed_end.checked_add(preroll_frames).ok_or("主总线预滚时钟溢出")?}));master_native.push(None);}
     timeline.length=processed_end;timeline.native_automation=schedules;timeline.master_native_automation=master_native;timeline.loop_range=None;timeline.metronome=None;timeline.sidechains=sidechains;
     let tempo=TempoMap::new(&project.tempo_map,project.ppq).map_err(|e|e.to_string())?;
     let(start,end)=if let Some((a,z))=settings.range_ticks{let start=tempo.sample_at(a,engine_rate).max(0)as u64;let end=tempo.sample_at(z,engine_rate).max(0)as u64;if end<=start{return Err("导出时间范围为空".into());}(start,end)}else{(0,length)};
     // An explicit range may include silence after the last source. Effects
     // still stop at each track's and the master's documented tail boundary.
     timeline.length=timeline.length.max(end.checked_add(u64::from(latency)).ok_or("导出时间范围溢出")?);
-    let rate=settings.options.sample_rate;let output_frames=end-start;
-    let skip=start.checked_add(u64::from(latency)).ok_or("导出起点溢出")?;
+    let rate=settings.options.sample_rate;
+    let output_frames=(end-start).checked_add(if settings.range_ticks.is_none(){preroll_frames}else{0}).ok_or("导出预滚时长溢出")?;
+    let skip=start.checked_add(u64::from(latency)).and_then(|skip|skip.checked_add(if settings.range_ticks.is_some(){preroll_frames}else{0})).ok_or("导出起点溢出")?;
     let(mut control,rt)=verdant_audio::engine::channel(engine_rate,BLOCK);let any_solo=target.is_none()&&project.tracks.iter().any(|t|t.solo);
     for(index,track)in project.tracks.iter().enumerate(){let mut channel=project_audio::channel_settings(&track.header(),any_solo);if let Some(slot)=target_slot{channel.solo=false;if slot!=index{channel.mute=true;}}control.set_channel(index,channel);}
     if target_slot.is_none() { control.set_master(project_audio::MasterBusSettings::from_project(project).channel_settings()); }
-    control.remap_chains(chains).map_err(|_|"无法提交离线插件链")?;if !control.set_master_chain(master_chain){return Err("无法提交离线主总线插件链".into());}control.set_timeline(timeline);control.play();
+    control.remap_chains(chains).map_err(|_|"无法提交离线插件链")?;if !control.set_master_chain(master_chain){return Err("无法提交离线主总线插件链".into());}control.set_timeline(timeline);
+    if !control.play_with_preroll(preroll,None){return Err("无法提交离线辅音预滚".into());}
     let mut renderer=verdant_audio::CallbackRenderer::new(rt,engine_rate);renderer.set_device_rate(rate).map_err(|e|e.to_string())?;
     let mut wav=AtomicWav::new(path,output_frames,&settings.options)?;let channels=settings.options.channels as usize;let mut samples=vec![0f32;BLOCK*channels];let mut encoded=vec![0u8;BLOCK*channels*4];
     let mut position=0;let total=skip.checked_add(output_frames).ok_or("导出时长溢出")?;

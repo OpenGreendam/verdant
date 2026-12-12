@@ -400,6 +400,7 @@ pub enum NumericId {
     PhonemeInitialPercent,
     PhonemeFinalPercent,
     PhonemePercent,
+    ConsonantVelocity,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -450,6 +451,7 @@ pub const NUMERICS: &[NumericSpec] = &[
     NumericSpec { id: NumericId::PhonemeInitialPercent, label: "Initial", arg: ArgKind::Note, min: 0.1, max: 99.9, step: 1.0, fine_step: 0.1, default: 22.0, unit: "%", decimals: 1 },
     NumericSpec { id: NumericId::PhonemeFinalPercent, label: "Final", arg: ArgKind::Note, min: 0.1, max: 100.0, step: 1.0, fine_step: 0.1, default: 78.0, unit: "%", decimals: 1 },
     NumericSpec { id: NumericId::PhonemePercent, label: "Phone", arg: ArgKind::NotePhone, min: 0.1, max: 100.0, step: 1.0, fine_step: 0.1, default: 100.0, unit: "%", decimals: 1 },
+    NumericSpec { id: NumericId::ConsonantVelocity, label: "Consonant Velocity", arg: ArgKind::Note, min: 0.0, max: 127.0, step: 1.0, fine_step: 1.0, default: 64.0, unit: "/127", decimals: 0 },
 ];
 
 pub const fn numeric(id: NumericId) -> NumericSpec {
@@ -979,6 +981,7 @@ impl NumericTarget for Editor {
                 N::NoteDurationTicks => n.duration_tick as f64,
                 N::NotePitchSemitone => n.midi_note as f64,
                 N::NoteDetuneCents => n.detune_millicents as f64 / 1000.0,
+                N::ConsonantVelocity => self.consonant_velocity_value(n),
                 N::PhonemeInitialPercent | N::PhonemeFinalPercent => self
                     .phoneme_timing(n)
                     .map(|t| {
@@ -1042,6 +1045,17 @@ impl NumericTarget for Editor {
             cx.notify();
             return;
         }
+        if id == N::ConsonantVelocity {
+            let reason = match &arg {
+                CommandArg::Note(note) => self.active_track().and_then(|track| self.index.note(track, note))
+                    .map_or(Some("音符已不存在"), |note| self.consonant_velocity_disabled_reason(note)),
+                _ => Some("数值或控件参数无效"),
+            };
+            if let Some(reason) = reason {
+                self.numeric_preview = None;
+                self.notice(reason); cx.notify(); return;
+            }
+        }
         let value = value.clamp(spec.min, spec.max);
         if phase == NumericPhase::Preview {
             self.numeric_preview = Some((id, arg, value));
@@ -1087,6 +1101,10 @@ impl NumericTarget for Editor {
             }
             (N::PhonemePercent, CommandArg::NotePhone(note, index)) => {
                 self.set_phone_percent(&note, index as usize, value, cx);
+                return;
+            }
+            (N::ConsonantVelocity, CommandArg::Note(note)) => {
+                self.set_consonant_velocity(&note, Some(value.round() as u8), cx);
                 return;
             }
             (N::NoteStartTick | N::NoteDurationTicks | N::NotePitchSemitone | N::NoteDetuneCents, CommandArg::Note(note)) => {

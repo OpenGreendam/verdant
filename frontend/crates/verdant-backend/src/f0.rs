@@ -215,8 +215,9 @@ pub(crate) struct Preutterance {
 }
 
 /// Use all track notes for melodic context across artificial phrase splits.
-/// Only a scheduled prefix in otherwise silent score time receives the
-/// destination note's onset pitch; Native's explicit phone UV still gates it.
+/// A scheduled prefix belongs to this phrase's destination note, including
+/// overlapping requests. Full-track neighbors still supply melodic context;
+/// Native's explicit phone UV gates the result.
 pub(crate) fn anchored_control_track(notes: &[&Note], tempo: &TempoMap, start_seconds: f64, seconds: f64, leads: &[Preutterance]) -> ControlTrack {
     control_track_impl(notes, tempo, start_seconds, seconds, leads, 30.0)
 }
@@ -267,23 +268,20 @@ fn control_track_impl(notes: &[&Note], tempo: &TempoMap, start_seconds: f64, sec
         let hz = if rel == seconds {
             None
         } else {
-            notes
-                .get(k)
-                .and_then(|n| {
-                    let (start, end) = bounds[k];
-                    (!n.is_muted() && rel >= start && rel < end).then(|| note_cents_inside(n, prev, next, tempo, t, rel - start, end - start))
-                })
-                .or_else(|| {
-                    let lead = leads.iter().find(|lead| {
-                        rel >= lead.start_seconds - start_seconds && rel < lead.end_seconds - start_seconds
-                    })?;
+            leads.iter().find(|lead| {
+                    rel >= lead.start_seconds - start_seconds && rel < lead.end_seconds - start_seconds
+                }).map(|lead| {
                     let n = notes[lead.note_index];
                     let prev = lead.note_index.checked_sub(1).map(|index| notes[index]);
                     let next = notes.get(lead.note_index+1).copied();
                     let onset = tempo.seconds_at(n.start_tick as f64);
                     let duration = tempo.seconds_at(n.end_tick() as f64) - onset;
-                    Some(note_cents_inside(n, prev, next, tempo, onset, 0.0, duration))
+                    note_cents_inside(n, prev, next, tempo, onset, 0.0, duration)
                 })
+                .or_else(|| notes.get(k).and_then(|n| {
+                    let (start, end) = bounds[k];
+                    (!n.is_muted() && rel >= start && rel < end).then(|| note_cents_inside(n, prev, next, tempo, t, rel - start, end - start))
+                }))
                 .map(cents_to_hz)
                 .filter(|h| h.is_finite() && *h > 0.0)
         };

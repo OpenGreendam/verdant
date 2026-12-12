@@ -71,6 +71,12 @@ pub(crate) fn note(start: i64, duration: i64, key: i64, lyric: String, path: &st
     let mut n = Note::new(start, duration, key as i32); n.lyric = lyric; n.portamento_ms = Some(0); Ok(n)
 }
 pub(crate) fn velocity(note: &Note) -> Result<u8> {
+    // Earlier VOCALOID imports stored singing VEL under the MIDI key. Keep
+    // those source-qualified values for VOCALOID roundtrip, never note force.
+    if legacy_vocaloid_velocity(note) { return Ok(64); }
+    raw_midi_velocity(note)
+}
+fn raw_midi_velocity(note: &Note) -> Result<u8> {
     match note.unknown.get("midi_velocity") {
         None => Ok(64),
         Some(v) => Ok(bounded(integer(v, "/notes/midi_velocity")?, 0, 127, "/notes/midi_velocity")? as u8),
@@ -78,6 +84,24 @@ pub(crate) fn velocity(note: &Note) -> Result<u8> {
 }
 pub(crate) fn set_velocity(n: &mut Note, v: i64, path: &str) -> Result<()> {
     bounded(v, 0, 127, path)?; n.unknown.insert("midi_velocity".into(), v.into()); Ok(())
+}
+pub(crate) fn legacy_vocaloid_velocity(note: &Note) -> bool {
+    note.unknown.contains_key("midi_velocity")
+        && !note.unknown.contains_key("midi_channel") && !note.unknown.contains_key("exchange_midi")
+        && (note.unknown.get("exchange_vpr").and_then(|v| v.get("source_velocity")).is_some_and(Value::is_object)
+            || note.unknown.get("exchange_vsqx").and_then(|v| v.get("phonemes")).is_some_and(Value::is_object))
+}
+/// File interchange compatibility only: do not use legacy metadata to change
+/// synthesis of an existing native project whose typed VEL field is absent.
+pub(crate) fn consonant_velocity(note: &Note) -> Result<u8> {
+    if let Some(value) = note.pronunciation.consonant_velocity {
+        return Ok(bounded(i64::from(value), 0, 127, "/notes/pronunciation/consonant_velocity")? as u8);
+    }
+    if legacy_vocaloid_velocity(note) { raw_midi_velocity(note) } else { Ok(64) }
+}
+pub(crate) fn set_consonant_velocity(note: &mut Note, value: i64, path: &str) -> Result<()> {
+    note.pronunciation.consonant_velocity = Some(bounded(value, 0, 127, path)? as u8);
+    Ok(())
 }
 pub(crate) fn phonemes(note: &mut Note, value: &str, language: Option<&str>, alphabet: &str) {
     if value.trim().is_empty() { return; }
@@ -154,6 +178,7 @@ pub(crate) fn validate(project: &Project, limits: &Limits, export_format: Option
             if !notes.insert(&n.id) { return Err(E::at("/notes", "duplicate note identity")); }
             end(n.start_tick, n.duration_tick, "/notes")?; bounded(i64::from(n.midi_note), 0, 127, "/notes/key")?;
             velocity(n)?;
+            consonant_velocity(n)?;
             for ticks in [n.curves.pitch_millicent_points.iter().map(|p| p.tick).collect::<Vec<_>>(),
                 n.curves.gain_millidecibel_points.iter().map(|p| p.tick).collect()] {
                 validate_curve(&ticks, n.duration_tick)?; events = events.checked_add(ticks.len()).ok_or_else(|| E::at("/curves", "event count overflow"))?;
@@ -270,6 +295,16 @@ pub(crate) fn report_project_fields(p: &Project, o: &ExportOptions, report: &mut
             for (key,value) in [("stress",json!(n.pronunciation.stress)),("mora_weights",json!(n.pronunciation.mora_weights)),("reading_provenance",json!(n.pronunciation.reading_provenance))] { if !value.is_null() { report.issue(format!("{path}/pronunciation/{key}"),D::Unsupported,value,"Destination has no equivalent authored reading/prosody metadata field."); } }
             if !n.pronunciation.pinyin.is_empty() { report.issue(format!("{path}/pronunciation/pinyin"), D::Unsupported, n.pronunciation.pinyin.clone(), "Reading is distinct from lyric; no destination phoneme spelling is guessed."); }
             if n.pronunciation.phoneme_durations_permille.is_some() { report.issue(format!("{path}/pronunciation/phoneme_durations_permille"), D::Unsupported, json!(n.pronunciation.phoneme_durations_permille), "Native phoneme duration ratios have no admitted equivalent."); }
+            if !matches!(report.format, Format::Vsqx | Format::Vpr)
+                && (n.pronunciation.consonant_velocity.is_some() || legacy_vocaloid_velocity(n)) {
+                report.issue(format!("{path}/pronunciation/consonant_velocity"), D::Unsupported, consonant_velocity(n)?,
+                    "Singing VEL controls consonant timing. This destination has no admitted equivalent; it is not converted to MIDI note force or UTAU sample stretching.");
+            }
+            if matches!(report.format, Format::Vsqx | Format::Vpr)
+                && n.unknown.contains_key("midi_velocity") && !legacy_vocaloid_velocity(n) {
+                report.issue(format!("{path}/midi_velocity"), D::Unsupported, velocity(n)?,
+                    "MIDI note velocity is note force, not VOCALOID consonant timing; no numerical relabeling is performed.");
+            }
             if let Some(v) = &n.vibrato { report.issue(format!("{path}/vibrato"), D::Unsupported, serde_json::to_value(v)?, "Automatic vibrato models differ; explicit pitch points export separately."); }
             if n.portamento_ms != Some(0) { report.issue(format!("{path}/portamento_ms"), D::Unsupported, json!(n.portamento_ms), "Native portamento time has no equivalent transition model."); }
             if n.is_muted() && !matches!(report.format, Format::Svp) { report.issue(format!("{path}/muted"), D::Unsupported, true, "Destination has no admitted per-note mute field; score note is retained."); }
