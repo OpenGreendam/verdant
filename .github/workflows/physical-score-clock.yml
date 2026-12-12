@@ -1,0 +1,36 @@
+name: Physical score-clock experiment
+on:
+  pull_request:
+    paths:
+      - 'frontend/crates/verdant-synthesis/**'
+      - '.github/workflows/physical-score-clock.yml'
+permissions:
+  contents: read
+jobs:
+  native-decoder:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Acquire fixed released voice and ONNX Runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p .ci
+          curl --fail --location --retry 3 --max-time 300 https://github.com/OpenGreendam/verdant/releases/download/v0.1.0-rc.9/verdant-0.1.0-linux-x86_64.tar.gz -o .ci/rc9.tar.gz
+          printf '%s  %s\n' 330a16871d620897e5f62007a0b19a1b190dd89f21bfd6e587cfeaf7de4c82ba .ci/rc9.tar.gz | sha256sum -c -
+          tar -xzf .ci/rc9.tar.gz -C .ci verdant-0.1.0-linux-x86_64/share/verdant/bundled-voice verdant-0.1.0-linux-x86_64/lib/libonnxruntime.so.1.23.2
+      - name: Compile and test the native direct decoder with canonical graph
+        working-directory: frontend
+        env:
+          VERDANT_SCORE_CLOCK_MANIFEST_SHA256: de58a73fe3c1747c525078468751713f19e5875c2813b1654624bd3936aaf240
+          CARGO_INCREMENTAL: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$GITHUB_WORKSPACE/.ci/verdant-0.1.0-linux-x86_64"
+          export VERDANT_SCORE_CLOCK_VOICE="$root/share/verdant/bundled-voice"
+          export VERDANT_ONNXRUNTIME_LIBRARY="$root/lib/libonnxruntime.so.1.23.2"
+          cargo test --locked -p verdant-synthesis --lib score_clock::tests
+          cargo test --locked -p verdant-synthesis --lib real_score_clock_decoder -- --ignored --nocapture

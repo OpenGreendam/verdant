@@ -236,7 +236,7 @@ fn frame_controls(clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32
                 let (l,r,w)=a.bracket(p);
                 let src=&controls[key];
                 row.extend((0..width).map(|i|src[l*width+i]*(1.-w)+src[r*width+i]*w));
-            }else{row.resize(row.len()+width,0.);}
+            }else{row.resize(row.len()+width,if key=="harmonic_logits"{0.}else{-12.});}
         }
         let row=values.get_mut("semantic").unwrap();
         if let Some(p)=p{row.extend_from_slice(&a.semantic[p.index*16..(p.index+1)*16]);}
@@ -314,6 +314,10 @@ pub fn render_score(package:&VoicePackage,score:&Value,provided_control:Option<&
     options:&Value,origin_seconds:f64,seed:u64)->Result<PhysicalPhrase>{
     let plan=parameters::plan_voice_score(&package.voice,score,provided_control,options)?;
     let reference=parameters::plan_native_reference_score(&package.voice,score,provided_control,options)?;
+    ensure!(reference.duration_frames==plan.duration_frames
+        && reference.metadata["time_map_render_seconds"]==plan.metadata["time_map_render_seconds"]
+        && reference.metadata["time_map_authored_seconds"]==plan.metadata["time_map_authored_seconds"],
+        "reference changed the original acoustic time map");
     let target=super::super::conditions_for_package(&plan,package)?;
     let reference_conditions=super::super::conditions_for_package(&reference,package)?;
     let reference_f0=super::super::native_reference_from_plan(&reference)?;
@@ -364,6 +368,18 @@ mod tests{
         let path=std::path::PathBuf::from(std::env::var_os("VERDANT_SCORE_CLOCK_VOICE").unwrap());
         let pin=std::env::var("VERDANT_SCORE_CLOCK_MANIFEST_SHA256").unwrap();
         let voice=crate::model::load_voice_package_with_manifest_pin(&path,&pin).unwrap();
+        let gap_score=json!({"title":"collapsed gap regression","synthesis":{"prosody_mode":"step","vowel_balance_db":0},
+            "segments":[{"vowel":"a","duration_seconds":0.081081,"midi_note":69,"gap_after_seconds":0.001},
+                {"vowel":"a","duration_seconds":0.043135,"midi_note":69,"gap_after_seconds":0.001},
+                {"vowel":"a","duration_seconds":0.050919,"midi_note":69}]});
+        let origin=-0.037619_f64;
+        let result=render_score(&voice,&gap_score,None,&json!({}),origin,10008).unwrap();
+        let sample=|t:f64|(((t+origin)*48000.).round()-(origin*48000.).round()) as usize;
+        assert_eq!(result.samples.len(),sample(0.081081+0.001+0.043135+0.001+0.050919));
+        for (start,end) in [(0.081081,0.082081),(0.125216,0.126216)]{
+            assert_eq!(sample(end)-sample(start),48);
+            assert!(result.samples[sample(start)..sample(end)].iter().all(|&s|s==0.));
+        }
         for midi in [57,69,78]{
             let durations=[0.162162,0.126486,0.081081,0.043135,0.050919];
             let seg:Vec<_>=durations.iter().map(|&d|json!({"vowel":"a","duration_seconds":d,"midi_note":midi})).collect();
