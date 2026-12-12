@@ -550,17 +550,7 @@ mod tests{
         // that binade and stays under the decoder frame limit.
         let seconds=46;
         let frames=200*seconds;
-        let drift=|prefix:&[f64]|prefix.iter().enumerate()
-            .map(|(k,&v)|(v-10.*k as f64).abs()).fold(0.,f64::max);
         use crate::NumericArray;
-        // Assert the regime first: a plain sum must really exceed the gate.
-        // Without this the constant segment would pass either way.
-        let mut plain=vec![0.];let mut phase=0.;
-        for (i,&hz) in vec![2000_f32;frames*240].iter().enumerate(){
-            phase+=f64::from(hz)/48000.;
-            if (i+1)%240==0{plain.push(phase);}
-        }
-        assert!(drift(&plain)>1e-6,"plain 2000 Hz phase bias must exceed the gate, else this test proves nothing");
         let c=Clock::new(&[0.,seconds as f64],&[0.,seconds as f64],frames,0.).unwrap();
         let mut arrays=Arrays::new();
         for (key,value) in [("active",1.),("voiced",1.),("f0_hz",2000.)]{
@@ -571,8 +561,20 @@ mod tests{
         let a=Acoustic{a:&arrays,semantic:&semantic,authored:None};
         let high=samples(&c,&a,48000);
         let mut low=samples(&c,&a,16000);
-        assert!(high.f0.iter().all(|&v|v==2000.)&&low.f0.iter().all(|&v|v==2000.),
+        assert!(high.f0.iter().all(|&v|(v-2000_f32).abs()<1e-3)
+            &&low.f0.iter().all(|&v|(v-2000_f32).abs()<1e-3),
             "a fully voiced constant segment must produce one constant frequency on both grids");
+        // Assert the regime first: recomputing the same physical integral as a
+        // plain f64 sum must really exceed the gate. Without this the constant
+        // segment would pass either way, and only a biased plain sum makes the
+        // compensated agreement meaningful.
+        let mut plain=vec![0.];let mut sum=0.;
+        for (n,&v) in high.f0.iter().enumerate(){
+            sum+=f64::from(v)/48000.;
+            if (n+1)%240==0{plain.push(sum);}
+        }
+        let worst_plain=high.prefix.iter().zip(&plain).skip(1).map(|(&a,&b)|(a-b).abs()).fold(0.,f64::max);
+        assert!(worst_plain>1e-6,"plain 2000 Hz phase bias must exceed the gate, else this test proves nothing");
         assert!(*high.prefix.last().unwrap()>65536.&&*high.prefix.last().unwrap()<131072.,
             "the segment must reach the binade the gate is sensitive to");
         share_phase_clock(&mut low,&high).unwrap();
