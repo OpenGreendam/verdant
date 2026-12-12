@@ -139,8 +139,15 @@ pub(super) fn decode(arrays: &Arrays, semantic: &[f32], controls: &BTreeMap<Stri
             "native voice decoder {key} control shape or finite contract failed");
     }
 
-    let f0: Vec<f32> = arrays["f0_hz"].values.iter().map(|&v| v as f32).collect();
+    // Controller features, pitch overlays and the admitted 35..2000 Hz score
+    // range use the authored target. Only the oscillator clock changes here.
+    // A rendered phone spans >= 1 hop and each boundary moves by <= half a hop, so
+    // the internal rate can approach twice the target, below both Nyquists.
+    let oscillator = arrays.get("excitation_f0_hz").unwrap_or(&arrays["f0_hz"]);
+    let f0: Vec<f32> = oscillator.values.iter().map(|&v| v as f32).collect();
     let voiced: Vec<bool> = arrays["voiced"].values.iter().map(|&v| v == 1.).collect();
+    ensure!(f0.len() == frames && f0.iter().zip(&voiced).all(|(&hz, &v)|
+        if v { hz > 0. && hz <= 4000. } else { hz == 0. }), "invalid decoder excitation clock");
     let prefix16 = core_phase_prefix(&f0, &voiced, HOP16, RATE16);
     let prefix48 = core_phase_prefix(&f0, &voiced, HOP48, RATE48);
     let mut waves: BTreeMap<String, Vec<f32>> = WAVEFORMS.into_iter()
@@ -165,7 +172,8 @@ pub(super) fn decode(arrays: &Arrays, semantic: &[f32], controls: &BTreeMap<Stri
         }
         inputs.insert("semantic".into(), GraphTensor::f32(vec![1, count as i64, SEMANTIC_WIDTH as i64],
             semantic[begin * SEMANTIC_WIDTH..end * SEMANTIC_WIDTH].to_vec())?);
-        for key in ["f0_hz", "voiced", "active"] {
+        inputs.insert("f0_hz".into(), GraphTensor::f32(vec![1, count as i64], local_f0.to_vec())?);
+        for key in ["voiced", "active"] {
             inputs.insert(key.into(), slice(&arrays[key], begin, end)?);
         }
         inputs.insert("white_noise16".into(), GraphTensor::f32(vec![1, (count * HOP16) as i64],
@@ -205,4 +213,95 @@ pub(super) fn decode(arrays: &Arrays, semantic: &[f32], controls: &BTreeMap<Stri
         phase16: prefix16[prefix16.len() - 1].rem_euclid(1.),
         phase48: prefix48[prefix48.len() - 1].rem_euclid(1.),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parameters::{SegmentTiming, excitation_f0, plan_score_timing};
+    use serde_json::json;
+
+    fn measured_hz(pcm: &[f32]) -> f64 {
+        // Ignore the sinc edges and half-hop frequency transitions.
+        let center = &pcm[HOP48..pcm.len() - HOP48];
+        let crossings: Vec<_> = center.windows(2).enumerate()
+            .filter(|(_, pair)| pair[0] <= 0. && pair[1] > 0.)
+            .map(|(i, pair)| i as f64 - f64::from(pair[0] / (pair[1] - pair[0])))
+            .collect();
+        assert!(crossings.len() >= 5);
+        RATE48 * (crossings.len() - 1) as f64 / (crossings.last().unwrap() - crossings[0])
+    }
+
+    fn waveform(f0: &[f32]) -> Vec<f32> {
+        let voiced = vec![true; f0.len()];
+        let mut phase = 0.;
+        clock(f0, &voiced, HOP48).map(|hz| {
+            let sample = (std::f64::consts::TAU * phase).sin() as f32;
+            phase += f64::from(hz) / RATE48;
+            sample
+        }).collect()
+    }
+
+    #[test]
+    fn retimed_pcm_keeps_pitch_at_185_bpm() {
+        for hz in [220., 440., 740.] {
+            for (frames, seconds) in [(32, 0.162162), (26, 0.126486), (17, 0.081081),
+                                      (8, 0.043135), (11, 0.050919)] {
+                let phone = SegmentTiming {
+                    start_frame: 0, end_frame: frames, gap_end_frame: frames,
+                    requested_start_seconds: 0., requested_end_seconds: seconds,
+                    requested_gap_end_seconds: seconds,
+                };
+                let f0 = excitation_f0(&[phone], 0.005, &vec![hz; frames]);
+                let pcm = waveform(&f0.iter().map(|&f| f as f32).collect::<Vec<_>>());
+                let count = (seconds * RATE48).round() as u32;
+                let corrected = verdant_audio::resample(&pcm, pcm.len() as u32, count);
+                assert_eq!(corrected.len(), count as usize);
+                let cents = 1200. * (measured_hz(&corrected) / hz).log2();
+                assert!(cents.abs() < 5., "{hz} Hz, {frames} frames to {seconds} s: {cents} cents");
+            }
+        }
+    }
+
+    #[test]
+    fn opposite_slopes_share_phase_across_a_decoder_core_boundary() {
+        let plan = plan_score_timing(&[json!({"duration_seconds":0.322}),
+            json!({"duration_seconds":0.078})], 16000, HOP16).unwrap();
+        let f0: Vec<_> = excitation_f0(&plan.segments, 0.005, &[440.; 80])
+            .into_iter().map(|f| f as f32).collect();
+        let voiced = [true; 80];
+        for (hop, rate) in [(HOP16, RATE16), (HOP48, RATE48)] {
+            let prefix = core_phase_prefix(&f0, &voiced, hop, rate);
+            let begin = CORE - CONTEXT;
+            let (start, end) = block_phases(&f0[begin..], &voiced[begin..], hop, rate,
+                CONTEXT * hop, prefix[1]);
+            let distance = |cycles: f64| (cycles - cycles.round()).abs();
+            assert!(distance(start - 440. * 0.322 / 0.320 * begin as f64 * 0.005) < 1e-5);
+            assert!(distance(end - prefix[2]) < 1e-7);
+            // Center interpolation smooths the step over one hop.
+            assert!((prefix[2] - 440. * 0.4).abs() < 0.001);
+        }
+        let pcm = waveform(&f0);
+        let (left, right) = pcm.split_at(CORE * HOP48);
+        let left = verdant_audio::resample(left, left.len() as u32, 15456);
+        let right = verdant_audio::resample(right, right.len() as u32, 3744);
+        assert!((left.last().unwrap() - right[0]).abs() < 0.08);
+        for part in [&left, &right] {
+            assert!((1200. * (measured_hz(part) / 440.).log2()).abs() < 5.);
+        }
+    }
+
+    #[test]
+    fn collapsed_gap_and_unvoiced_frames_do_not_borrow_cycles() {
+        let plan = plan_score_timing(&[json!({"duration_seconds":0.101,"gap_after_seconds":0.001}),
+            json!({"duration_seconds":0.098})], 16000, HOP16).unwrap();
+        assert_eq!(plan.segments[0].gap_frames(), 0);
+        let mut target = [2000.; 40];
+        target[19..21].fill(0.);
+        let clock = excitation_f0(&plan.segments, 0.005, &target);
+        assert!((clock[18] - 2020.).abs() < 1e-9);
+        assert_eq!(&clock[19..21], &[0., 0.]);
+        assert!((clock[21] - 1960.).abs() < 1e-9);
+        assert_eq!(target[18], 2000.);
+    }
 }

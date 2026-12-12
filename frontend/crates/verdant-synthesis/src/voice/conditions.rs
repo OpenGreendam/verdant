@@ -96,6 +96,8 @@ fn integer(value:&Value,label:&str)->Result<usize>{usize::try_from(value.as_u64(
 pub fn conditions_from_plan(plan:&NativePlan)->Result<Arrays>{
     ensure!(plan.sample_rate==16000&&plan.hop_samples==80&&(1..=24000).contains(&plan.duration_frames),"verdant-voice requires 1..24000 frames at 16 kHz/hop80");
     let n=plan.duration_frames;
+    let mut oscillator = plan.runs.first().filter(|run| run.arrays.contains_key("excitation_f0_hz"))
+        .map(|_| vec![0.; n]);
     let mut latent=vec![0.;n*25];let mut phones=vec![0.;n*3];let mut states=vec![-1.;n];let mut languages=vec![0.;n];
     let mut prosody=vec![0.;n*8];let mut f0=vec![0.;n];let mut voiced=vec![0.;n];let mut active=vec![0.;n];let mut segment_ids=vec![-1.;n];
     for run in &plan.runs{
@@ -103,6 +105,9 @@ pub fn conditions_from_plan(plan:&NativePlan)->Result<Arrays>{
         let array=|key:&str,width:usize|->Result<&[f64]>{let a=run.arrays.get(key).with_context(||format!("native conditions lack {key}"))?;
             let expected=if width==1{vec![run.frames]}else{vec![run.frames,width]};ensure!(a.shape==expected,"native {key} shape mismatch");Ok(&a.values)};
         let lsf=array("lsf_radians",24)?;let gain=array("generated_log_gain",1)?;let state=array("state_index",1)?;let ids=array("segment_index",1)?;
+        if let Some(clock) = &mut oscillator {
+            clock[run.start_frame..end].copy_from_slice(array("excitation_f0_hz", 1)?);
+        }
         ensure!(run.controls.f0_hz.len()==run.frames&&run.controls.voiced.len()==run.frames,"Verdant ONNX native control length mismatch");
         for local in 0..run.frames{
             let frame=run.start_frame+local;ensure!(active[frame]==0.,"overlapping Verdant ONNX acoustic runs");
@@ -156,6 +161,9 @@ pub fn conditions_from_plan(plan:&NativePlan)->Result<Arrays>{
         ("voiced",vec![n],"bool",voiced),("active",vec![n],"bool",active),
         ("frame_segment_index",vec![n],"int64",segment_ids)]{put(&mut arrays,key,shape,dtype,values)?;}
     put(&mut arrays, "neighbor_encoding_version", vec![1], "int64", vec![2.])?;
+    if let Some(clock) = oscillator {
+        put(&mut arrays, "excitation_f0_hz", vec![n], "float64", clock)?;
+    }
     super::validate_conditions(&arrays)?;Ok(arrays)
 }
 

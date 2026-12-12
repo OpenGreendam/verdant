@@ -556,8 +556,9 @@ fn retime_phrase_pcm(audio:&VerifiedAudio,start_seconds:f64,sample_rate:u32)->Re
         if samples.is_empty(){pcm.resize(pcm.len()+count,0.);}
         else if samples.len()==count{pcm.extend_from_slice(samples);}
         else {
-            // Frame counts encode the exact ratio for the shared sinc
-            // converter; they are not a change of the device sample rate.
+            // This conversion changes playback speed. Timed workers integrate
+            // the score-time derivative into periodic excitation before this
+            // step. Do not apply that compensation again to PIT or DYN.
             let from=u32::try_from(samples.len()).map_err(|_|"rendered phone interval is too large")?;
             let to=u32::try_from(count).map_err(|_|"authored phone interval is too large")?;
             let corrected=verdant_audio::resample(samples,from,to);

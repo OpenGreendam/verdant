@@ -3,7 +3,8 @@
 
 Uses only Python's standard library. The output directory must be new; all
 projects, requests, results, job receipts and WAVs remain there for review.
-This checks timing and deterministic neutral output, not perceptual quality.
+Checks timing and deterministic neutral output, with an optional dry vowel
+matrix for pitch, energy and spectral brightness. No listening score is inferred.
 """
 
 import argparse
@@ -19,8 +20,89 @@ import sys
 import wave
 
 
+def vowel_metrics(samples, hz):
+    # Retain the central 70%. Locate a full period, then refine over several
+    # periods to reduce the effect of noise and time-varying harmonic gains.
+    trim = round(len(samples) * 0.15)
+    x = samples[trim:-trim]
+    power = sum(v * v for v in x)
+    assert power > len(x), 'silent vowel'
+    brightness = sum((a - b) ** 2 for a, b in zip(x, x[1:])) / power
+
+    def correlation(lag):
+        a, b = x[:-lag], x[lag:]
+        return sum(u * v for u, v in zip(a, b)) / math.sqrt(
+            sum(u * u for u in a) * sum(v * v for v in b))
+
+    period = 48000 / hz
+    lag = max(range(round(period * 0.85), round(period * 1.16)), key=correlation)
+    cycles = max(1, len(x) // (2 * lag))
+    radius = max(3, round(period * 0.2))
+    peak = max(range(lag * cycles - radius, lag * cycles + radius + 1), key=correlation)
+    left, center, right = (correlation(peak + d) for d in (-1, 0, 1))
+    offset = (right - left) / (2 * (2 * center - left - right))
+    measured = 48000 * cycles / (peak + offset)
+    return dict(hz=measured, cents=1200 * math.log2(measured / hz), correlation=center,
+                rms_db=10 * math.log10(power / len(x) / 32768 ** 2),
+                brightness_db=10 * math.log10(brightness))
+
+
+def pitch_matrix(request, template, worker, output):
+    # Independent neutral /a/ notes with no PIT, DYN, vibrato or effects.
+    # Compare each with a matched integral-hop note from the same voice.
+    cases = [(midi, ms) for midi in (57, 69, 78)
+             for ms in (162.162, 126.486, 81.081, 43.135, 50.919)]
+    results = []
+    for bpm in (125, 185):
+        project = copy.deepcopy(template)
+        ppq = project['ppq']
+        project['tempo_map'][0]['micro_bpm'] = bpm * 1000000
+        project['render_preferences']['phoneme_timing'] = {'method': 'vowel-anchor-v1'}
+        notes = []
+        for index, (midi, ms) in enumerate(cases):
+            duration = round(ms / 5) * 5 if bpm == 125 else ms
+            notes.append(dict(id=f'pitch-{index}', start_tick=(index + 1) * ppq,
+                              duration_tick=round(duration * bpm * ppq / 60000),
+                              midi_note=midi, lyric='a', pronunciation=dict(
+                                  pinyin='a1', source='manual', consonant_velocity=64)))
+        project['tracks'][0]['notes'] = notes
+        path = output / f'pitch-{bpm}.verp'
+        wav = path.with_suffix('.wav')
+        request(f'new-{bpm}', 'project.new', dict(output=str(path), project=project))
+        plan = request(f'plan-{bpm}', 'render.plan', dict(path=str(path), **worker))
+        phrases = [p for track in plan['plans'] for p in track['phrases']]
+        assert not any(track['blocked'] for track in plan['plans'])
+        assert {n for p in phrases for n in p['note_ids']} == {n['id'] for n in notes}
+        assert all(p['route'] == 'verdant-voice' and p['score']['phoneme_timing'] for p in phrases)
+        rendered = request(f'render-{bpm}', 'render', dict(path=str(path), output=str(wav),
+            workspace=str(output / f'jobs-{bpm}'), encoding='Pcm16', sample_rate=48000,
+            channels=1, effects=False, seed=42, **worker))
+        with wave.open(str(wav), 'rb') as audio:
+            assert (audio.getsampwidth(), audio.getnchannels(), audio.getframerate()) == (2, 1, 48000)
+            pcm = array.array('h', audio.readframes(audio.getnframes()))
+        if sys.byteorder != 'little':
+            pcm.byteswap()
+        frames_per_tick = 48000 * 60 / (ppq * bpm)
+        rows = []
+        for note in notes:
+            start = rendered['score_zero_frame'] + round(note['start_tick'] * frames_per_tick)
+            length = round(note['duration_tick'] * frames_per_tick)
+            hz = 440 * 2 ** ((note['midi_note'] - 69) / 12)
+            row = vowel_metrics(pcm[start:start + length], hz)
+            rows.append(dict(target=hz, frames=length, **row))
+        results.append(rows)
+    (output / 'pitch.json').write_text(json.dumps(results, indent=2), encoding='utf-8')
+    for ref, row in zip(*results):
+        print('dry vowel', json.dumps(row), 'grid reference', json.dumps(ref), flush=True)
+    for ref, row in zip(*results):
+        assert row['correlation'] > 0.5 and abs(row['cents']) < 5, row
+        assert abs(row['rms_db'] - ref['rms_db']) < 6, (ref, row)
+        assert abs(row['brightness_db'] - ref['brightness_db']) < 6, (ref, row)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--pitch-matrix', action='store_true')
     for name in ("cli", "worker", "voice-registry", "onnxruntime-library", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     args = parser.parse_args()
@@ -57,6 +139,8 @@ def main():
     base = output / "base.verp"
     request("new-base", "project.new", {"output": str(base)})
     template = request("inspect-base", "project.inspect", {"path": str(base)})["project"]
+    if args.pitch_matrix:
+        pitch_matrix(request, template, worker, output)
     samples, rows = {}, []
     for scenario, start_tick in (("regular", 1920), ("opening", 0), ("overlap", 24)):
         scenario_rows = []

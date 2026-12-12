@@ -6969,6 +6969,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "verdant-audio",
  "verdant-domain",
  "zip 6.0.0",
 ]
