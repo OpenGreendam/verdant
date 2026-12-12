@@ -49,7 +49,7 @@ pub fn validate_package(directory: &Path, source: &VoicePackage, options: &Value
 }
 
 /// The native reference prepares controller-only conditions. The decoder
-/// receives the original authored target verbatim.
+/// consumes a separate excitation clock for score-aligned audio.
 pub(super) fn render_with_controller(directory: &Path, source: &VoicePackage, conditions: &Arrays, controller: &Arrays,
     semantic: Vec<f32>, options: &Value, seed: u64) -> Result<AudioResult> {
     require_condition_neighbor_encoding(conditions, RESOLVED_NEIGHBOR_ENCODING)?;
@@ -98,6 +98,7 @@ pub(super) fn render_with_controller(directory: &Path, source: &VoicePackage, co
             "neighbor_encoding":RESOLVED_NEIGHBOR_ENCODING, "periodic_filter_phase":"zero-phase-v1",
             "exact_leaf_bank_used":true, "original_statistics_and_mlpg_required":true,
             "authored_pitch":super::authored_pitch_report(conditions),
+            "excitation_clock":if conditions.contains_key("excitation_f0_hz") { "score-derivative-v1" } else { "native" },
             "linked_decoder_sample_rates":[16000,48000], "normalization":"none",
             "old_waveform_generated":false, "fallback_used":false, "reference_audio_opened":false,
         }),

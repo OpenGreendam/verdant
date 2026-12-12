@@ -1126,7 +1126,7 @@ pub fn payload_for(phrase: &Phrase, route: Route, native_seed: u32) -> Payload {
 /// enters; the revision never enters (undo to identical content hits).
 pub fn render_digest(payload: &Payload, route: Route, caps: &Capabilities) -> String {
     let files: Vec<_> = caps.files.iter().filter(|(role, _)| role.as_str() != "vocoder").map(|(role, status)| (role, &status.sha256)).collect();
-    let key = serde_json::json!({
+    let mut key = serde_json::json!({
         "protocol": crate::wire::PROTOCOL,
         "engine": caps.engine,
         "native_version": caps.native_version,
@@ -1134,5 +1134,8 @@ pub fn render_digest(payload: &Payload, route: Route, caps: &Capabilities) -> St
         "files": files,
         "payload": payload,
     });
+    if payload.score.as_ref().is_some_and(|score| score.phoneme_timing.is_some()) {
+        key["excitation_clock"] = "score-derivative-v1".into();
+    }
     verdant_domain::digest::sha256_hex(serde_json::to_string(&key).unwrap().as_bytes())
 }

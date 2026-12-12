@@ -15,6 +15,7 @@ mod voicing;
 mod control;
 mod source;
 mod native_reference;
+pub(crate) use timing::excitation_f0;
 
 pub use timing::{validate_score_continuity, validate_score_phoneme_timing, plan_score_timing,
     SegmentTiming, TimingPlan, CONTINUITY_MAX_SECONDS, CONTINUITY_MAX_SEGMENTS,
@@ -605,8 +606,13 @@ fn plan_score_internal(voice: &VoiceModel, score: &Value, provided_control: Opti
     let mut first = 0;
     for index in 0..segments.len() {
         if timing.segments[index].gap_frames() == 0 && index+1 < segments.len() { continue; }
-        let (run,mut segment_reports) = plan_run(voice,&segments,&timing,first,index+1,runs.len(),&source_indices,&options,
+        let (mut run,mut segment_reports) = plan_run(voice,&segments,&timing,first,index+1,runs.len(),&source_indices,&options,
             requested_f0.as_deref(),requested_voiced.as_deref())?;
+        if trace.is_some() {
+            let oscillator = excitation_f0(&timing.segments[first..=index],
+                run.controls.period_seconds, &run.controls.f0_hz);
+            put(&mut run.arrays,"excitation_f0_hz",vec![run.frames],"float64",oscillator)?;
+        }
         reports.append(&mut segment_reports);
         runs.push(run);
         first = index+1;

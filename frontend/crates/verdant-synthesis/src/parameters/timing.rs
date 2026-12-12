@@ -33,6 +33,26 @@ impl SegmentTiming {
     pub fn frames(&self) -> usize { self.end_frame - self.start_frame }
     pub fn gap_frames(&self) -> usize { self.gap_end_frame - self.end_frame }
 }
+
+/// The pitch track already samples the score at S(render_time). Integrate
+/// F0 * dS/dt on the fixed-hop oscillator so the interval contains the right
+/// number of cycles when it is placed on the score clock. Gaps (including
+/// collapsed gaps) never contribute to either adjacent phone's slope.
+pub(crate) fn excitation_f0(phones: &[SegmentTiming], period: f64, target: &[f64]) -> Vec<f64> {
+    let origin = phones[0].start_frame;
+    let mut oscillator = target.to_vec();
+    for phone in phones {
+        let duration = phone.requested_end_seconds - phone.requested_start_seconds;
+        let rendered = phone.frames() as f64 * period;
+        // Do not perturb an exact grid match through subtraction roundoff.
+        if (duration - rendered).abs() <= 1e-12 { continue; }
+        let slope = duration / rendered;
+        for hz in &mut oscillator[phone.start_frame - origin..phone.end_frame - origin] {
+            *hz *= slope;
+        }
+    }
+    oscillator
+}
 #[derive(Clone, Debug)]
 pub struct TimingPlan {
     pub segments: Vec<SegmentTiming>,

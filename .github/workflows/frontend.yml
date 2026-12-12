@@ -243,6 +243,18 @@ jobs:
             --work-dir "$RUNNER_TEMP/verdant-native-package" \
             --evidence-dir .ci/native-input-evidence/package \
             --expected-source-commit "$GITHUB_SHA" "${voice_checks[@]}"
+      - name: Verify dry vowel pitch, neutral VEL and selection against the bundled voice
+        if: inputs.bundle_voice
+        run: |
+          info=.ci/native-input-evidence/package/package.json
+          root=$(jq -er .packageRoot "$info")
+          export VERDANT_DATA_DIR="$root/share/verdant"
+          python3 -B tools/consonant-velocity/probe.py --pitch-matrix \
+            --cli "$root/bin/verdant-cli" --worker "$root/bin/verdant-worker" \
+            --voice-registry "$RUNNER_TEMP/voices.json" \
+            --onnxruntime-library "$root/lib/libonnxruntime.so.1.23.2" \
+            --output "$RUNNER_TEMP/velocity"
+          cp "$RUNNER_TEMP/velocity/pitch.json" .ci/native-input-evidence/
       - name: Run all 11 real X11 input and accessibility cases
         if: ${{ always() && steps.package.outcome == 'success' }}
         timeout-minutes: 8

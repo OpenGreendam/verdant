@@ -249,8 +249,9 @@ pub fn synthesize_run(run: &RunParameters, options: &Value, seed: u64) -> Result
         Some(gains)
     } else {None};
     let source_brightness = controls.as_ref().map_or(&[0.0][..],|controls|controls.brightness_db.as_slice());
+    let oscillator = run.arrays.get("excitation_f0_hz").map_or(f0, |array| array.values.as_slice());
     let (mut periodic,excitation_info) = excitation::bandlimited_excitation(
-        f0,voiced,sample_rate,hop,source,excitation::OVERSAMPLE,source_brightness,harmonic_gains.as_deref())?;
+        oscillator,voiced,sample_rate,hop,source,excitation::OVERSAMPLE,source_brightness,harmonic_gains.as_deref())?;
     let scale = excitation_info.get("periodic_rms_before_harmonic_balance").and_then(Value::as_f64)
         .unwrap_or_else(||numpy_math::voiced_rms(&periodic,voiced,hop));
     ensure!(scale.is_finite() && scale >= 0.0, "invalid periodic source RMS");
