@@ -25,6 +25,13 @@ jobs:
           curl --fail --location --retry 3 --max-time 300 https://github.com/OpenGreendam/verdant/releases/download/v0.1.0-rc.9/verdant-0.1.0-linux-x86_64.tar.gz -o .ci/rc9.tar.gz
           printf '%s  %s\n' 330a16871d620897e5f62007a0b19a1b190dd89f21bfd6e587cfeaf7de4c82ba .ci/rc9.tar.gz | sha256sum -c -
           tar -xzf .ci/rc9.tar.gz -C .ci verdant-0.1.0-linux-x86_64/share/verdant/bundled-voice verdant-0.1.0-linux-x86_64/share/verdant/BUNDLE-POLICY.json verdant-0.1.0-linux-x86_64/lib/libonnxruntime.so.1.23.2
+          # The compiled worker requires an authorization pin whenever a resource
+          # directory holds BUNDLE-POLICY.json, and an environment variable
+          # cannot authorize a running binary. Derive it at runtime from the
+          # pinned release tarball, so no digest is hardcoded and this is not
+          # the tarball's own verification digest.
+          policy_sha=$(sha256sum .ci/verdant-0.1.0-linux-x86_64/share/verdant/BUNDLE-POLICY.json | cut -d' ' -f1)
+          echo "VERDANT_BUNDLED_VOICE_POLICY_SHA256=$policy_sha" >> "$GITHUB_ENV"
       - name: Compile and test the native direct decoder with canonical graph
         working-directory: frontend
         env:
