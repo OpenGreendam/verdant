@@ -34,7 +34,7 @@ else
     release_voice_archive="$release_voice_stage/input.tar.gz"
     curl --fail --location --retry 3 --max-time 300 "$release_voice_asset_url" --output "$release_voice_archive"
 fi
-printf '%s  %s\n' "$release_voice_asset_sha" "$release_voice_archive" | release_voice_sha256 --check --status
+printf '%s  %s\n' "$release_voice_asset_sha" "$release_voice_archive" | release_voice_sha256 -c >/dev/null
 
 release_voice_policy="$repo/frontend/packaging/verdant-voice/POLICY.json"
 release_voice_prefix=verdant-0.1.0-linux-x86_64/share/verdant
@@ -47,7 +47,7 @@ cmp -- "$release_voice_policy" "$release_voice_stage/$release_voice_prefix/BUNDL
 jq -r '.files[] | "\(.sha256)  \(.path)"' "$release_voice_policy" > "$release_voice_stage/SHA256SUMS"
 (
     cd "$release_voice_stage/$release_voice_prefix/bundled-voice"
-    release_voice_sha256 --check --status "$release_voice_stage/SHA256SUMS"
+    release_voice_sha256 -c "$release_voice_stage/SHA256SUMS" >/dev/null
 )
 mv -- "$release_voice_stage/$release_voice_prefix/bundled-voice" "$release_voice_stage/voice"
 mv -- "$release_voice_stage/$release_voice_prefix/BUNDLE-POLICY.json" "$release_voice_stage/POLICY.json"
