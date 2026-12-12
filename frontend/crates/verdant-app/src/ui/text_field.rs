@@ -112,10 +112,6 @@ pub(crate) struct Field {
     /// ownership; the component owns value/selection/composing bookkeeping and
     /// every typed signal the host re-emits as a native event.
     proto: Entity<VerdantTextField>,
-    was_compiled_focused: bool,
-    /// Set when an IME composition boundary ends, so the compiled `editText`
-    /// call that follows it can emit `compositionEnded` in the same commit.
-    ended_composition: bool,
     _signal_subscription: Subscription,
 }
 
@@ -218,19 +214,9 @@ impl Field {
                 window.notify_text_selection_changed(&f);
             });
         }
-        cx.on_blur(&focus, window, |this: &mut Self, window, cx| {
+        cx.on_blur(&focus, window, |this: &mut Self, _, cx| {
             this.marked_range = None;
-            this.sync_compiled(cx);
-            let committed = matches!(
-                this.proto.update(cx, |ctrl, cx| ctrl.actions(cx).blur()),
-                ::proto_ui_gpui_support::ActionOutcome::Committed
-            );
-            // The compiled `blur` action only emits `blurred` when the prototype
-            // asked for commit-on-blur; the host keeps the same rule it had before.
-            if committed && this.options.commit_on_blur {
-                let val = this.value.clone();
-                this.publish(Event::Blur { value: val }, window, cx);
-            }
+            this.proto.update(cx, |ctrl, cx| ctrl.actions(cx).blur());
             cx.notify();
         })
         .detach();
@@ -259,16 +245,32 @@ impl Field {
             start.min(end)..start.max(end)
         };
 
-        let subscription = cx.subscribe(
+        // A command can queue behind the preceding commit. Only its typed
+        // signal proves the guard ran and supplies that commit's own value.
+        let subscription = cx.subscribe_in(
             &proto,
-            move |this: &mut Self, _proto, signal: &VerdantTextFieldSignal, cx| {
-                // The compiled `blur` action already published the native `Blur`
-                // event from the `on_blur` handler, so the signal that follows it
-                // must not publish a second one.
-                let _ = signal;
-                this.on_compiled_signal(cx);
+            window,
+            |this: &mut Self, _, signal: &VerdantTextFieldSignal, window, cx| {
+                use VerdantTextFieldSignal as Signal;
+                let event = match signal {
+                    Signal::changed(e) => Event::Changed { value: e.value.clone(), composing: e.composing },
+                    Signal::compositionEnded(e) => Event::CompositionEnd { value: e.value.clone() },
+                    Signal::submitted(e) => Event::Submit { value: e.value.clone() },
+                    Signal::canceled(_) => Event::Cancel,
+                    Signal::advanced(e) => Event::Advance { value: e.value.clone(), forward: e.forward },
+                    Signal::blurred(e) => Event::Blur { value: e.value.clone() },
+                    Signal::navigated(e) => Event::Navigation {
+                        key: e.key.clone(), value: e.value.clone(), shift: e.shift, command: e.command,
+                    },
+                };
+                this.publish(event, window, cx);
             },
         );
+        if options.select_all && !selection.is_empty() {
+            proto.update(cx, |ctrl, cx| {
+                ctrl.actions(cx).setSelection(0.0, initial.encode_utf16().count() as f64, false)
+            });
+        }
 
         Self {
             focus,
@@ -287,50 +289,30 @@ impl Field {
             was_focused: false,
             callback: None,
             proto,
-            was_compiled_focused: false,
-            ended_composition: false,
             _signal_subscription: subscription,
         }
     }
 
-    /// Push the host's authoritative text, selection and composing state into the
-    /// compiled component. Called before every action that depends on it, so the
-    /// component always decides with the same inputs the host rendered from.
-    fn sync_compiled(&mut self, cx: &mut Context<Self>) {
-        let value = self.value.clone();
-        let sel_start = byte_to_utf16(&value, self.selection.start) as f64;
-        let sel_end = byte_to_utf16(&value, self.selection.end) as f64;
-        let composing = self.marked_range.is_some();
-        let coalescing = self.typing_coalescing;
-        let projection = self.proto.read(cx).projection();
-        let unchanged = projection.value() == value.as_str()
-            && projection.selStartUtf16() == sel_start
-            && projection.selEndUtf16() == sel_end
-            && projection.composing() == composing
-            && projection.typingCoalescing() == coalescing;
-        if unchanged {
-            return;
-        }
+    fn editable(&self, cx: &App) -> bool {
+        let state = self.proto.read(cx).projection();
+        !state.disabled() && !state.readOnly()
+    }
+
+    fn send_edit(&self, ended_composition: bool, cx: &mut Context<Self>) {
+        let start = byte_to_utf16(&self.value, self.selection.start) as f64;
+        let end = byte_to_utf16(&self.value, self.selection.end) as f64;
         self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .syncValue(value, sel_start, sel_end, composing, coalescing);
+            ctrl.actions(cx).editText(self.value.clone(), start, end, self.is_composing(),
+                ended_composition, self.typing_coalescing)
         });
     }
 
-    /// Mirror the compiled `focused` flag into the host and repaint when the
-    /// component's own bookkeeping changes under it.
-    ///
-    /// The host deliberately does *not* re-emit native events from signals: it
-    /// already publishes exactly one native event per input, and only after the
-    /// corresponding compiled action admitted it (see `admit_edit`). Re-emitting
-    /// here would fire every `Changed` twice.
-    fn on_compiled_signal(&mut self, cx: &mut Context<Self>) {
-        let focused = self.proto.read(cx).projection().focused();
-        if focused != self.was_compiled_focused {
-            self.was_compiled_focused = focused;
-            cx.notify();
-        }
+    fn send_selection(&self, cx: &mut Context<Self>) {
+        let start = byte_to_utf16(&self.value, self.selection.start) as f64;
+        let end = byte_to_utf16(&self.value, self.selection.end) as f64;
+        self.proto.update(cx, |ctrl, cx| {
+            ctrl.actions(cx).setSelection(start, end, self.selection_reversed)
+        });
     }
 
     pub fn value(&self) -> &str {
@@ -359,7 +341,11 @@ impl Field {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.typing_coalescing = false;
-        self.sync_compiled(cx);
+        // Programmatic replacement is the only unguarded value update.
+        let end = self.value.encode_utf16().count() as f64;
+        self.proto.update(cx, |ctrl, cx| {
+            ctrl.actions(cx).syncValue(self.value.clone(), 0.0, end, false, false)
+        });
         cx.spawn(async move |this, cx| {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
@@ -371,127 +357,40 @@ impl Field {
         let end = utf16_to_byte(&self.value, selection_utf16.end);
         self.selection = start.min(end)..start.max(end);
         self.selection_reversed = false;
-        // Keep the compiled selection in step so a later `editText` sees the same
-        // anchors the host just applied.
-        let sel_start = byte_to_utf16(&self.value, self.selection.start) as f64;
-        let sel_end = byte_to_utf16(&self.value, self.selection.end) as f64;
-        self.proto.update(cx, |ctrl, cx| {
-            let _ = ctrl
-                .actions(cx)
-                .setSelection(sel_start, sel_end, false);
-        });
+        self.send_selection(cx);
         cx.notify();
     }
 
-    pub fn request_submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_compiled(cx);
-        let committed = matches!(
-            self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).submit()),
-            ::proto_ui_gpui_support::ActionOutcome::Committed
-        );
-        if !committed {
-            return;
-        }
-        let value = self.value.clone();
-        self.publish(Event::Submit { value }, window, cx);
+    pub fn request_submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).submit());
     }
 
-    pub fn request_cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_compiled(cx);
-        let committed = matches!(
-            self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).cancel()),
-            ::proto_ui_gpui_support::ActionOutcome::Committed
-        );
-        if !committed {
-            return;
-        }
-        self.publish(Event::Cancel, window, cx);
+    pub fn request_cancel(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).cancel());
     }
 
-    pub fn request_advance(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.sync_compiled(cx);
-        let committed = matches!(
-            self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).advance(forward)),
-            ::proto_ui_gpui_support::ActionOutcome::Committed
-        );
-        if !committed {
-            return;
-        }
-        let value = self.value.clone();
-        self.publish(Event::Advance { value, forward }, window, cx);
+    pub fn request_advance(&mut self, forward: bool, _window: &mut Window, cx: &mut Context<Self>) {
+        self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).advance(forward));
     }
 
     fn publish(&mut self, event: Event, window: &mut Window, cx: &mut Context<Self>) {
-        // A text edit is admitted by the compiled `text-field` state machine
-        // first, so the prototype's own disabled / read-only rule is what rejects
-        // it rather than a host-side duplicate check. Boundary reports
-        // (`CompositionEnd`, `Replaced`) carry no new text and pass through.
-        if matches!(event, Event::Changed { .. }) && !self.admit_edit(&event, cx) {
-            return;
-        }
         if let Some(cb) = self.callback.clone() {
             cb(event.clone(), window, cx);
         }
         cx.emit(event);
     }
 
-    /// Stage the pending text into the compiled component and publish the host
-    /// event only when the `editText` action committed.
-    fn admit_edit(&mut self, event: &Event, cx: &mut Context<Self>) -> bool {
-        let Event::Changed { value, composing } = event else {
-            return true;
-        };
-        self.sync_compiled(cx);
-        let value = value.clone();
-        let composing = *composing;
-        let sel_start = byte_to_utf16(&self.value, self.selection.start) as f64;
-        let sel_end = byte_to_utf16(&self.value, self.selection.end) as f64;
-        let ended_composition = self.ended_composition;
-        self.ended_composition = false;
-        let admitted = matches!(
-            self.proto.update(cx, |ctrl, cx| ctrl
-                .actions(cx)
-                .editText(value, sel_start, sel_end, composing, ended_composition, self.typing_coalescing)),
-            ::proto_ui_gpui_support::ActionOutcome::Committed
-        );
-        if admitted {
-            // Mirror exactly what the state machine committed, so a rejected
-            // write can never leave a host-side value the component does not hold.
-            self.value = self.proto.read(cx).projection().value().to_owned();
-        }
-        admitted
-    }
-
-/// Route a keyboard search navigation through the compiled `navigate` action,
-    /// then publish the native event from the value the component reports.
     fn navigate_compiled(
         &mut self,
         key: &str,
         shift: bool,
         command: bool,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sync_compiled(cx);
-        let committed = matches!(
-            self.proto.update(cx, |ctrl, cx| ctrl
-                .actions(cx)
-                .navigate(key.to_owned(), shift, command)),
-            ::proto_ui_gpui_support::ActionOutcome::Committed
-        );
-        if !committed {
-            return;
-        }
-        let value = self.proto.read(cx).projection().value().to_owned();
-        self.publish(
-            Event::Navigation { key: key.to_owned(), value, shift, command },
-            window,
-            cx,
-        );
+        self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).navigate(key.to_owned(), shift, command));
     }
 
-    /// Run a compiled action and report whether it committed, so a rejected
-    /// action never reaches the host callback or the domain listeners.
     fn push_undo(&mut self) {
         self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
         if self.undo_stack.len() > 200 {
@@ -519,10 +418,14 @@ impl Field {
             self.selection = pos..pos;
             self.selection_reversed = false;
         }
+        self.send_selection(cx);
         cx.notify();
     }
 
     fn step_numeric(&mut self, dir: f64, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.editable(cx) {
+            return false;
+        }
         let Some(num) = &self.options.numeric else {
             return false;
         };
@@ -531,10 +434,10 @@ impl Field {
         let formatted = if (next.fract()).abs() < 1e-9 { format!("{}", next.round() as i64) } else { format!("{next:.2}") };
         self.push_undo();
         self.typing_coalescing = false;
-        self.value = formatted.clone();
+        self.value = formatted;
         self.selection = 0..self.value.len();
         self.selection_reversed = false;
-        self.publish(Event::Changed { value: formatted, composing: false }, window, cx);
+        self.send_edit(false, cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
         true
@@ -564,8 +467,7 @@ impl Field {
                     self.navigate_compiled("Enter", shift, cmd, window, cx);
                 }
                 if self.options.submit_on_enter {
-                    let val = self.value.clone();
-                    self.publish(Event::Submit { value: val }, window, cx);
+                    self.request_submit(window, cx);
                 }
                 window.prevent_default();
                 cx.stop_propagation();
@@ -575,14 +477,13 @@ impl Field {
                     self.navigate_compiled("Escape", shift, cmd, window, cx);
                 }
                 if self.options.cancel_on_escape {
-                    self.publish(Event::Cancel, window, cx);
+                    self.request_cancel(window, cx);
                 }
                 window.prevent_default();
                 cx.stop_propagation();
             }
             "tab" if self.options.advance_on_tab => {
-                let val = self.value.clone();
-                self.publish(Event::Advance { value: val, forward: !shift }, window, cx);
+                self.request_advance(!shift, window, cx);
                 window.prevent_default();
                 cx.stop_propagation();
             }
@@ -665,6 +566,7 @@ impl Field {
             "a" if cmd => {
                 self.selection = 0..self.value.len();
                 self.selection_reversed = false;
+                self.send_selection(cx);
                 window.notify_text_selection_changed(&self.focus);
                 window.prevent_default();
                 cx.stop_propagation();
@@ -678,7 +580,7 @@ impl Field {
                 window.prevent_default();
                 cx.stop_propagation();
             }
-            "x" if cmd => {
+            "x" if cmd && self.editable(cx) => {
                 if !self.selection.is_empty() {
                     let selected = self.value[self.selection.clone()].to_owned();
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(selected));
@@ -695,42 +597,26 @@ impl Field {
                 window.prevent_default();
                 cx.stop_propagation();
             }
-            "z" if cmd && !shift => {
+            "z" if cmd && !shift && self.editable(cx) => {
                 if let Some(entry) = self.undo_stack.pop() {
                     self.redo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
                     self.value = entry.text;
                     self.selection = entry.selection;
                     self.selection_reversed = false;
-                    let val = self.value.clone();
-                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
+                    self.send_edit(false, cx);
                     window.notify_text_input_changed(&self.focus);
                     cx.notify();
                 }
                 window.prevent_default();
                 cx.stop_propagation();
             }
-            "z" if cmd && shift => {
+            "z" | "y" if cmd && (shift || key == "y") && self.editable(cx) => {
                 if let Some(entry) = self.redo_stack.pop() {
                     self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
                     self.value = entry.text;
                     self.selection = entry.selection;
                     self.selection_reversed = false;
-                    let val = self.value.clone();
-                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
-                    window.notify_text_input_changed(&self.focus);
-                    cx.notify();
-                }
-                window.prevent_default();
-                cx.stop_propagation();
-            }
-            "y" if cmd => {
-                if let Some(entry) = self.redo_stack.pop() {
-                    self.undo_stack.push(UndoEntry { text: self.value.clone(), selection: self.selection.clone() });
-                    self.value = entry.text;
-                    self.selection = entry.selection;
-                    self.selection_reversed = false;
-                    let val = self.value.clone();
-                    self.publish(Event::Changed { value: val, composing: false }, window, cx);
+                    self.send_edit(false, cx);
                     window.notify_text_input_changed(&self.focus);
                     cx.notify();
                 }
@@ -773,19 +659,17 @@ impl gpui::EntityInputHandler for Field {
         self.marked_range.as_ref().map(|r| byte_to_utf16(&self.value, r.start)..byte_to_utf16(&self.value, r.end))
     }
 
-    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn unmark_text(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.marked_range.take().is_some() {
-            // The compiled `editText` that follows emits `compositionEnded` in the
-            // same commit, so the host records the boundary instead of publishing
-            // a second native event of its own.
-            self.ended_composition = true;
-            let val = self.value.clone();
-            self.publish(Event::CompositionEnd { value: val }, window, cx);
+            self.proto.update(cx, |ctrl, cx| ctrl.actions(cx).endComposition());
             cx.notify();
         }
     }
 
     fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.editable(cx) {
+            return;
+        }
         let clean = sanitize_single_line(new_text);
         let range = range_utf16
             .as_ref()
@@ -805,11 +689,7 @@ impl gpui::EntityInputHandler for Field {
         self.selection = caret..caret;
         self.selection_reversed = false;
 
-        let val = self.value.clone();
-        if was_composing {
-            self.publish(Event::CompositionEnd { value: val.clone() }, window, cx);
-        }
-        self.publish(Event::Changed { value: val, composing: false }, window, cx);
+        self.send_edit(was_composing, cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -822,6 +702,10 @@ impl gpui::EntityInputHandler for Field {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if !self.editable(cx) {
+            return;
+        }
+        let was_composing = self.is_composing();
         let clean = sanitize_single_line(new_text);
         let range = range_utf16
             .as_ref()
@@ -843,8 +727,7 @@ impl gpui::EntityInputHandler for Field {
         }
         self.selection_reversed = false;
 
-        let val = self.value.clone();
-        self.publish(Event::Changed { value: val, composing: self.marked_range.is_some() }, window, cx);
+        self.send_edit(was_composing && !self.is_composing(), cx);
         window.notify_text_input_changed(&self.focus);
         cx.notify();
     }
@@ -898,11 +781,9 @@ impl Render for Field {
         if focused && !self.was_focused && self.options.select_all {
             self.selection = 0..self.value.len();
             self.selection_reversed = false;
+            self.send_selection(cx);
         }
         if focused != self.was_focused {
-            // Mirror focus into the compiled machine so its `focused` projection
-            // matches the DOM focus the host renders from.
-            self.was_compiled_focused = focused;
             self.proto.update(cx, |ctrl, cx| {
                 let _ = ctrl.actions(cx).setFocused(focused);
             });
@@ -970,6 +851,7 @@ impl Render for Field {
                         let focus = char_to_byte_offset(&value, selection.focus.character_index);
                         this.selection = anchor.min(focus)..anchor.max(focus);
                         this.selection_reversed = anchor > focus;
+                        this.send_selection(cx);
                         window.notify_text_selection_changed(&this.focus);
                         cx.notify();
                     });
@@ -1002,6 +884,7 @@ impl Render for Field {
                             this.selection = idx..idx;
                         }
                         this.selection_reversed = false;
+                        this.send_selection(cx);
                         window.notify_text_selection_changed(&this.focus);
                         cx.notify();
                     }
@@ -1343,7 +1226,7 @@ mod tests {
                     .editText("xyz".into(), 0.0, 3.0, false, false, false);
                 assert!(matches!(outcome, ::proto_ui_gpui_support::ActionOutcome::Committed));
                 let outcome = control.actions(cx).submit();
-                assert!(matches!(outcome, ::proto_ui_gpui_support::ActionOutcome::Committed));
+                assert_eq!(outcome, ::proto_ui_gpui_support::ActionOutcome::Queued);
             });
         });
         cx.run_until_parked();
@@ -1395,33 +1278,27 @@ mod tests {
     #[gpui::test]
     fn host_edit_is_admitted_by_the_compiled_state_machine(cx: &mut TestAppContext) {
         let window = open(cx, "seed", false);
-        crate::native_test_support::frames(window, cx);
         window
             .update(cx, |host, window, cx| {
-                // The compiled machine owns value bookkeeping, so the host must
-                // mirror the value it reports after the edit rather than its own.
                 host.field.update(cx, |field, cx| {
-                    field.handle_key_down(
-                        &gpui::KeyDownEvent {
-                            keystroke: gpui::Keystroke {
-                                key: "a".to_owned(),
-                                key_char: Some("a".to_owned()),
-                                modifiers: gpui::Modifiers::default(),
-                            },
-                            is_held: false,
-                            prefer_character_input: false,
-                        },
-                        window,
-                        cx,
-                    );
+                    field.replace_and_mark_text_in_range(None, "yin", None, window, cx);
+                    field.replace_text_in_range(None, "音", window, cx);
+                    field.request_submit(window, cx);
                 });
             })
             .unwrap();
         cx.run_until_parked();
         window
             .update(cx, |host, _window, cx| {
-                let compiled_value = host.field.read(cx).proto.read(cx).projection().value().to_owned();
-                assert_eq!(host.field.read(cx).value(), compiled_value);
+                let field = host.field.read(cx);
+                assert_eq!(field.value(), "音");
+                assert_eq!(field.proto.read(cx).projection().value(), "音");
+                assert_eq!(host.events, vec![
+                    Event::Changed { value: "yin".into(), composing: true },
+                    Event::CompositionEnd { value: "音".into() },
+                    Event::Changed { value: "音".into(), composing: false },
+                    Event::Submit { value: "音".into() },
+                ]);
             })
             .unwrap();
     }
