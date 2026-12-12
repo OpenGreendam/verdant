@@ -179,6 +179,9 @@ pub struct Payload {
     pub score: Option<Arc<NativeScore>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_seed: Option<u32>,
+    /// Present when the backend negotiated physical score-clock PCM.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score_clock_origin_seconds: Option<f64>,
     /// Explicit verdant-voice output profile. Omission preserves native 48 kHz
     /// output; this profile never changes the condition/controller ABI.
     #[serde(skip_serializing_if = "Option::is_none")]

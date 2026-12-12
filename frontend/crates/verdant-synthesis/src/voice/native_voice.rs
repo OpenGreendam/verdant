@@ -11,6 +11,7 @@ use super::{CONTROLS, RESOLVED_NEIGHBOR_ENCODING, neighbor_encoding_from_contrac
 
 mod controls;
 mod decode;
+pub mod score_clock;
 mod semantics;
 
 pub fn features(conditions: &Arrays, plan: &NativePlan) -> Result<Vec<f32>> {
@@ -51,7 +52,7 @@ pub fn validate_package(directory: &Path, source: &VoicePackage, options: &Value
 /// The native reference prepares controller-only conditions. The decoder
 /// consumes a separate excitation clock for score-aligned audio.
 pub(super) fn render_with_controller(directory: &Path, source: &VoicePackage, conditions: &Arrays, controller: &Arrays,
-    semantic: Vec<f32>, options: &Value, seed: u64) -> Result<AudioResult> {
+    semantic: Vec<f32>, options: &Value, seed: u64, physical:Option<&score_clock::PhysicalRender<'_>>) -> Result<AudioResult> {
     require_condition_neighbor_encoding(conditions, RESOLVED_NEIGHBOR_ENCODING)?;
     let frames = validate_conditions(conditions)?;
     require_condition_neighbor_encoding(controller, RESOLVED_NEIGHBOR_ENCODING)?;
@@ -60,10 +61,13 @@ pub(super) fn render_with_controller(directory: &Path, source: &VoicePackage, co
         "native voice voiced F0 outside 35..2000 Hz");
     let mut engine = Engine::open(directory, source, options)?;
     let controls = controls::predict(controller, frames, &mut engine.recurrent, &mut engine.accepted, engine.phones)?;
-    let mut decoded = decode::decode(conditions, &semantic, &controls, &mut engine.decoder, frames, seed)?;
+    let mut decoded = if let Some(physical)=physical{
+        score_clock::decode_conditions(source,conditions,&semantic,&controls,options,seed,physical)?
+    }else{decode::decode(conditions, &semantic, &controls, &mut engine.decoder, frames, seed)?};
     let wave = decoded.waves.remove("waveform").context("native voice decoder waveform missing")?;
     let samples: Vec<_> = wave.into_iter().map(f64::from).collect();
     let mut arrays = conditions.clone();
+    if physical.is_some(){arrays.remove("excitation_f0_hz");}
     arrays.insert("semantic".into(), NumericArray::new(vec![frames, 16], "float32", semantic.into_iter().map(f64::from).collect())?);
     for (key, width) in CONTROLS {
         arrays.insert(key.into(), NumericArray::new(vec![frames, width], "float32", controls[key].iter().copied().map(f64::from).collect())?);
@@ -98,7 +102,9 @@ pub(super) fn render_with_controller(directory: &Path, source: &VoicePackage, co
             "neighbor_encoding":RESOLVED_NEIGHBOR_ENCODING, "periodic_filter_phase":"zero-phase-v1",
             "exact_leaf_bank_used":true, "original_statistics_and_mlpg_required":true,
             "authored_pitch":super::authored_pitch_report(conditions),
-            "excitation_clock":if conditions.contains_key("excitation_f0_hz") { "score-derivative-v1" } else { "native" },
+            "excitation_clock":if physical.is_some(){"physical-score-clock-v1"}else if conditions.contains_key("excitation_f0_hz") { "score-derivative-v1" } else { "native" },
+            "pcm_clock":if physical.is_some(){"score-clock-v1"}else{"acoustic-clock-v1"},
+            "physical_phase_trace_scope":if physical.is_some(){"padded physical filter grid"}else{"native acoustic grid"},
             "linked_decoder_sample_rates":[16000,48000], "normalization":"none",
             "old_waveform_generated":false, "fallback_used":false, "reference_audio_opened":false,
         }),

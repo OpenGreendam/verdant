@@ -327,6 +327,8 @@ impl ArtifactCache {
                 }));
             }
         }
+        crate::artifact::validate_pcm_clock(route,time_map.as_ref(),sample_rate,&samples)
+            .map_err(|e|CacheError::Corrupt(format!("{digest}: {e}")))?;
         // No undeclared payload may silently ride along as playable.
         for a in &m.artifacts {
             if a.file != WAV_NAME && a.file != NPZ_NAME {

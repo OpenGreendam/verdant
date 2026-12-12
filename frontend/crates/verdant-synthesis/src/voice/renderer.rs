@@ -116,9 +116,9 @@ pub fn controller_conditions(target:&Arrays,reference:&NumericArray,
 
 pub fn render(directory: &Path, source: &VoicePackage, target: &Arrays,
     native_reference:&NumericArray,acoustic_reference:&Arrays,
-    semantic: Vec<f32>, options: &Value, seed: u64) -> Result<AudioResult> {
+    semantic: Vec<f32>, options: &Value, seed: u64, physical:Option<&super::native_voice::score_clock::PhysicalRender<'_>>) -> Result<AudioResult> {
     let (controller,reference_report) = controller_conditions(target,native_reference,Some(acoustic_reference))?;
-    let mut audio = super::native_voice::render_with_controller(directory, source, target, &controller, semantic, options, seed)?;
+    let mut audio = super::native_voice::render_with_controller(directory, source, target, &controller, semantic, options, seed, physical)?;
     audio.metadata["candidate"] = CANDIDATE_ID.into();
     audio.metadata["name"] = CANDIDATE_ID.into();
     audio.metadata["voice_version"] = source.voice_version.clone().into();
