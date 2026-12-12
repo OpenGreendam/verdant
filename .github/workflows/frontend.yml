@@ -316,7 +316,7 @@ jobs:
         if: inputs.bundle_voice
         run: |
           sh tools/prepare-release-voice.sh .ci/release-voice
-          policy_sha=$(jq -er .policy_sha256 .ci/release-voice/PREPARATION.json)
+          policy_sha=$(jq -b -er .policy_sha256 .ci/release-voice/PREPARATION.json)
           echo "VERDANT_BUNDLED_VOICE_POLICY_SHA256=$policy_sha" >> "$GITHUB_ENV"
       - name: Build and test native executables
         working-directory: frontend
@@ -350,14 +350,14 @@ jobs:
           release=frontend/target/release/verdant-release
           if [ "$RUNNER_OS" = Windows ]; then release="$release.exe"; fi
           runtime=$("$release" runtime-inputs --target "$VERDANT_PACKAGE_TARGET")
-          curl --fail --location --max-time 120 "$(jq -er .wheel_url <<< "$runtime")" --output .ci/runtime/onnxruntime.whl
-          selection_sha=$("$release" select-source --repo . --output .ci/source-selection.json | jq -er .sha256)
+          curl --fail --location --max-time 120 "$(jq -b -er .wheel_url <<< "$runtime")" --output .ci/runtime/onnxruntime.whl
+          selection_sha=$("$release" select-source --repo . --output .ci/source-selection.json | jq -b -er .sha256)
           export SOURCE_DATE_EPOCH=$(git show -s --format=%ct HEAD)
           voice_args=()
           voice_checks=()
           if [ "$VERDANT_BUNDLE_VOICE" = true ]; then
             policy=frontend/packaging/verdant-voice/POLICY.json
-            policy_sha=$(jq -er .policy_sha256 .ci/release-voice/PREPARATION.json)
+            policy_sha=$(jq -b -er .policy_sha256 .ci/release-voice/PREPARATION.json)
             voice_args=(--voice-bundle .ci/release-voice/voice --artifact-policy "$policy" --artifact-policy-sha256 "$policy_sha")
             voice_checks=(--require-voice --artifact-policy "$policy" --artifact-policy-sha256 "$policy_sha")
           fi

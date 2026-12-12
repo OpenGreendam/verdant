@@ -227,6 +227,95 @@ fn singing_reserve_does_not_change_model_consonant_or_unknown_phone_modes() {
 }
 
 #[test]
+fn singing_reserve_does_not_promote_a_quiet_steady_entry_state() {
+    // The connected yi2 regression: the smallest delta-LSF is state 1,
+    // whose selected static gain is below this source's model mean.
+    let means = [1.6875,10.9375,10.625,12.4375,4.5];
+    let variances = [4.099844,135.3186,87.36938,138.5061,7.76];
+    let gains = [1.602249,3.568546,4.875266,4.678751,2.441989];
+    let mut spectral = vec![0.;5*3*41];
+    for state in 0..5 {
+        spectral[state*123+40] = gains[state];
+        for column in 0..24 { spectral[state*123+57+column] = if state==1 {0.} else {1.}; }
+    }
+    let (counts,evidence) = allocate_singing_state_durations(25,&means,&variances,
+        Some("zh:i"),Some(13),&spectral,"singing",0.005).unwrap();
+    assert_eq!(counts,[2,5,7,7,4]);
+    assert_eq!(evidence["sustain_state_index_0based"],1);
+    let reserve=&evidence["singing_body_reserve"];
+    assert_eq!(reserve["source_gain_eligibility"]["eligible"],false);
+    assert_eq!(reserve["transferred_frames"],0);
+    let reference_mean=reserve["source_gain_eligibility"]["reference_weighted_static_log_gain_mean"].as_f64().unwrap();
+    // Independent fixed-vector oracle; no comparison with a copied helper.
+    assert!((reference_mean-4.04998495).abs()<1e-14);
+    // Existing long-note behavior is deliberately outside the new guard.
+    let (long,evidence) = allocate_singing_state_durations(120,&means,&variances,
+        Some("zh:i"),Some(13),&spectral,"singing",0.005).unwrap();
+    assert_eq!(long,[2,91,11,12,4]);
+    assert_eq!(evidence["singing_body_reserve"]["transferred_frames"],0);
+}
+
+#[test]
+fn singing_reserve_gain_qualification_is_offset_and_note_length_independent() {
+    let means = [1.6875,10.9375,10.625,12.4375,4.5];
+    let variances = [4.099844,135.3186,87.36938,138.5061,7.76];
+    let gains = [1.602249,3.568546,4.875266,4.678751,2.441989];
+    for offset in [-64.,0.,64.] {
+        let mut spectral=vec![0.;5*3*41];
+        for state in 0..5 {
+            spectral[state*123+40]=gains[state]+offset;
+            for column in 0..24 {spectral[state*123+57+column]=if state==1 {0.} else {1.};}
+        }
+        let mut previous:Option<Vec<usize>>=None;
+        for total in 5..=100 {
+            let (counts,evidence)=allocate_singing_state_durations(total,&means,&variances,
+                Some("zh:i"),Some(13),&spectral,"singing",0.005).unwrap();
+            let guard=&evidence["singing_body_reserve"]["source_gain_eligibility"];
+            assert_eq!(guard["eligible"],false);
+            assert_eq!(guard["requested_total_changes_eligibility"],false);
+            let mut expected=allocate_state_durations(total.min(40),&means,&variances).unwrap();
+            expected[1]+=total.saturating_sub(40);
+            assert_eq!(counts,expected);
+            if let Some(before)=&previous {
+                assert_eq!(counts.iter().zip(before).map(|(&a,&b)|a.abs_diff(b)).sum::<usize>(),1);
+            }
+            previous=Some(counts);
+        }
+    }
+    // A count-weighted finite convex mean must not overflow through an
+    // intermediate count*gain product, including either sign and exact ties.
+    for gain in [-f64::MAX,0.,f64::MAX] {
+        let mut spectral=vec![0.;5*3*41];
+        for state in 0..5 {spectral[state*123+40]=gain;}
+        let (counts,evidence)=allocate_singing_state_durations(25,&means,&variances,
+            Some("zh:i"),Some(13),&spectral,"singing",0.005).unwrap();
+        let guard=&evidence["singing_body_reserve"]["source_gain_eligibility"];
+        assert_eq!(guard["eligible"],true);
+        assert_eq!(guard["reference_weighted_static_log_gain_mean"].as_f64().unwrap(),gain);
+        assert_eq!(counts.iter().sum::<usize>(),25);
+        assert!(counts.iter().all(|&count|count>0));
+    }
+}
+
+#[test]
+fn singing_reserve_gain_guard_retains_the_nasal_body_regression() {
+    let means = [5.647368,14.87368,14.08421,12.46316,4.789474];
+    let variances = [59.52249,70.03615,62.50817,41.24812,9.41831];
+    let gains = [4.030653,6.454045,5.573385,4.101832,2.987178];
+    let mut spectral=vec![0.;5*3*41];
+    for state in 0..5 {spectral[state*123+40]=gains[state];}
+    let (counts,evidence)=allocate_singing_state_durations(32,&means,&variances,
+        Some("zh:ang"),Some(6),&spectral,"singing",0.005).unwrap();
+    assert_eq!(counts,[1,5,16,7,3]);
+    assert_eq!(evidence["sustain_state_index_0based"],2);
+    assert!(gains[2]<gains[1]); // Being quieter than one peer does not disqualify it.
+    let guard=&evidence["singing_body_reserve"]["source_gain_eligibility"];
+    assert_eq!(guard["eligible"],true);
+    assert!((guard["reference_weighted_static_log_gain_mean"].as_f64().unwrap()-5.061151096153846).abs()<1e-14);
+    assert_eq!(evidence["singing_body_reserve"]["transferred_frames"],7);
+}
+
+#[test]
 fn banded_normal_equations_match_independent_original_receipt() {
     let fixture = acoustic_fixture();
     let case = &fixture["normal_case"];

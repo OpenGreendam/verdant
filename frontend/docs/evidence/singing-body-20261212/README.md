@@ -4,11 +4,15 @@
 
 The rc.9 change reserves a usable interior singing body when the original five-state duration allocation spends most of a short vowel on its surrounding observations. It builds on PR #50 at `e14c4ccfd14f47f95317df82b5b4658f6e6a3c03`.
 
-The existing semantic candidate set and minimum temporal-delta-LSF ranking still select the sustain state. For a source phone with `N` frames, the selected state receives at least `min(ceil(N / 2), N - 4)` frames. Frames are transferred only when that floor is not already met. Each other state retains at least one frame. Donors are shortened in order of the smallest exact Gaussian removal cost, `(mean - count + 0.5) / variance`; arbitrary precision rational comparisons preserve deterministic ties.
+The existing semantic candidate set and minimum temporal-delta-LSF ranking still select the sustain state. The additional reserve first requires that state's original static log-gain scalar to be at least the five-state mean weighted by the original model-reference counts. This relative qualification uses the fixed model reference, independently of the requested note length. If it fails, the previous allocation is retained; no replacement winner is selected and the existing long-note surplus rule is not changed.
 
-The same reserve is applied on both sides of the model-duration reference. There is no new short/long switch. Long-note surplus still uses the existing sustain allocation. Already adequate sources remain unchanged. The total source-phone budget, every selected statistical record, and all five states are preserved. `model` mode, consonants, and unresolved phone identities retain their previous allocation.
+For a qualified source phone with `N` frames, the selected state receives at least `min(ceil(N / 2), N - 4)` frames. Frames are transferred only when that floor is not already met. Each other state retains at least one frame. Donors are shortened in order of the smallest exact Gaussian removal cost, `(mean - count + 0.5) / variance`; arbitrary precision rational comparisons preserve deterministic ties. The reference-weighted gain mean and qualification are also calculated with exact rational arithmetic before conversion to a finite report value, avoiding overflow in intermediate `count * gain` products.
+
+The same qualification and reserve are applied on both sides of the model-duration reference. There is no new short/long switch or absolute dB threshold. Long-note surplus still uses the existing sustain allocation, including when the added reserve is not qualified. Already adequate sources remain unchanged. The total source-phone budget, every selected statistical record, and all five states are preserved. `model` mode, consonants, and unresolved phone identities retain their previous allocation.
 
 This is a declared singing duration reconstruction. Five statistical states are not certified onset/nucleus/coda alignments, and the one-half reserve is not a claim that all phones have the same phonetics. The `plan_voice_score` description of the legacy allocation should be read as preserving the legacy planning path and model-mode allocator; singing-mode state durations now include this explicit reserve.
+
+The gain qualification is a relative source-scalar proxy, not a PCM energy guarantee, a voicing test, or a claim that the weighted gain sum can never decrease. In the reviewed 469 physical-source observations, it rejects 15 of 354 otherwise proposed transfers. All 60 controlled matrix targets retain qualification. Some qualified transfers still have a lower weighted source-gain sum; actual decoded audio remains necessary for validation.
 
 No controller graph, decoder graph, native-reference strategy, source admission, global gain, or output amplitude envelope changed. A proposed extra open-vowel terminal-state cap was tested and **not adopted**.
 
@@ -50,6 +54,18 @@ This is a body-duration improvement, not a complete stability cure: the connecte
 
 The matrix is not uniformly better on every scalar. At 80 ms, `uo` at the two higher pitches has 1.3–1.4 dB more core spread despite substantially recovered energy. The 320 ms `i` allocation itself is unchanged, but changed preceding-context input raises core spread by 1.11–1.23 dB and lowers RMS by 0.22–0.60 dB. These observations remain visible rather than being hidden by normalization or a pass threshold.
 
+The final qualified implementation reran all 60 matrix targets and the two connected/isolated cases. Every emitted NPZ array, including raw PCM, is exactly equal to the earlier unqualified reserve implementation for these seven requests. The matrix improvements above therefore remain valid for the qualified implementation.
+
+### Quiet steady-state counterexample and qualification
+
+Whole-project inspection also ranked the lowest-energy complete lyrical vowels, rather than relying only on an absolute quiet-window alarm. It found a 125 ms `yi2` source whose least-moving candidate was a quiet entry observation. The unqualified reserve changed `[2, 5, 7, 7, 4]` to `[1, 13, 4, 3, 4]`, spending 65 ms on that observation and leaving only 35 ms across the next two states. Its selected static log-gain scalar is `3.568546`, below the original reference-weighted mean `4.04998495`. All three interior observations have high source voicing probability, so a voicing check alone would not detect this case.
+
+The qualification correctly rejects that added reserve and restores `[2, 5, 7, 7, 4]`, including 70 ms across the next two observations. It does **not** restore the original PCM: the legal reserve changes on the two preceding vowels still change the frozen recurrent controller's context. With the exact same complete phrase payload and seed, raw `yi2` RMS is −26.36 dBFS in PR #50, −33.08 dBFS with the unqualified reserve, and −34.04 dBFS with the qualified reserve. Reporting only the recovered counts would conceal this remaining contextual regression.
+
+An offline recurrent-controller sensitivity check reproduced both original controller traces with zero error. Restoring only the preceding original input conditions largely restored the target's control amplitude; restoring only the target's original latent conditions did not. This identifies a contextual response without establishing a general controller implementation error. No controller or reference clock was changed.
+
+A separate performance diagnostic uses a stressed citation-tone `yi1` reading for this one lead syllable in an emphasized phrase. Its original dictionary sandhi reading remains documented as `yi2`; harmony and other occurrences are separate decisions. With the qualified runtime, the same `[2, 5, 7, 7, 4]` allocation, and exactly equal target F0, voiced/activity masks, phone/language identities, ownership, and semantic arrays, raw vowel RMS becomes −20.54 dBFS. The two 35 ms middle observations change from −38.17/−29.32 to −20.79/−16.52 dBFS. The three adjacent words change by +0.020, +0.284, and −0.032 dB in whole-vowel RMS, with no new missing body. This is explicit project-level singing diction, not a source-wide tone rewrite or an amplitude envelope. Final full-project acceptance is recorded separately from this same-payload diagnostic.
+
 ### Project phrasing versus engine allocation
 
 An `e` vowel in “这” lost energy in an older split phrase. Closing its unintended gap to the next syllable in the project changes its selected context and resolves the problem before this engine change: the revised phrase has about 1.25 dB core spread; the reserve leaves its `[8, 39, 9, 8, 1]` counts unchanged. This is a project phrasing repair.
@@ -68,19 +84,19 @@ The final source passed:
 
 ```text
 cargo test --locked --offline -p verdant-synthesis -p verdant-worker --lib
-verdant-synthesis: 119 passed, 0 failed, 4 ignored
+verdant-synthesis: 122 passed, 0 failed, 4 ignored
 verdant-worker:     17 passed, 0 failed, 0 ignored
-cargo build --locked --offline -p verdant-worker
+cargo build --locked --offline -p verdant-cli -p verdant-worker
 success
 ```
 
 The four ignored tests are existing explicit local-source-bank fixtures; they are not counted as passed. Separate real-voice worker experiments above use the verified canonical package.
 
-The new tests include an exhaustive independent oracle for the bounded donor objective, exact frame conservation and positive five-state counts, continuity around the model-duration reference, unchanged adequate short/long sources, and model/consonant/unknown-identity bypasses. Existing continuation, native-reference, pitch, and output tests also pass.
+The new tests include an exhaustive independent oracle for the bounded donor objective, exact frame conservation and positive five-state counts, continuity around the model-duration reference, unchanged adequate short/long sources, and model/consonant/unknown-identity bypasses. Three further regressions cover the real quiet `yi2` counterexample, gain-offset and requested-budget independence (including finite extreme inputs), and preservation of the nasal `ang` body improvement. Existing continuation, native-reference, pitch, and output tests also pass.
 
 Across 12 before/after worker requests, sample count, decoder `f0_hz`, `voiced`, `active`, native phone IDs, language IDs, frame ownership, and semantic arrays are exactly equal. Final-binary smoke renders of the connected and isolated short-vowel cases reproduce every NPZ array from the matrix-tested implementation, including raw PCM.
 
-The tested final worker SHA-256 is `5200217e380492c46cc45bb42c3f3e8d9f3189fdbf7cd0d372bc958e07fb615f`. This identifies the local validation build, not future platform release binaries.
+The tested qualified worker SHA-256 is `b8871eb7effe244be5807ded73f8d7dc8d56b3ad22b0e301cc249b96b2959f04`; matching CLI SHA-256 is `e059289f4a86287a21bcedf630f736c6e392f6eacbc1c84c664febb14611ce8d`. The duration-source SHA-256 is `7a570f1c11dbdf63f517e734217d62ec400ba4eed91241c20f709bd27081eefd`. These identify the local validation build, not future platform release binaries. The build pins both the canonical bank above and bundled policy `0e94c67260a22a56ff2f38d41abadb60767ea8dccc81ad7737319b5b54bc9a15`.
 
 Existing cache identity already covers the change: worker `build.rs` records synthesis source hashes; capabilities includes those records and the worker executable hash; backend `render_digest` includes these capability file identities. An old PCM cache therefore cannot survive this changed duration implementation merely because the package version remains `0.1.0`. No additional cache-version mechanism was introduced.
 

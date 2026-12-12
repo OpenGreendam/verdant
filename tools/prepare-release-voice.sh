@@ -34,17 +34,17 @@ else
     release_voice_archive="$release_voice_stage/input.tar.gz"
     curl --fail --location --retry 3 --max-time 300 "$release_voice_asset_url" --output "$release_voice_archive"
 fi
-printf '%s  %s\n' "$release_voice_asset_sha" "$release_voice_archive" | release_voice_sha256 -c >/dev/null
+printf '%s  %s\n' "$release_voice_asset_sha" "$release_voice_archive" | release_voice_sha256 -c - >/dev/null
 
 release_voice_policy="$repo/frontend/packaging/verdant-voice/POLICY.json"
 release_voice_prefix=verdant-0.1.0-linux-x86_64/share/verdant
 {
     printf '%s/BUNDLE-POLICY.json\n' "$release_voice_prefix"
-    jq -r --arg prefix "$release_voice_prefix/bundled-voice/" '.files[].path | $prefix + .' "$release_voice_policy"
+    jq -b -r --arg prefix "$release_voice_prefix/bundled-voice/" '.files[].path | $prefix + .' "$release_voice_policy"
 } > "$release_voice_stage/members.txt"
 tar -xzf "$release_voice_archive" -C "$release_voice_stage" -T "$release_voice_stage/members.txt"
 cmp -- "$release_voice_policy" "$release_voice_stage/$release_voice_prefix/BUNDLE-POLICY.json"
-jq -r '.files[] | "\(.sha256)  \(.path)"' "$release_voice_policy" > "$release_voice_stage/SHA256SUMS"
+jq -b -r '.files[] | "\(.sha256)  \(.path)"' "$release_voice_policy" > "$release_voice_stage/SHA256SUMS"
 (
     cd "$release_voice_stage/$release_voice_prefix/bundled-voice"
     release_voice_sha256 -c "$release_voice_stage/SHA256SUMS" >/dev/null
@@ -55,8 +55,8 @@ rm -rf -- "$release_voice_stage/verdant-0.1.0-linux-x86_64"
 rm -- "$release_voice_stage/members.txt"
 if [ "$#" -eq 1 ]; then rm -- "$release_voice_archive"; fi
 release_voice_policy_sha=$(release_voice_sha256 "$release_voice_policy" | cut -d ' ' -f 1)
-release_voice_bank_sha=$(jq -er '.files[] | select(.role == "bank_tensors") | .sha256' "$release_voice_policy")
-jq -n --arg release v0.1.0-rc.8 --arg asset_sha256 "$release_voice_asset_sha" \
+release_voice_bank_sha=$(jq -b -er '.files[] | select(.role == "bank_tensors") | .sha256' "$release_voice_policy")
+jq -b -n --arg release v0.1.0-rc.8 --arg asset_sha256 "$release_voice_asset_sha" \
     --arg policy_sha256 "$release_voice_policy_sha" --arg bank_sha256 "$release_voice_bank_sha" \
     '{source_release:$release, source_asset_sha256:$asset_sha256,
       policy_sha256:$policy_sha256, bank_sha256:$bank_sha256}' > "$release_voice_stage/PREPARATION.json"

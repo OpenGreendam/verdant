@@ -154,13 +154,33 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     let mut counts = if surplus > 0 { reference.clone() } else { model_counts.clone() };
     counts[chosen] += surplus;
     let before_reserve = counts.clone();
+    // Spectral steadiness alone can select a quiet entry observation. Only
+    // the new reserve requires its original static log-gain mean to reach
+    // this phone's reference-duration-weighted mean. The reference, not the
+    // requested note length, fixes eligibility across the short/long boundary.
+    // This is a relative source-scalar proxy, not a measured PCM energy floor.
+    let static_gain_means: Vec<f64> = (0..5).map(|state|spectral_means[state*3*41+40]).collect();
+    let mut reference_gain_sum = BigRational::from_integer(BigInt::from(0));
+    for (&count,&gain) in reference.iter().zip(&static_gain_means) {
+        reference_gain_sum += BigRational::from_float(gain).context("nonfinite static log gain")?
+            * BigInt::from(count);
+    }
+    let reference_gain_mean = reference_gain_sum / BigInt::from(reference_frames);
+    let reserve_gain_eligible = BigRational::from_float(static_gain_means[chosen])
+        .context("nonfinite selected static log gain")? >= reference_gain_mean;
+    // Exact rational accumulation avoids overflowing count*gain even when
+    // every input and the convex weighted mean are finite binary64 values.
+    let reference_gain_mean_report = reference_gain_mean.to_f64().filter(|v|v.is_finite())
+        .context("reference static log-gain mean must remain finite")?;
     // This is a declared singing allocation, not a recovered state boundary:
     // keep at least half the phone in its existing steady interior candidate,
     // unless preserving every one of the five states leaves less room. Apply
     // the same floor on both sides of the model-duration reference, avoiding
     // a short/long-note switch and leaving an already adequate body unchanged.
     let minimum_sustain = total.div_ceil(2).min(total-4);
-    let transferred = reserve_sustain_frames(&mut counts,chosen,minimum_sustain,means,variances)?;
+    let transferred = if reserve_gain_eligible {
+        reserve_sustain_frames(&mut counts,chosen,minimum_sustain,means,variances)?
+    } else { 0 };
     ensure!(counts.iter().sum::<usize>() == total && counts.iter().all(|&n| n >= 1),
         "articulation changed the requested frame budget");
     let protected: Vec<usize> = (0..5).filter(|&state| state != chosen).collect();
@@ -168,6 +188,7 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     let object = evidence.as_object_mut().context("invalid articulation evidence")?;
     for (name,value) in json!({"applied":surplus > 0 || transferred > 0,
         "reason":if transferred > 0 {"Reserve a singing body in the selected interior state while retaining every model state and the source-phone clock"}
+            else if !reserve_gain_eligible && before_reserve[chosen] < minimum_sustain {"Selected steady state has below-reference static log gain; preserve the legacy allocation without the additional reserve"}
             else if surplus > 0 {"Preserve model-sized transitions; allocate long-note surplus to an interior sustain state"}
             else {"Short-note model allocation already retains the declared singing body; unchanged"},
         "reference_counts":reference,"counts":counts,"sustain_state_index_0based":chosen,
@@ -177,9 +198,16 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
         "ranking_measurement_scope":"selected HMM delta means before MLPG/LSF correction; not measured generated-trajectory velocity or a certified vowel-boundary alignment",
         "protected_state_indices_0based":protected,"extra_sustain_frames":surplus,
         "protected_counts_unchanged":transferred == 0,
-        "singing_body_reserve":{"policy":"interior-sustain-majority-v1",
+        "singing_body_reserve":{"policy":"interior-sustain-majority-v2",
             "minimum_sustain_frames":minimum_sustain,"counts_before_reserve":before_reserve,
             "transferred_frames":transferred,"other_states_only_shortened":true,
+            "source_gain_eligibility":{"policy":"selected-static-log-gain-at-least-model-reference-mean-v1",
+                "eligible":reserve_gain_eligible,"static_log_gain_means":static_gain_means,
+                "selected_static_log_gain_mean":static_gain_means[chosen],
+                "reference_weighted_static_log_gain_mean":reference_gain_mean_report,
+                "reference_counts":reference,"requested_total_changes_eligibility":false,
+                "comparison":"exact rational comparison before report rounding; no absolute dB threshold",
+                "scope":"relative original source scalar before MLPG; not PCM energy, a voicing test or a certified phonetic boundary"},
             "allocation":"least exact Gaussian marginal loss when removing a frame; every other state retains at least one frame",
             "scope":"native singing duration reconstruction; not an energy envelope or a certified phonetic alignment"},
         "model_boundary_state_frames":model_counts[0]+model_counts[4],
