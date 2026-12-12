@@ -35,14 +35,19 @@ def vowel_metrics(samples, hz):
             sum(u * u for u in a) * sum(v * v for v in b))
 
     period = 48000 / hz
-    lag = max(range(round(period * 0.85), round(period * 1.16)), key=correlation)
+    # Measure periodicity between adjacent cycles. The long lag used for
+    # sub-sample frequency estimation spans half the vowel, so its correlation
+    # also measures changes in timbre between the attack and the release.
+    confidence, lag = max((correlation(k), k) for k in
+                          range(round(period * 0.85), round(period * 1.16)))
     cycles = max(1, len(x) // (2 * lag))
     radius = max(3, round(period * 0.2))
     peak = max(range(lag * cycles - radius, lag * cycles + radius + 1), key=correlation)
     left, center, right = (correlation(peak + d) for d in (-1, 0, 1))
     offset = (right - left) / (2 * (2 * center - left - right))
     measured = 48000 * cycles / (peak + offset)
-    return dict(hz=measured, cents=1200 * math.log2(measured / hz), correlation=center,
+    return dict(hz=measured, cents=1200 * math.log2(measured / hz), correlation=confidence,
+                refinement_correlation=center, refinement_cycles=cycles,
                 rms_db=10 * math.log10(power / len(x) / 32768 ** 2),
                 brightness_db=10 * math.log10(brightness))
 
@@ -95,6 +100,7 @@ def pitch_matrix(request, template, worker, output):
     for ref, row in zip(*results):
         print('dry vowel', json.dumps(row), 'grid reference', json.dumps(ref), flush=True)
     for ref, row in zip(*results):
+        assert ref['correlation'] > 0.5 and abs(ref['cents']) < 5, ref
         assert row['correlation'] > 0.5 and abs(row['cents']) < 5, row
         assert abs(row['rms_db'] - ref['rms_db']) < 6, (ref, row)
         assert abs(row['brightness_db'] - ref['brightness_db']) < 6, (ref, row)
