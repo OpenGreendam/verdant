@@ -98,12 +98,17 @@ pub(super) fn validate_controls(controls: &AcousticControlTrack) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn cell_at(controls: &AcousticControlTrack, time: f64) -> Option<usize> {
+pub(super) fn cell_at(controls: &AcousticControlTrack, time: f64, boundaries:Option<&[f64]>) -> Option<usize> {
+    if let Some(b)=boundaries {
+        let k=b.partition_point(|&t|t<=time);
+        return (k>0&&k<b.len()).then(||k-1);
+    }
     let index = ((time - controls.origin_seconds) / controls.period_seconds).floor();
     (index >= 0.0 && index < controls.f0_hz.len() as f64).then_some(index as usize)
 }
 
-pub(super) fn safe_cell_at(controls: &AcousticControlTrack, time: f64) -> usize {
+pub(super) fn safe_cell_at(controls: &AcousticControlTrack, time: f64, boundaries:Option<&[f64]>) -> usize {
+    if let Some(b)=boundaries{return b.partition_point(|&t|t<=time).saturating_sub(1).min(controls.f0_hz.len()-1);}
     let index = ((time - controls.origin_seconds) / controls.period_seconds).floor();
     if !index.is_finite() || index < 0.0 { 0 }
     else { (index as usize).min(controls.f0_hz.len() - 1) }
@@ -167,6 +172,18 @@ pub fn finalize(
     time_map: Option<(&[f64], &[f64])>,
     seed: u64,
 ) -> Result<AudioResult> {
+    finalize_on_clock(audio,controls,expression,output_transients,time_map,seed,None)
+}
+/// Variable-duration physical control cells share the same authored PCM clock.
+pub fn finalize_on_clock(audio:AudioResult,controls:&AcousticControlTrack,
+    expression:Option<&Value>,output_transients:Option<&Value>,
+    time_map:Option<(&[f64],&[f64])>,seed:u64,boundaries:Option<&[f64]>)->Result<AudioResult>{
+    if let Some(b)=boundaries{
+        ensure!(b.len()==controls.f0_hz.len()+1&&b[0]==0.&&b.iter().all(|t|t.is_finite())
+            &&b.windows(2).all(|p|p[0]<p[1])
+            &&(*b.last().unwrap()*audio.sample_rate as f64-audio.samples.len()as f64).abs()<1e-6,
+            "invalid physical output control clock");
+    }
     let expression = expression.filter(|v| !v.is_null());
     let output_transients = output_transients.filter(|v| !v.is_null());
     if expression.is_none() && output_transients.is_none() { return Ok(audio); }
@@ -182,7 +199,7 @@ pub fn finalize(
     let transient_config = output_transients.map(transients::Configuration::parse).transpose()?;
     let mut reports = Map::new();
     let (mut current, mut dtype, expression_enabled) = if let Some(track) = expression {
-        let result = expression::apply(&source, original_dtype, sample_rate, controls, track, seed, time_map)?;
+        let result = expression::apply(&source, original_dtype, sample_rate, controls, track, seed, time_map,boundaries)?;
         let enabled = result.report["enabled"].as_bool().unwrap_or(false);
         arrays.insert("expression_active".into(), boolean_array(&result.active)?);
         if let Some(blend) = &result.blend {
@@ -203,7 +220,7 @@ pub fn finalize(
     } else { (source.clone(), original_dtype, false) };
     if let Some(configuration) = transient_config {
         let (report, gain, eligible) = transients::apply(&mut current, dtype, sample_rate,
-            controls, &configuration, 0.0)?;
+            controls, &configuration, 0.0,boundaries)?;
         reports.insert("output_transients".into(), report);
         arrays.insert("transients_sample_gain".into(), trace_array(gain, "float64")?);
         arrays.insert("transients_sample_eligible".into(), boolean_array(&eligible)?);

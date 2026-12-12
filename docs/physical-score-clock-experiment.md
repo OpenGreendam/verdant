@@ -121,3 +121,21 @@ PIT. The normal worker is still unchanged.
   consonants; continuation/long vibrato; high-band spectral consistency;
   44.1/48 kHz export identity; full-song waveform and human listening.
   Do not promote from Draft on oscillator metrics alone.
+
+
+## Default integration
+
+Current GUI/CLI negotiate score-clock-v1 automatically with an admitted
+canonical decoder. The worker advertises this only for the exact pinned
+graph, and the backend sends the absolute score-clock origin as part of the
+render payload (and therefore cache identity). Old clients without that
+capability continue to request acoustic-clock PCM. C0 is unchanged.
+The acoustic F0 map remains in native.npz; independent PCM origin and rest
+interval fields declare that the WAV is already score-clock materialized.
+Artifact/cache admission verifies its actual length and rests. The service
+does not perform per-phone resampling on these WAVs; only ordinary sample
+rate conversion is permitted, followed by exact endpoint/rest accounting.
+Expression and transient DSP use mapped variable-duration control cells.
+DYN keeps its original owner and executes once. No user PIT is modified.
+The ONNX graph is still the existing digest-pinned in-memory derivation.
+This change is not a claim that high register voice quality is solved.

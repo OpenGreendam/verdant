@@ -58,7 +58,10 @@ pub fn describe(config:&Config)->Result<Value>{
     let mut syllables=if let Some(map)=inventory["syllables"].as_object(){map.keys().cloned().collect::<Vec<_>>()}else{inventory["syllables"].as_array_mut().unwrap().iter().map(|s|s.as_str().unwrap().to_owned()).collect()};syllables.sort();
     let phonemes:Value=serde_json::from_str(include_str!("../../verdant-backend/src/data/phoneme_inventory.json"))?;
     let languages=phonemes["languages"].as_object().unwrap().iter().map(|(k,v)|(k.clone(),v["support"].clone())).collect::<serde_json::Map<_,_>>();
+    let physical_clock = admitted.is_some_and(|package|
+        verdant_synthesis::voice::native_voice::score_clock::supports(package));
     let mut result=json!({
+        "physical_score_clock":if physical_clock {json!("score-clock-v1")} else {Value::Null},
         "engine":"Verdant Rust synthesis worker","protocol":PROTOCOL,"native_version":env!("CARGO_PKG_VERSION"),"worker_version":env!("CARGO_PKG_VERSION"),
         "routes":routes,"max_active_jobs":crate::max_active_jobs(),"max_phrase_seconds":30.,"max_request_bytes":MAX_REQUEST_BYTES,
         "timing_roundoff_tolerance_seconds":1e-12,"audio_device_required_for_render":false,"wine_required":false,

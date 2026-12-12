@@ -12,6 +12,9 @@ use crate::{Arrays, graph::{GraphSession, GraphTensor, TensorData},
 use super::super::{CONTROLS,validate_conditions,white_noise};
 
 const SOURCE: &str = "8b6b7c584d1d2b0cd8550e38e3d303c24614e9a60f3689aea9320ad671f38412";
+pub fn supports(package:&VoicePackage)->bool{
+    hex::encode(Sha256::digest(&package.decoder_graph))==SOURCE
+}
 const EDGES: [(&str,&str);7] = [
     ("/low_decoder/Gather_4_output_0","score_f0_16"),
     ("/fullband/synthesizer/Gather_2_output_0","score_f0_48"),
@@ -284,7 +287,7 @@ fn frame_controls(clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32
     (values,voiced,active)
 }
 fn decode(package:&VoicePackage,clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<String,Vec<f32>>,
-    options:&Value,seed:u64)->Result<Vec<f32>>{
+    options:&Value,seed:u64)->Result<super::decode::Decoded>{
     let model=derive_graph(&package.decoder_graph)?;
     let mut session=GraphSession::new(&model,options,2)?;
     let (inputs,outputs)=super::decode::decoder_abi();
@@ -295,7 +298,8 @@ fn decode(package:&VoicePackage,clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<
     let high=samples(clock,a,48000);
     let mut low=samples(clock,a,16000);
     share_phase_clock(&mut low,&high)?;
-    let mut pcm=Vec::with_capacity(clock.count);
+    let mut waves:BTreeMap<String,Vec<f32>>=["waveform","lowband","periodic_high","noise_high","waveform16"]
+        .into_iter().map(|name|(name.into(),Vec::with_capacity(clock.count))).collect();
     for first in (0..clock.frames).step_by(CORE){
         let last=(first+CORE).min(clock.frames);
         let begin=first.saturating_sub(CONTEXT);
@@ -325,14 +329,88 @@ fn decode(package:&VoicePackage,clock:&Clock,a:&Acoustic<'_>,controls:&BTreeMap<
             ensure!(value.shape==[1]&&(0. ..1.).contains(&actual)&&phase_error(actual,grid.prefix[end].rem_euclid(1.))<=1e-7,
                 "physical phase clock mismatch");
         }
-        let wave=&output["waveform"];
-        ensure!(wave.shape==[1,(count*HOP) as i64],"physical waveform length mismatch");
-        pcm.extend_from_slice(&wave.f32_values()?[(first-begin)*HOP..(last-begin)*HOP]);
+        for (name,hop) in [("waveform",240),("lowband",240),("periodic_high",240),("noise_high",240),("waveform16",80)]{
+            let wave=&output[name];
+            ensure!(wave.shape==[1,(count*hop) as i64],"physical waveform length mismatch");
+            waves.get_mut(name).unwrap().extend_from_slice(&wave.f32_values()?[(first-begin)*hop..(last-begin)*hop]);
+        }
     }
-    pcm.truncate(clock.count);
+    let count16=*clock.boundaries(16000).last().unwrap();
+    for (name,values) in &mut waves{values.truncate(if name=="waveform16"{count16}else{clock.count});}
+    let pcm=&waves["waveform"];
     ensure!(pcm.len()==clock.count&&pcm.iter().zip(&high.active).all(|(&s,&active)|s.is_finite()&&(active!=0.||s==0.)),
         "physical waveform failed length, finite or exact rest contract");
-    Ok(pcm)
+    Ok(super::decode::Decoded{waves,phase16:low.prefix.last().unwrap().rem_euclid(1.),
+        phase48:high.prefix.last().unwrap().rem_euclid(1.)})
+}
+
+/// Independent physical PCM placement negotiated with the caller.
+pub struct PhysicalRender<'a>{
+    pub render:&'a [f64],
+    pub score:&'a [f64],
+    pub origin_seconds:f64,
+    pub authored_control:Option<&'a Value>,
+}
+impl PhysicalRender<'_>{
+    pub fn boundaries(&self,rate:u32)->Vec<usize>{
+        let zero=(self.origin_seconds*rate as f64).round();
+        self.score.iter().map(|&t|(((self.origin_seconds+t)*rate as f64).round()-zero) as usize).collect()
+    }
+    /// Only genuine gaps have no acoustic phone. Do not confuse UV with rest.
+    pub fn rests(&self,active:&[f64])->Vec<[f64;2]>{
+        self.render.windows(2).zip(self.score.windows(2)).filter_map(|(r,s)|{
+            let first=(r[0]*200.).round()as usize;
+            let last=(r[1]*200.).round()as usize;
+            (s[1]>s[0] && (first==last || active.get(first..last).is_some_and(|v|v.iter().all(|&x|x==0.))))
+                .then_some([s[0],s[1]])
+        }).collect()
+    }
+}
+pub(super) fn decode_conditions(package:&VoicePackage,target:&Arrays,semantic:&[f32],
+    controls:&BTreeMap<String,Vec<f32>>, options:&Value,seed:u64,physical:&PhysicalRender<'_>)
+    ->Result<super::decode::Decoded>{
+    let n=validate_conditions(target)?;
+    ensure!(semantic.len()==n*16&&semantic.iter().all(|v|v.is_finite()),"invalid semantic frame clock");
+    let clock=Clock::new(physical.render,physical.score,n,physical.origin_seconds)?;
+    let authored=physical.authored_control.filter(|v|!v.is_null()).map(|track|
+        parameters::AuthoredControl::new(track,parameters::CONTINUITY_MAX_CONTROL_POINTS,
+            parameters::CONTINUITY_MAX_SECONDS,parameters::NATIVE_F0_RANGE)).transpose()?;
+    decode(package,&clock,&Acoustic{a:target,semantic,authored:authored.as_ref()},controls,options,seed)
+}
+
+/// Output DSP still needs the original phone owners, but at physical
+/// boundaries. Build a compact variable-duration control timeline; collapsed
+/// gaps get explicit silence cells and authored UV is a separate gate.
+pub fn output_controls(source:&crate::AcousticControlTrack,physical:&PhysicalRender<'_>,rate:u32)
+    ->Result<(crate::AcousticControlTrack,Vec<f64>)>{
+    ensure!(rate>0,"invalid physical output rate");
+    let clock=Clock::new(physical.render,physical.score,source.f0_hz.len(),physical.origin_seconds)?;
+    let bounds=clock.boundaries(rate as usize);
+    let authored=physical.authored_control.filter(|v|!v.is_null()).map(|track|
+        parameters::AuthoredControl::new(track,parameters::CONTINUITY_MAX_CONTROL_POINTS,
+            parameters::CONTINUITY_MAX_SECONDS,parameters::NATIVE_F0_RANGE)).transpose()?;
+    let mut out=crate::AcousticControlTrack{f0_hz:vec![],voiced:vec![],phonetic_classes:vec![],
+        phone_identity:vec![],segment_identity:vec![],continuity_identity:vec![],
+        period_seconds:source.period_seconds,origin_seconds:0.};
+    let mut edges=Vec::new();
+    let mut prior=None;
+    for i in 0..*bounds.last().unwrap(){
+        let p=clock.at(&bounds,i).filter(|p|source.continuity_identity[p.index]>=0);
+        let f0=p.map_or(0.,|p|if source.voiced[p.index]{
+            authored.as_ref().map_or(source.f0_hz[p.index],|track|track.sample(p.score_time))
+        }else{0.});
+        let key=(p.map(|p|p.index),f0>0.);
+        if prior==Some(key){continue;}
+        prior=Some(key);
+        edges.push(i as f64/rate as f64);
+        out.f0_hz.push(f0);out.voiced.push(f0>0.);
+        out.phonetic_classes.push(p.map_or_else(||"silence".into(),|p|source.phonetic_classes[p.index].clone()));
+        out.phone_identity.push(p.map_or(0,|p|source.phone_identity[p.index]));
+        out.segment_identity.push(p.map_or(-1,|p|source.segment_identity[p.index]));
+        out.continuity_identity.push(p.map_or(-1,|p|source.continuity_identity[p.index]));
+    }
+    edges.push(*bounds.last().unwrap()as f64/rate as f64);
+    Ok((out,edges))
 }
 
 /// A distinct PCM contract: these samples are ALREADY on the authored score
@@ -376,7 +454,8 @@ pub fn render_score(package:&VoicePackage,score:&Value,provided_control:Option<&
         parameters::AuthoredControl::new(track,parameters::CONTINUITY_MAX_CONTROL_POINTS,
             parameters::CONTINUITY_MAX_SECONDS,parameters::NATIVE_F0_RANGE)).transpose()?;
     let a=Acoustic{a:&target,semantic:&semantic,authored:authored.as_ref()};
-    let samples=decode(package,&clock,&a,&controls,options,seed)?;
+    let mut decoded=decode(package,&clock,&a,&controls,options,seed)?;
+    let samples=decoded.waves.remove("waveform").unwrap();
     Ok(PhysicalPhrase{samples,sample_rate:48000,score_origin_seconds:origin_seconds,
         acoustic_frames:n,physical_filter_frames:clock.frames})
 }

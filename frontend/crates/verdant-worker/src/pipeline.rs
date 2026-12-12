@@ -174,6 +174,7 @@ fn write_minimal_native_npz(
     folder: &Path,
     control: &AcousticControlTrack,
     mapping: &(Vec<f64>, Vec<f64>),
+    pcm_clock:Option<(f64,&[[f64;2]])>,
 ) -> Result<()> {
     let n = control.f0_hz.len();
     let mut arrays = Arrays::new();
@@ -185,7 +186,15 @@ fn write_minimal_native_npz(
     arrays.insert("frame_period_seconds".into(), array(vec![1], "float64", vec![control.period_seconds])?);
     arrays.insert("time_map_render_seconds".into(), array(vec![mapping.0.len()], "float64", mapping.0.clone())?);
     arrays.insert("time_map_authored_seconds".into(), array(vec![mapping.1.len()], "float64", mapping.1.clone())?);
+    add_pcm_clock(&mut arrays,pcm_clock)?;
     artifacts::write_npz(&folder.join("native.npz"), &arrays)
+}
+fn add_pcm_clock(arrays:&mut Arrays,clock:Option<(f64,&[[f64;2]])>)->Result<()>{
+    if let Some((origin,rests))=clock{
+        arrays.insert("pcm_score_origin_seconds_v1".into(),array(vec![1],"float64",vec![origin])?);
+        arrays.insert("pcm_score_rest_intervals_v1".into(),array(vec![rests.len()*2],"float64",rests.iter().flatten().copied().collect())?);
+    }
+    Ok(())
 }
 
 fn native(
@@ -289,7 +298,7 @@ fn native(
         artifacts::write_json(&folder.join("native.json"), &report)?;
         report
     } else {
-        write_minimal_native_npz(folder, &control, &mapping)?;
+        write_minimal_native_npz(folder, &control, &mapping,None)?;
         let mut report = json!({
             "format": "greendam-native-diagnostic-v1",
             "route": "C0",
@@ -393,6 +402,11 @@ fn render_voice(
         }
         (reference_conditions, reference_f0)
     };
+    let physical = payload.get("score_clock_origin_seconds").and_then(Value::as_f64).map(|origin_seconds|
+        native_voice::score_clock::PhysicalRender{render:&mapping.0,score:&mapping.1,origin_seconds,
+            authored_control:payload.get("control_track")});
+    let rests=physical.as_ref().map(|p|p.rests(&conditions["active"].values)).unwrap_or_default();
+    let pcm_clock=physical.as_ref().map(|p|(p.origin_seconds,rests.as_slice()));
     let semantic = native_voice::features(&conditions, &plan)?;
     let music_configuration = payload.get("voice_music").map(verdant_synthesis::voice::music::Configuration::parse).transpose()?;
     let n = plan.duration_frames;
@@ -414,6 +428,7 @@ fn render_voice(
         native_arrays.insert("hop_samples".into(), scalar(80., "int64")?);
         native_arrays.insert("time_map_render_seconds".into(), array(vec![mapping.0.len()], "float64", mapping.0.clone())?);
         native_arrays.insert("time_map_authored_seconds".into(), array(vec![mapping.1.len()], "float64", mapping.1.clone())?);
+        add_pcm_clock(&mut native_arrays,pcm_clock)?;
         artifacts::write_npz(&folder.join("native.npz"), &native_arrays)?;
         artifacts::write_npz(&folder.join(conditions_file), &conditions)?;
         let mut native_report = plan.metadata;
@@ -445,15 +460,16 @@ fn render_voice(
         artifacts::write_json(&folder.join("native.json"), &native_report)?;
         Some(native_report)
     } else {
-        write_minimal_native_npz(folder, &control, &mapping)?;
+        write_minimal_native_npz(folder, &control, &mapping,pcm_clock)?;
         None
     };
     stage(emit, conditions_stage, "stage_completed")?;
     stage(emit, graph_stage, "stage_started")?;
-    let audio = voice::render(directory, &package, &conditions, &reference_f0, &reference_conditions, semantic, opts, seed)?;
+    let audio = voice::render(directory, &package, &conditions, &reference_f0, &reference_conditions, semantic, opts, seed, physical.as_ref())?;
     validate_audio(&audio)?;
     let (decoder_rate, decoder_hop) = (48000, 240);
-    ensure!(audio.sample_rate == decoder_rate && audio.samples.len() == n * decoder_hop, "Verdant ONNX changed the native clock");
+    let expected=physical.as_ref().map_or(n*decoder_hop,|p|*p.boundaries(decoder_rate).last().unwrap());
+    ensure!(audio.sample_rate==decoder_rate&&audio.samples.len()==expected,"Verdant ONNX changed the selected PCM clock");
     let mut report = if trace {
         artifacts::write_npz(&folder.join(archive_file), &audio.arrays)?;
         let native_report = native_report.as_ref().expect("trace native report");
@@ -481,6 +497,12 @@ fn render_voice(
             "voice_selection": config.selection,
         })
     };
+    report["pcm_clock"]=if physical.is_some(){"score-clock-v1"}else{"acoustic-clock-v1"}.into();
+    if let Some(p)=&physical{
+        report["pcm_score_origin_seconds"]=p.origin_seconds.into();
+        report["pcm_score_rest_intervals"]=json!(rests);
+        report["raw_float_archive_scope"]="physical 48 kHz decoded waveforms before music and output processing; controller arrays remain acoustic frames".into();
+    }
     let final_requested = payload.get("expression").is_some() || payload.get("output_transients").is_some();
     let mut samples = audio.samples;
     let mut output_rate = decoder_rate;
@@ -491,7 +513,9 @@ fn render_voice(
             artifacts::write_float32(&folder.join(before_music), decoder_rate, &samples)?;
             report["decoded_audio_metrics"] = report["audio_metrics_before_output"].clone();
         }
-        let (rendered, music) = verdant_synthesis::voice::music::render(samples, &conditions["active"].values, configuration)?;
+        let (rendered, music) = if let Some(p)=&physical{
+            voice::music::render_physical(samples,configuration,p.origin_seconds,*mapping.1.last().unwrap(),&rests)?
+        }else{voice::music::render(samples,&conditions["active"].values,configuration)?};
         samples = rendered;
         output_rate = configuration.sample_rate;
         source_dtype = "float64";
@@ -515,13 +539,15 @@ fn render_voice(
         if trace {
             artifacts::write_float32(&folder.join(before_output), output_rate, &samples)?;
         }
-        let finalized = output::finalize(
+        let physical_controls=physical.as_ref().map(|p|native_voice::score_clock::output_controls(&control,p,output_rate)).transpose()?;
+        let pcm_boundaries=physical.as_ref().map(|p|p.boundaries(output_rate).into_iter().map(|n|n as f64/output_rate as f64).collect::<Vec<_>>());
+        let finalized = output::finalize_on_clock(
             AudioResult { sample_rate: output_rate, samples, source_dtype: source_dtype.into(), arrays: Arrays::new(), metadata: json!({}) },
-            &control,
+            physical_controls.as_ref().map_or(&control,|v|&v.0),
             payload.get("expression"),
             payload.get("output_transients"),
-            Some((&mapping.0, &mapping.1)),
-            seed,
+            Some((pcm_boundaries.as_deref().unwrap_or(&mapping.0), &mapping.1)),
+            seed,physical_controls.as_ref().map(|v|v.1.as_slice()),
         )?;
         validate_audio(&finalized)?;
         ensure!(
@@ -537,7 +563,10 @@ fn render_voice(
         }
         samples = finalized.samples;
     }
-    if music_configuration.is_some() {
+    if let Some(p)=&physical{
+        let rest=voice::music::enforce_physical_rests(&mut samples,output_rate,p.origin_seconds,*mapping.1.last().unwrap(),&rests)?;
+        report["final_authored_rests"]=rest;
+    }else if music_configuration.is_some() {
         report["voice_music"]["final_authored_rests"] =
             verdant_synthesis::voice::music::enforce_rests(&mut samples, output_rate, &conditions["active"].values)?;
     } else {
@@ -831,7 +860,7 @@ mod tests {
             origin_seconds: 0.0,
         };
         let mapping = (vec![0.0, 0.01, 0.01, 0.02], vec![0.0, 0.01, 0.015, 0.025]);
-        write_minimal_native_npz(&dir.0, &control, &mapping).unwrap();
+        write_minimal_native_npz(&dir.0, &control, &mapping,None).unwrap();
         let bytes = fs::read(dir.0.join("native.npz")).unwrap();
         let decoded = verdant_backend::artifact::read_pitch_from_npz(&bytes).unwrap();
         assert_eq!(decoded.tracks.len(), 1);

@@ -54,6 +54,32 @@ pub fn render(mut samples: Vec<f64>, active: &[f64],
     ensure!(matches!(configuration.sample_rate, 44_100 | NATIVE_RATE) && !active.is_empty() &&
         active.len().checked_mul(240) == Some(samples.len()) && samples.iter().all(|v| v.is_finite()),
         "native voice music requires a finite native 48 kHz / 5 ms waveform");
+    render_common(samples,configuration,|wave,rate|enforce_rests(wave,rate,active))
+}
+pub fn enforce_physical_rests(samples:&mut [f64],rate:u32,origin:f64,end:f64,rests:&[[f64;2]])->Result<Value>{
+    let frame=|t:f64|(((origin+t)*rate as f64).round()-(origin*rate as f64).round())as usize;
+    ensure!(samples.len()==frame(end),"physical music output duration changed");
+    let mut removed=0;let mut count=0;
+    for &[a,b] in rests{
+        ensure!(0.<=a&&a<b&&b<=end,"invalid authored rest");
+        for v in &mut samples[frame(a)..frame(b)]{count+=1;removed+=usize::from(*v!=0.);*v=0.;}
+    }
+    Ok(json!({"method":"exact score-clock rest ownership","rest_samples":count,"removed_tail_samples":removed}))
+}
+pub fn render_physical(samples:Vec<f64>,configuration:Configuration,origin:f64,end:f64,rests:&[[f64;2]])->Result<(Vec<f64>,Value)>{
+    let count=(((origin+end)*configuration.sample_rate as f64).round()-(origin*configuration.sample_rate as f64).round())as usize;
+    let (samples,mut report)=render_common(samples,configuration,|wave,rate|{
+        ensure!(wave.len().abs_diff(count)<=2,"physical sample rate conversion length mismatch");
+        wave.resize(count,0.);
+        enforce_physical_rests(wave,rate,origin,end,rests)
+    })?;
+    report["sample_count_policy"]="absolute rounded score boundaries".into();
+    report["frame_to_sample_mapping"]="physical score clock; no phone-rate conversion".into();
+    Ok((samples,report))
+}
+fn render_common(mut samples:Vec<f64>,configuration:Configuration,
+    enforce:impl FnOnce(&mut Vec<f64>,u32)->Result<Value>)->Result<(Vec<f64>,Value)>{
+    const NATIVE_RATE:u32=48000;
     let source_peak = signal::peak(&samples);
     let resampled = signal::resample_poly(&samples, 44_100, NATIVE_RATE as usize, 5.)?;
     let mut reference_peak = source_peak;
@@ -68,7 +94,7 @@ pub fn render(mut samples: Vec<f64>, active: &[f64],
     let gain = if reference_peak > 0.85 { (0.85 / reference_peak) * (1. - 16. * f64::EPSILON) } else { 1. };
     if configuration.sample_rate == 44_100 { samples = resampled; }
     if gain != 1. { for value in &mut samples { *value *= gain; } }
-    let rest = enforce_rests(&mut samples, configuration.sample_rate, active)?;
+    let rest = enforce(&mut samples, configuration.sample_rate)?;
     ensure!(samples.iter().all(|v| v.is_finite()), "nonfinite native voice music output");
     Ok((samples, json!({"method":"verdant-voice-music-v1","decoder_sample_rate":NATIVE_RATE,
         "output_sample_rate":configuration.sample_rate,"frame_period_seconds":0.005,
