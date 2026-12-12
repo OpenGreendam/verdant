@@ -2,13 +2,18 @@
 """Offline CI refusal checks, not native-window observations."""
 
 import copy
+from contextlib import redirect_stdout
+import hashlib
+import io
 import json
 from pathlib import Path
 import runpy
+import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from ci import PROGRAM_PATHS, observed_programs, validate_run, verify_identity, write_json
+from ci import PROGRAM_PATHS, PROGRAM_ROLES, SOURCE_FILES, arguments, observed_programs, prepare, validate_run, verify_identity, write_json
 from probe import CASES, sha256
 
 
@@ -130,6 +135,101 @@ class CiRefusals(unittest.TestCase):
             parse(line.replace('2097157', '0'))
         with self.assertRaisesRegex(RuntimeError, 'one observed X11 output'):
             parse(line + '\n' + line.replace('2097157', '2097158'))
+
+
+class PreparePolicyWiring(unittest.TestCase):
+    """Exercise both guard call sites; synthetic bytes are never native evidence."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo, self.artifact = self.root / 'repo', self.root / 'artifact'
+        self.artifact.mkdir()
+        for name in SOURCE_FILES:
+            path = self.repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('synthetic observation source\n')
+        write_json(self.repo / 'frontend/proto-ui-04/compiler.pin.json', {'upstream': {'revision': 'fixture'}})
+        self.policy = self.root / 'reviewed-policy.json'
+        self.policy.write_text('{"testFixture":true}\n')
+        self.package_name = 'verdant-0.1.0-linux-x86_64'
+        self.members = {'bin/verdant-release': b'synthetic checker; invocation is mocked\n'}
+        programs = []
+        for name, path in PROGRAM_PATHS.items():
+            self.members[path] = ('synthetic ' + name).encode()
+            programs.append({'name': name, 'path': path, 'role': PROGRAM_ROLES[name],
+                             'sha256': hashlib.sha256(self.members[path]).hexdigest()})
+        self.members['RELEASE-ASSETS.json'] = json.dumps({
+            'format': 'verdant-native-package/3', 'target': 'linux-x86_64', 'programs': programs}).encode()
+        archive = self.artifact / (self.package_name + '.tar.gz')
+        with tarfile.open(archive, 'w:gz') as stream:
+            for name, payload in self.members.items():
+                member = tarfile.TarInfo(self.package_name + '/' + name)
+                member.size = len(payload)
+                stream.addfile(member, io.BytesIO(payload))
+        archive.with_name(self.package_name + '.sha256').write_text(f'{sha256(archive)}  {archive.name}\n')
+
+    def parse(self, label, extra=()):
+        command = ['ci.py', 'prepare', '--artifact-dir', str(self.artifact), '--repo', str(self.repo),
+                   '--work-dir', str(self.root / ('work-' + label)),
+                   '--evidence-dir', str(self.root / ('evidence-' + label)),
+                   '--expected-source-commit', 'a' * 40, *extra]
+        with patch('sys.argv', command):
+            return arguments()
+
+    def exercise(self, args):
+        guards = []
+        def logged(command, evidence, label, **_):
+            if label == 'checkout-head':
+                return 'a' * 40
+            if label == 'checkout-clean' or label.endswith('-shared-libraries'):
+                return ''
+            if label == 'source-selection':
+                selection = Path(command[-1])
+                write_json(selection, {'source_commit': 'a' * 40, 'files': []})
+                return json.dumps({'source_commit': 'a' * 40, 'sha256': sha256(selection)})
+            if label in ('archive-check', 'extracted-check'):
+                guards.append((label, list(map(str, command))))
+                return '{}'
+            if label == 'extract-package':
+                destination = Path(command[command.index('--directory') + 1]) / self.package_name
+                for name, payload in self.members.items():
+                    path = destination / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(payload)
+                return ''
+            self.fail('Unexpected adapter operation: ' + label)
+        with patch('ci.run_logged', side_effect=logged), redirect_stdout(io.StringIO()):
+            self.assertEqual(prepare(args), 0)
+        self.assertEqual([label for label, _ in guards], ['archive-check', 'extracted-check'])
+        return [command for _, command in guards]
+
+    def test_both_guards_receive_the_explicit_external_voice_policy(self):
+        digest = sha256(self.policy)
+        args = self.parse('voice', ['--artifact-policy', str(self.policy),
+                                   '--artifact-policy-sha256', digest, '--require-voice'])
+        for command in self.exercise(args):
+            self.assertEqual(command[command.index('--artifact-policy') + 1], str(self.policy))
+            self.assertEqual(command[command.index('--artifact-policy-sha256') + 1], digest)
+            self.assertIn('--require-voice', command)
+            self.assertIn('--require-package', command)
+
+    def test_partial_policy_or_unreviewed_required_voice_is_rejected_before_guard(self):
+        for extra in (['--artifact-policy', str(self.policy)],
+                      ['--artifact-policy-sha256', sha256(self.policy)], ['--require-voice']):
+            with self.subTest(extra=extra), patch('ci.run_logged') as logged:
+                with self.assertRaisesRegex(RuntimeError, 'supplied together|external artifact policy'):
+                    prepare(self.parse('invalid', extra))
+                logged.assert_not_called()
+
+    def test_software_default_does_not_infer_or_authorize_a_voice_policy(self):
+        for command in self.exercise(self.parse('software')):
+            self.assertNotIn('--artifact-policy', command)
+            self.assertNotIn('--artifact-policy-sha256', command)
+            self.assertNotIn('--require-voice', command)
+            self.assertIn('--require-package', command)
+            self.assertEqual(command[command.index('--expected-source-commit') + 1], 'a' * 40)
 
 
 from ci import validate_control_run

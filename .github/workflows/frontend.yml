@@ -233,11 +233,16 @@ jobs:
       - name: Bind the packaged app and worker to this checkout
         id: package
         run: |
+          voice_checks=()
+          if [ "$VERDANT_BUNDLE_VOICE" = true ]; then
+            voice_checks=(--require-voice --artifact-policy frontend/packaging/verdant-voice/POLICY.json
+              --artifact-policy-sha256 0e94c67260a22a56ff2f38d41abadb60767ea8dccc81ad7737319b5b54bc9a15)
+          fi
           /usr/bin/python3 -B tools/native-input/ci.py prepare \
             --artifact-dir .ci/native-input-download --repo "$PWD" \
             --work-dir "$RUNNER_TEMP/verdant-native-package" \
             --evidence-dir .ci/native-input-evidence/package \
-            --expected-source-commit "$GITHUB_SHA"
+            --expected-source-commit "$GITHUB_SHA" "${voice_checks[@]}"
       - name: Run all 11 real X11 input and accessibility cases
         if: ${{ always() && steps.package.outcome == 'success' }}
         timeout-minutes: 8
