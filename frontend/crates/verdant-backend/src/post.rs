@@ -11,6 +11,32 @@ use crate::wire::PhonemeTimingTrace;
 pub struct TimeMap {
     pub render_seconds: Vec<f64>,
     pub authored_seconds: Vec<f64>,
+    /// Separate from the acoustic/F0 map: these PCM samples are already on the score clock.
+    pub pcm_clock: Option<PhysicalPcmClock>,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct PhysicalPcmClock {
+    pub origin_seconds: f64,
+    pub rest_intervals: Vec<[f64; 2]>,
+}
+impl PhysicalPcmClock {
+    pub fn frame(&self, seconds: f64, rate: u32) -> Result<usize,String> {
+        let a=(self.origin_seconds*rate as f64).round();
+        let b=((self.origin_seconds+seconds)*rate as f64).round();
+        if rate==0 || !a.is_finite() || !b.is_finite() || b<a || b-a>usize::MAX as f64 {
+            return Err("invalid physical PCM boundary".into());
+        }
+        Ok((b-a) as usize)
+    }
+    pub fn validate(&self, end:f64, rate:u32, count:usize)->Result<(),String>{
+        if !self.origin_seconds.is_finite() || self.origin_seconds.abs()>=1e8
+            || self.frame(end,rate)?!=count || count==0
+            || self.rest_intervals.iter().any(|r|!r[0].is_finite()||!r[1].is_finite()||r[0]<0.||r[1]<=r[0]||r[1]>end)
+            || self.rest_intervals.windows(2).any(|r|r[0][1]>r[1][0]) {
+            return Err("invalid physical PCM clock or length".into());
+        }
+        Ok(())
+    }
 }
 
 impl TimeMap {
@@ -28,7 +54,7 @@ impl TimeMap {
                 return Err(format!("{name} time-map boundaries must start at zero, be finite and nondecreasing, and end after zero"));
             }
         }
-        Ok(Self { render_seconds, authored_seconds })
+        Ok(Self { render_seconds, authored_seconds, pcm_clock: None })
     }
 
     /// Right-continuous mapping on [0, render_end); no endpoint extension.

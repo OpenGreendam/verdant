@@ -53,7 +53,7 @@ fn sample_boundary(controls: &AcousticControlTrack, frame: usize, count: usize,
 
 pub(super) fn apply(
     audio: &mut [f64], dtype: SampleDtype, sample_rate: u32,
-    controls: &AcousticControlTrack, configuration: &Configuration, time_offset: f64,
+    controls: &AcousticControlTrack, configuration: &Configuration, time_offset: f64, boundaries:Option<&[f64]>,
 ) -> Result<(Value, Vec<f64>, Vec<bool>)> {
     ensure!(sample_rate >= 8000, "output_transients sample rate must be at least 8000");
     ensure!(time_offset.is_finite(), "output_transients time offset must be finite");
@@ -62,7 +62,7 @@ pub(super) fn apply(
         !controls.voiced[index] && controls.continuity_identity[index] >= 0 &&
             eligible_class(&controls.phonetic_classes[index])).collect();
     let eligible: Vec<bool> = (0..audio.len()).map(|index|
-        cell_at(controls, time_offset + (index as f64 + 0.5) / rate)
+        cell_at(controls, time_offset + (index as f64 + 0.5) / rate,boundaries)
             .is_some_and(|cell| frame_eligible[cell])).collect();
     let mut gain = vec![1.0; audio.len()];
     let mut regions = Vec::new();
@@ -79,8 +79,8 @@ pub(super) fn apply(
         let mut last = first + 1;
         while last < frame_eligible.len() && same_region(controls, last - 1, last) { last += 1; }
         if !frame_eligible[first] { first = last; continue; }
-        let begin = sample_boundary(controls, first, audio.len(), rate, time_offset);
-        let end = sample_boundary(controls, last, audio.len(), rate, time_offset);
+        let begin = boundaries.map_or_else(||sample_boundary(controls, first, audio.len(), rate, time_offset),|b|(b[first]*rate).round()as usize);
+        let end = boundaries.map_or_else(||sample_boundary(controls, last, audio.len(), rate, time_offset),|b|(b[last]*rate).round()as usize);
         if end <= begin { first = last; continue; }
         let source = audio[begin..end].to_vec();
         let kind = controls.phonetic_classes[first].as_str();

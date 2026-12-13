@@ -197,7 +197,7 @@ pub(super) struct ExpressionResult {
 
 pub(super) fn apply(
     source: &[f64], dtype: SampleDtype, sample_rate: u32, controls: &AcousticControlTrack,
-    expression: &Value, seed: u64, time_map: Option<(&[f64], &[f64])>,
+    expression: &Value, seed: u64, time_map: Option<(&[f64], &[f64])>, boundaries:Option<&[f64]>,
 ) -> Result<ExpressionResult> {
     ensure!((8000..=192000).contains(&sample_rate), "expression sample rate must be 8000..192000");
     let track = Track::parse(expression)?;
@@ -214,7 +214,7 @@ pub(super) fn apply(
         let times: Vec<f64> = (begin..end).map(|i| i as f64 / rate).collect();
         let values = track.values_at(&times, mapping.as_ref());
         for (offset, (time, value)) in times.iter().zip(&values).enumerate() {
-            let local_voiced = cell_at(controls, *time).is_some_and(|cell|
+            let local_voiced = cell_at(controls, *time,boundaries).is_some_and(|cell|
                 controls.voiced[cell] && controls.continuity_identity[cell] >= 0);
             voiced[begin + offset] = local_voiced;
             active[begin + offset] = local_voiced && value.iter().zip(DEFAULTS).any(|(&v, default)| v != default);
@@ -288,13 +288,13 @@ pub(super) fn apply(
         let values = std::array::from_fn(|key| lerp(center, t0, t1,
             sparse_values[sparse_index][key], sparse_values[right_index][key]));
         frames.push(values);
-        let c0 = cell_at(controls, t0);
-        let c1 = cell_at(controls, t1);
+        let c0 = cell_at(controls, t0,boundaries);
+        let c1 = cell_at(controls, t1,boundaries);
         let uv = |cell: Option<usize>| if cell.is_some_and(|c|
             controls.voiced[c] && controls.continuity_identity[c] >= 0) { 1.0 } else { 0.0 };
         frame_voiced.push(lerp(center, t0, t1, uv(c0), uv(c1)) >= 0.5);
-        frame_f0.push(lerp(center, t0, t1, controls.f0_hz[safe_cell_at(controls, t0)],
-            controls.f0_hz[safe_cell_at(controls, t1)]));
+        frame_f0.push(lerp(center, t0, t1, controls.f0_hz[safe_cell_at(controls, t0,boundaries)],
+            controls.f0_hz[safe_cell_at(controls, t1,boundaries)]));
     }
     let breath_enabled = frames.iter().zip(&frame_voiced).any(|(v, &uv)| uv && v[BRE] > 0.0);
     let noise = breath_enabled.then(|| NumpyPcg64::new(seed ^ 0x5658_4334).standard_normal_vec(padded_count));
@@ -390,7 +390,7 @@ pub(super) fn apply(
             let values = track.values_at(&times, mapping.as_ref());
             for (local, (&time, value)) in times.iter().zip(&values).enumerate() {
                 let index = begin + local;
-                phase_sum += controls.f0_hz[safe_cell_at(controls, time)];
+                phase_sum += controls.f0_hz[safe_cell_at(controls, time,boundaries)];
                 let phase = phase_sum * phase_scale;
                 let amount = value[GWL] / 127.0 * if voiced[index] { 1.0 } else { 0.0 };
                 let half = 0.55 * amount;

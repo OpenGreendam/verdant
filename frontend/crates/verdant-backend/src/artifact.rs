@@ -81,7 +81,20 @@ pub fn verify_and_decode_with_options(workspace: &Path, route: Route, wideband: 
             track, source: source.clone(), sha256: artifact.sha256.clone(),
         }));
     }
+    validate_pcm_clock(route,time_map.as_ref(),sample_rate,&samples)?;
     Ok(VerifiedAudio { path, sha256: wav.sha256.clone(), sample_rate, samples: samples.into(), f0_tracks, time_map })
+}
+
+pub(crate) fn validate_pcm_clock(route:Route,map:Option<&TimeMap>,rate:u32,samples:&[f32])->Result<(),String>{
+    if let Some((map,clock))=map.and_then(|m|m.pcm_clock.as_ref().map(|c|(m,c))){
+        if route!=Route::VerdantVoice{return Err("physical PCM on unsupported route".into());}
+        clock.validate(*map.authored_seconds.last().ok_or("physical PCM endpoint missing")?,rate,samples.len())?;
+        for &[a,b] in &clock.rest_intervals{
+            let a=clock.frame(a,rate)?;let b=clock.frame(b,rate)?;
+            if samples[a..b].iter().any(|&s|s!=0.){return Err("physical PCM leaked into a declared rest".into());}
+        }
+    }
+    Ok(())
 }
 
 /// Decode RIFF/WAVE PCM 16/24/32-bit or IEEE float32, mixed to mono.
@@ -200,7 +213,8 @@ pub fn read_pitch_from_npz(b: &[u8]) -> Result<DecodedPitchArtifact, String> {
         let name = String::from_utf8_lossy(&b[name_start..name_start + name_len]).to_string();
         let raw = &b[data_start..data_end];
         if matches!(name.as_str(), "f0_hz.npy" | "f0_target_hz.npy" | "f0_measured_hz.npy" | "frame_times_seconds.npy"
-            | "time_map_render_seconds.npy" | "time_map_authored_seconds.npy" | "frame_period_seconds.npy") {
+            | "time_map_render_seconds.npy" | "time_map_authored_seconds.npy" | "frame_period_seconds.npy"
+            | "pcm_score_origin_seconds_v1.npy" | "pcm_score_rest_intervals_v1.npy") {
             let bytes = match method {
                 0 => raw.to_vec(),
                 8 => miniz_oxide::inflate::decompress_to_vec(raw).map_err(|e| format!("inflate {name}: {e:?}"))?,
@@ -241,11 +255,22 @@ pub fn read_pitch_from_npz(b: &[u8]) -> Result<DecodedPitchArtifact, String> {
     if tracks.is_empty() {
         return Err("no supported F0 array".into());
     }
-    let time_map = match (arrays.remove("time_map_render_seconds.npy"), arrays.remove("time_map_authored_seconds.npy")) {
+    let mut time_map = match (arrays.remove("time_map_render_seconds.npy"), arrays.remove("time_map_authored_seconds.npy")) {
         (None, None) => None,
         (Some(render), Some(authored)) => Some(TimeMap::new(render, authored)?),
         _ => return Err("time mapping requires both render and authored arrays".into()),
     };
+    match (arrays.remove("pcm_score_origin_seconds_v1.npy"), arrays.remove("pcm_score_rest_intervals_v1.npy")) {
+        (None,None) => (),
+        (Some(origin),Some(rests)) if origin.len()==1 && rests.len()%2==0 => {
+            let map=time_map.as_mut().ok_or("physical PCM requires acoustic map")?;
+            map.pcm_clock=Some(crate::post::PhysicalPcmClock {
+                origin_seconds:origin[0],
+                rest_intervals:rests.chunks_exact(2).map(|r|[r[0],r[1]]).collect(),
+            });
+        }
+        _ => return Err("incomplete physical PCM clock".into()),
+    }
     Ok(DecodedPitchArtifact { tracks, time_map })
 }
 

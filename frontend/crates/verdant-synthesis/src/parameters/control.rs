@@ -53,50 +53,61 @@ pub fn sample_authored_control(track: &Value, render_times: &[f64], timing: &Tim
     sample_authored_control_in_range(track,render_times,timing,max_points,max_seconds,NATIVE_F0_RANGE)
 }
 
+/// Validated score-time control, shared by the legacy acoustic-frame sampler
+/// and direct physical-clock decoding. The final point is a right-open sentinel.
+pub(crate) struct AuthoredControl {
+    times: Vec<f64>, values: Vec<f64>, uv: Vec<bool>,
+    island_start: Vec<usize>, island_end: Vec<usize>,
+}
+impl AuthoredControl {
+    pub(crate) fn new(track: &Value, max_points: usize, max_seconds: f64, range: [f64; 2]) -> Result<Self> {
+        ensure!(track.is_object(), "control_track must be an object");
+        let times = numbers(track,"frame_times_seconds")?;
+        let values = numbers(track,"f0_hz")?;
+        let uv: Vec<bool> = track.get("uv").and_then(Value::as_array).context("control_track requires uv")?
+            .iter().map(|v| v.as_bool().context("control_track UV must be boolean")).collect::<Result<_>>()?;
+        ensure!((2..=max_points).contains(&times.len()) && times.len() == values.len() && times.len() == uv.len(),
+            "control_track requires aligned arrays within the admitted point limit");
+        ensure!(times.iter().all(|&t| t >= 0.0 && t <= max_seconds+1e-12)
+            && times.windows(2).all(|v| v[1] > v[0]),
+            "control_track requires increasing finite nonnegative times");
+        for (&value,&unvoiced) in values.iter().zip(&uv) {
+            ensure!(if unvoiced { value == 0.0 } else { (range[0]..=range[1]).contains(&value) },
+                "authored control F0 must be {}..{} Hz when voiced and zero when UV",range[0],range[1]);
+        }
+        let mut island_start = vec![0;times.len()];
+        let mut island_end = vec![0;times.len()];
+        let mut point = 0;
+        while point+1 < times.len() {
+            if uv[point] { point += 1; continue; }
+            let first = point;
+            while point+1 < times.len() && !uv[point] { point += 1; }
+            island_start[first..point].fill(first);
+            island_end[first..point].fill(point);
+        }
+        Ok(Self { times, values, uv, island_start, island_end })
+    }
+    pub(crate) fn sample(&self, time: f64) -> f64 {
+        let right = self.times.partition_point(|&t| t <= time);
+        if right == 0 || right == self.times.len() || self.uv[right-1] { return 0.; }
+        let cell = right-1;
+        let first = self.island_start[cell];
+        let end = self.island_end[cell];
+        interpolation(&self.times[first..end], &self.values[first..end], time)
+    }
+}
+
 pub(super) fn sample_authored_control_in_range(track: &Value, render_times: &[f64], timing: &TimingPlan,
     max_points: usize, max_seconds: f64, range: [f64; 2]) -> Result<(Vec<f64>,Vec<bool>,Value)>
 {
-    ensure!(track.is_object(), "control_track must be an object");
-    let times = numbers(track,"frame_times_seconds")?;
-    let values = numbers(track,"f0_hz")?;
-    let uv: Vec<bool> = track.get("uv").and_then(Value::as_array).context("control_track requires uv")?
-        .iter().map(|v| v.as_bool().context("control_track UV must be boolean")).collect::<Result<_>>()?;
-    ensure!((2..=max_points).contains(&times.len()) && times.len() == values.len() && times.len() == uv.len(),
-        "control_track requires aligned arrays within the admitted point limit");
-    ensure!(times.iter().all(|&t| t >= 0.0 && t <= max_seconds+1e-12)
-        && times.windows(2).all(|v| v[1] > v[0]),
-        "control_track requires increasing finite nonnegative times");
-    for (&value,&unvoiced) in values.iter().zip(&uv) {
-        ensure!(if unvoiced { value == 0.0 } else { (range[0]..=range[1]).contains(&value) },
-            "authored control F0 must be {}..{} Hz when voiced and zero when UV",range[0],range[1]);
-    }
+    let control = AuthoredControl::new(track,max_points,max_seconds,range)?;
     let authored = map_authored_times(render_times,timing)?;
-    let mut active = vec![false;authored.len()];
-    let mut result = vec![0.0;authored.len()];
-    let mut island_start = vec![0;times.len()];
-    let mut island_end = vec![0;times.len()];
-    let mut point = 0;
-    while point+1 < times.len() {
-        if uv[point] { point += 1; continue; }
-        let first = point;
-        while point+1 < times.len() && !uv[point] { point += 1; }
-        island_start[first..point].fill(first);
-        island_end[first..point].fill(point);
-    }
-    for (index,&time) in authored.iter().enumerate() {
-        let right = times.partition_point(|&t| t <= time);
-        if right == 0 || right == times.len() || uv[right-1] { continue; }
-        active[index] = true;
-        let cell = right-1;
-        let first = island_start[cell];
-        let end = island_end[cell];
-        // The island's UV/end sentinel is excluded: no pitch bridge across UV.
-        result[index] = interpolation(&times[first..end],&values[first..end],time);
-    }
+    let result: Vec<_> = authored.iter().map(|&time| control.sample(time)).collect();
+    let active: Vec<_> = result.iter().map(|&hz| hz > 0.).collect();
     let canonical = canonical_json(track)?;
     let hash = hex::encode(Sha256::digest(canonical.as_bytes()));
     let metadata = json!({"kind":"authored_control_applied_in_native_synthesis","control_sha256":hash,
-        "source_points":times.len(),"control_frame_count":result.len(),
+        "source_points":control.times.len(),"control_frame_count":result.len(),
         "time_mapping":"render to authored boundaries, right-continuous across collapsed gaps",
         "interpolation":"linear Hz between authored anchors within each voiced region; no interpolation across UV",
         "voicing_policy":"intersect this validity mask with selected native phoneme/model UV before DSP",

@@ -325,9 +325,9 @@ fn float32_source_uses_original_float64_frame_input_precision() {
                 "OPE": [[0.0, 30.0]], "GWL": [[0.0, 80.0]]}}]}));
         for track in tracks {
             let promoted = expression::apply(&source, SampleDtype::Float64, rate,
-                &cells, &track, 94, None).unwrap();
+                &cells, &track, 94, None, None).unwrap();
             let from_float32 = expression::apply(&source, SampleDtype::Float32, rate,
-                &cells, &track, 94, None).unwrap();
+                &cells, &track, 94, None, None).unwrap();
             assert_eq!(promoted.report["enabled"], true);
             assert_eq!(from_float32.dtype, SampleDtype::Float64);
             assert_eq!(promoted.active, from_float32.active);

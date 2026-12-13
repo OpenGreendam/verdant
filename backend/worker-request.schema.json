@@ -886,6 +886,10 @@
           "minimum": 0,
           "maximum": 2147483647
         },
+        "score_clock_origin_seconds": {
+          "type": "number", "minimum": -100000000, "maximum": 100000000,
+          "description": "Negotiated score-clock-v1 absolute phrase start, including negative pre-roll; absence retains legacy raw PCM."
+        },
         "voice_music": {
           "$ref": "#/$defs/voiceMusic"
         },

@@ -181,6 +181,10 @@ pub fn render(request:&Value,config:&Config)->Result<()> {
     let route = request["route"].as_str().unwrap();
     ensure!(payload["kind"] == "native_score", "rendering requires a native_score payload");
     voice_music(payload, route)?;
+    if let Some(origin) = payload.get("score_clock_origin_seconds") {
+        ensure!(route=="verdant-voice" && origin.as_f64().is_some_and(|v|v.is_finite()&&v.abs()<1e8),
+            "score_clock_origin_seconds requires an admitted verdant-voice physical clock");
+    }
     if route == "verdant-voice" {
         let package = runtime::admitted_voice_package(config)?;
         for key in ["vocal_tract", "model_dynamics", "consonant_dynamics"] {

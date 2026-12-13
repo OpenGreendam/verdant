@@ -527,6 +527,29 @@ fn realtime_sidechains(project:&Project,bindings:&NativeBindings)->Vec<verdant_a
 fn retime_phrase_pcm(audio:&VerifiedAudio,start_seconds:f64,sample_rate:u32)->Result<(Arc<[f32]>,verdant_backend::post::TimeMap),String>{
     use verdant_backend::post::TimeMap;
     let map=audio.time_map.as_ref().ok_or("phoneme-timed audio requires the verified render-to-score time map")?;
+    if let Some(clock)=&map.pcm_clock {
+        if (clock.origin_seconds-start_seconds).abs()>1e-9{return Err("physical PCM origin differs from phrase placement".into());}
+        let end=*map.authored_seconds.last().ok_or("physical PCM endpoint missing")?;
+        clock.validate(end,audio.sample_rate,audio.samples.len())?;
+        let boundaries=map.authored_seconds.iter().map(|&t|clock.frame(t,sample_rate))
+            .collect::<Result<Vec<_>,_>>()?;
+        let count=*boundaries.last().ok_or("physical PCM endpoint missing")?;
+        if count==0{return Err("physical PCM is shorter than one output frame".into());}
+        let output_map=TimeMap::new(boundaries.iter().map(|&n|n as f64/sample_rate as f64).collect(),
+            map.authored_seconds.clone())?;
+        if audio.sample_rate==sample_rate{return Ok((audio.samples.clone(),output_map));}
+        // Ordinary whole-phrase rate conversion only. Absolute rounding can
+        // differ from rounded local duration by a sample; never time-stretch.
+        let mut pcm=verdant_audio::resample(&audio.samples,audio.sample_rate,sample_rate);
+        if pcm.len().abs_diff(count)>((sample_rate as usize).div_ceil(audio.sample_rate as usize)+1){
+            return Err("physical PCM rate conversion length mismatch".into());
+        }
+        pcm.resize(count,0.);
+        for &[a,b] in &clock.rest_intervals{
+            pcm[clock.frame(a,sample_rate)?..clock.frame(b,sample_rate)?].fill(0.);
+        }
+        return Ok((pcm.into(),output_map));
+    }
     let map=TimeMap::new(map.render_seconds.clone(),map.authored_seconds.clone())?;
     let origin=signed_sample_at(start_seconds,sample_rate)?;
     let source_boundaries=map.render_seconds.iter().map(|&time|{
@@ -581,7 +604,7 @@ pub fn prepare_phrase_pcm(
     phoneme_timing: Option<&PhonemeTimingTrace>,
     sample_rate: u32,
 ) -> Result<Arc<[f32]>, String> {
-    if phoneme_timing.is_some() {
+    if phoneme_timing.is_some() || audio.time_map.as_ref().is_some_and(|m|m.pcm_clock.is_some()) {
         let (pcm,map)=retime_phrase_pcm(audio,start_seconds,sample_rate)?;
         if let Some(mut gain)=verdant_backend::post::dyn_envelope_for_phrase(notes,tempo,start_seconds,sample_rate,pcm.len(),Some(&map),phoneme_timing)? {
             for (gain,sample) in gain.iter_mut().zip(pcm.iter()){*gain*=sample;}

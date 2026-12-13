@@ -143,6 +143,8 @@ pub struct Phrase {
     /// Absolute timeline position of the phrase's first sample.
     pub start_seconds: f64,
     pub seconds: f64,
+    #[serde(skip)]
+    pub physical_score_clock: bool,
     /// Immutable phrase body shared with the scheduler and wire requests.
     pub score: Arc<NativeScore>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1036,6 +1038,8 @@ fn plan_with_voice_policy(project: &Project, track_id: &TrackId, requested: Opti
             end_tick: last.end_tick(),
             start_seconds: start_s,
             seconds: phrase_seconds,
+            physical_score_clock: route == Route::VerdantVoice
+                && caps.other.get("physical_score_clock").and_then(serde_json::Value::as_str) == Some("score-clock-v1"),
             score: Arc::new(NativeScore {
                 title: format!("Verdant {} phrase {}", track.name, out.phrases.len() + 1), segments, original_hierarchy: None,
                 synthesis: project.render_preferences.synthesis.as_ref().filter(|_| legacy_processors).map(|settings| crate::wire::NativeSynthesis {
@@ -1110,6 +1114,8 @@ pub fn payload_for(phrase: &Phrase, route: Route, native_seed: u32) -> Payload {
         kind: "native_score",
         score: Some(phrase.score.clone()),
         native_seed: Some(native_seed),
+        score_clock_origin_seconds: (route == Route::VerdantVoice && phrase.physical_score_clock)
+            .then_some(phrase.start_seconds),
         voice_music: if route == Route::VerdantVoice { phrase.voice_music.clone() } else { None },
         wideband: phrase.wideband.clone(),
         vocal_tract: phrase.vocal_tract.clone(),
