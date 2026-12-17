@@ -63,10 +63,10 @@ foreach ($case in @('durable_cache_roundtrips_and_reports_corruption','real_rust
     if (($backendTests -join "`n") -notmatch ("test " + $case + ' \.\.\. ok')) { throw "Native test was not executed: $case" }
 }
 Run cargo @('build','--offline','--locked','--release','-p','verdant-app','-p','verdant-cli','-p','verdant-worker','-p','verdant-plughost','-p','verdant-voice','-p','verdant-release')
-$tests = & cargo test --offline --locked --release -p verdant-cli windows_path_tests 2>&1
+$tests = & cargo test --offline --locked --release -p verdant-cli --tests 2>&1
 $testExit = $LASTEXITCODE
-$tests | Set-Content "$root/windows-path-tests.log"
-if ($testExit -ne 0 -or ($tests -join "`n") -notmatch 'publishes_a_new_job_with_its_execution_lease_held \.\.\. ok') { throw 'Native Windows tests failed' }
+$tests | Set-Content "$root/windows-cli-tests.log"
+if ($testExit -ne 0 -or ($tests -join "`n") -notmatch '(?m)^running [1-9][0-9]* tests$') { throw 'Native Windows CLI tests failed' }
 $binaries = "$env:RUNNER_TEMP/binaries"
 New-Item -ItemType Directory $binaries | Out-Null
 $binaryHashes = @{}
@@ -76,7 +76,7 @@ foreach ($program in @('verdant','verdant-cli','verdant-gui','verdant-worker','v
 }
 $compiler = Capture rustc @('-vV')
 if ($compiler -notmatch '(?m)^host: x86_64-pc-windows-msvc\s*$') { throw 'Expected native x64 Windows MSVC' }
-Json-Receipt 'windows-build.json' @{commit=$ExpectedCommit; target='windows-x86_64'; binaries=$binaryHashes; windows_path_tests=$testExit; backend_tests=$backendExit; release=true; worker_sha256=(Hash $env:VERDANT_WORKER_BINARY); cargo_lock_sha256=(Hash 'Cargo.lock'); actions_run_id=$env:GITHUB_RUN_ID; actions_job=$env:GITHUB_JOB; runner=$env:RUNNER_NAME; image_version=$env:ImageVersion; rustc=$compiler}
+Json-Receipt 'windows-build.json' @{commit=$ExpectedCommit; target='windows-x86_64'; binaries=$binaryHashes; cli_tests=$testExit; backend_tests=$backendExit; release=true; worker_sha256=(Hash $env:VERDANT_WORKER_BINARY); cargo_lock_sha256=(Hash 'Cargo.lock'); actions_run_id=$env:GITHUB_RUN_ID; actions_job=$env:GITHUB_JOB; runner=$env:RUNNER_NAME; image_version=$env:ImageVersion; rustc=$compiler}
 $release = "$binaries/verdant-release.exe"
 $wheel = "$env:RUNNER_TEMP/onnxruntime.whl"
 $runtime = (Capture $release @('runtime-inputs','--target','windows-x86_64')) | ConvertFrom-Json
