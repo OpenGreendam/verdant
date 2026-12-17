@@ -12,7 +12,7 @@
   ],
   "policy_sha256": "0e94c67260a22a56ff2f38d41abadb60767ea8dccc81ad7737319b5b54bc9a15",
   "bank_sha256": "e2415c3917dd102861ce8043b0c0daf497b18a0903f7255f314baf72cb73bbc1",
-  "linux_wav_sha256": "f5a591e46c3f7716fc121aebbea8e33c1f06065c74ca85d61d9eefa00c3b0970",
+  "linux_wav_sha256": "4352928d03f51cfc32eb60680158786745cc122dc44984b437371702942cc340",
   "files": {
     "inputs/linux-singing.verp": "5bcd4b9df3223faaaa570c7410a30ce2caa72b637a82d05fb80862ab0f165c4c",
     "inputs/ort/LICENSE": "2f07c72751aed99790b8a4869cf2311df85a860b22ded05fa22803587a48922c",
