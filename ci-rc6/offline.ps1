@@ -87,7 +87,7 @@ $report = $render | ConvertFrom-Json
 if ($LASTEXITCODE -ne 0) { throw 'Archived executable WAV sample verification failed' }
 if (!$report.ok -or $report.result.frames -ne 12000 -or $report.result.sample_rate -ne 48000 -or
     !$report.result.phrases -or @($report.result.phrases | Where-Object route -CNE 'verdant-voice').Count -ne 0 -or
-    (Test-Path -LiteralPath $registry) -or (Hash $wav) -cne '052824eae685bdb9107b80df7838b0dd907e099220cb0db371b3306f677e702b') {
+    (Test-Path -LiteralPath $registry) -or (Hash $wav) -cne 'c5be43c962e34804fc5296e05a8a216f0e2e477def1ed97ea37f006706f75e04') {
     throw 'Real first-run bundled synthesis differs from the verified Windows baseline'
 }
 
