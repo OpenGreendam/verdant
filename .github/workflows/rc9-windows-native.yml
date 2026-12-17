@@ -1,6 +1,13 @@
 name: Windows native RC9 package
-run-name: RC9 Windows ${{ inputs.commit }}
+run-name: RC9 Windows ${{ inputs.commit || github.sha }}
 on:
+  push:
+    branches: [ci/rc9-packaging-prep]
+    paths:
+      - .github/workflows/rc9-windows-native.yml
+      - ci-rc6/**
+      - ci-rc6-linux/source.sha
+      - ci-rc6-linux/source.tree
   workflow_dispatch:
     inputs:
       commit:
@@ -30,15 +37,39 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.commit }}
-          path: source
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
           ref: ${{ github.sha }}
           path: helpers
-          sparse-checkout: ci-rc6
+          sparse-checkout: |
+            ci-rc6
+            ci-rc6-linux
           persist-credentials: false
+      - name: Resolve merged source
+        id: source
+        shell: pwsh
+        run: |
+          $commit = '${{ inputs.commit }}'
+          $tree = '${{ inputs.tree }}'
+          if ([string]::IsNullOrWhiteSpace($commit)) {
+            $commit = (Get-Content -Raw helpers/ci-rc6-linux/source.sha).Trim()
+            $tree = (Get-Content -Raw helpers/ci-rc6-linux/source.tree).Trim()
+          }
+          if ($commit -notmatch '^[0-9a-f]{40}$' -or $tree -notmatch '^[0-9a-f]{40}$') { throw 'Invalid source pin' }
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          "tree=$tree" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.source.outputs.commit }}
+          path: source
+          persist-credentials: false
+      - name: Record source identity
+        shell: pwsh
+        run: |
+          $commit = '${{ steps.source.outputs.commit }}'
+          $tree = '${{ steps.source.outputs.tree }}'
+          $epoch = (git -C source show -s --format=%ct HEAD).Trim()
+          "RELEASE_COMMIT=$commit" >> $env:GITHUB_ENV
+          "RELEASE_TREE=$tree" >> $env:GITHUB_ENV
+          "RELEASE_EPOCH=$epoch" >> $env:GITHUB_ENV
       - name: Download official preceding release
         env:
           GH_TOKEN: ${{ github.token }}
