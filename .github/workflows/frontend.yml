@@ -74,6 +74,10 @@ jobs:
           version: ${{ steps.compiler-pin.outputs.pnpm }}
       - name: Install the pinned compiler dependency closure
         run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts --filter "@proto.ui/compiler..."
+      - name: Build built compiler runtime dependencies (dist)
+        # --ignore-scripts skips package lifecycle builds; pinned compilers whose
+        # producer imports @proto.ui/core/value-equality need its built dist files.
+        run: pnpm --dir .ci/proto-ui-upstream --filter "@proto.ui/core..." run build
       - name: Recompile every unit with the pinned compiler and compare with the retained Rust
         working-directory: frontend
         env:
