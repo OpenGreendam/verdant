@@ -1,7 +1,11 @@
 //! Native GPUI Action control (button, toggle, switch, checkbox, radio, tab,
 //! combobox, menu item) behind the Proto-UI 0.4 typed seam.
 
-use std::{cell::RefCell, collections::VecDeque, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    rc::Rc,
+};
 
 use gpui::{
     AccessibleAction, AnyWindowHandle, App, AppContext as _, Bounds, ClickEvent, Context, Div,
@@ -275,6 +279,18 @@ impl PendingNativeAction {
     }
 }
 
+struct NativeCallbackDepthGuard(Rc<Cell<usize>>);
+impl Drop for NativeCallbackDepthGuard {
+    fn drop(&mut self) {
+        self.0.set(self.0.get().saturating_sub(1));
+    }
+}
+
+fn enter_native_callback(depth: &Rc<Cell<usize>>) -> NativeCallbackDepthGuard {
+    depth.set(depth.get() + 1);
+    NativeCallbackDepthGuard(Rc::clone(depth))
+}
+
 fn dispatch_native_action(
     state: &Entity<ActionState>,
     task: PendingNativeAction,
@@ -282,6 +298,7 @@ fn dispatch_native_action(
     proto: &Entity<VerdantActionControl>,
     window: &mut Window,
     cx: &mut App,
+    sync_pointer_click: bool,
 ) {
     match outcome {
         proto_ui_gpui_support::ActionOutcome::Committed => {
@@ -289,6 +306,25 @@ fn dispatch_native_action(
             state.update(cx, |state, _| {
                 state.native_signal_deliveries.push_back(None);
             });
+            let depth = state.read(cx).native_delivery_depth.clone();
+            let _guard = enter_native_callback(&depth);
+            task.deliver_in_window(proto, None, window, cx)
+        }
+        proto_ui_gpui_support::ActionOutcome::Queued if sync_pointer_click
+            && state.read(cx).native_delivery_depth.get() == 0 =>
+        {
+            // 新 Compiler / 支持库契约下，无 signal 的 pointerDown/pointerUp 提交也会调用
+            // publication.mark 将 publishing 置 true 直到本轮 defer 冲刷；同一原生鼠标点击
+            // 序列中的 activate 因此返回 Queued（并非嵌套在宿主回调中的因果重入，后者由
+            // native_delivery_depth > 0 排除）。原生鼠标点击必须在当前 on_click 冒泡栈内
+            // 执行宿主回调以保留同步 stop_propagation 语义；生成的 activate 仍会在组件
+            // publication 队列中按序提交，此处放入空占位吸收其随后到达的 signal，确保回调
+            // 恰好分发一次。
+            state.update(cx, |state, _| {
+                state.native_signal_deliveries.push_back(None);
+            });
+            let depth = state.read(cx).native_delivery_depth.clone();
+            let _guard = enter_native_callback(&depth);
             task.deliver_in_window(proto, None, window, cx)
         }
         proto_ui_gpui_support::ActionOutcome::Queued => {
@@ -340,6 +376,7 @@ fn dispatch_keyboard_activation(
         proto,
         window,
         cx,
+        false,
     );
 }
 
@@ -349,6 +386,7 @@ pub(crate) struct ActionState {
     proto: Entity<VerdantActionControl>,
     authority: RefCell<UiAuthority>,
     native_signal_deliveries: VecDeque<Option<PendingNativeAction>>,
+    native_delivery_depth: Rc<Cell<usize>>,
     _signal_subscription: Subscription,
 }
 
@@ -367,6 +405,7 @@ impl ActionState {
             proto: proto.clone(),
             authority: RefCell::new(UiAuthority::default()),
             native_signal_deliveries: VecDeque::new(),
+            native_delivery_depth: Rc::new(Cell::new(0)),
             _signal_subscription: subscription,
         };
         state
@@ -389,6 +428,7 @@ impl ActionState {
             VerdantActionControlSignal::contextMenu(event) => Some(event.selected),
             _ => None,
         };
+        let _guard = enter_native_callback(&self.native_delivery_depth);
         task.deliver(proto, selected, cx);
     }
 }
@@ -663,6 +703,7 @@ fn dispatch_assistive_activation(
         proto,
         window,
         cx,
+        false,
     );
 }
 
@@ -942,6 +983,7 @@ impl RenderOnce for Action {
                         &proto_c,
                         window,
                         cx,
+                        true,
                     );
                 });
             }
@@ -980,6 +1022,7 @@ impl RenderOnce for Action {
                         &proto_ctx,
                         window,
                         cx,
+                        false,
                     );
                     cx.stop_propagation();
                 });
@@ -1018,6 +1061,7 @@ impl RenderOnce for Action {
                         &proto_k,
                         window,
                         cx,
+                        false,
                     );
                     window.prevent_default();
                     cx.stop_propagation();
@@ -1072,6 +1116,7 @@ impl RenderOnce for Action {
                         &proto_k,
                         window,
                         cx,
+                        false,
                     );
                     window.prevent_default();
                     cx.stop_propagation();
@@ -1106,6 +1151,7 @@ impl RenderOnce for Action {
                                 &proto_k,
                                 window,
                                 cx,
+                                false,
                             );
                             window.prevent_default();
                             cx.stop_propagation();

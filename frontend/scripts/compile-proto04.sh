@@ -53,15 +53,13 @@ require_node_24() {
 # A detached checkout states its commit in .git/HEAD; refuse a wrong revision
 # instead of silently writing Rust from an unpinned compiler.
 require_pinned_checkout() {
-  if [[ -f "$PROTO_UI_DIR/.git/HEAD" && -f "$PROTO_DIR/compiler.pin.json" ]]; then
+  if [[ -e "$PROTO_UI_DIR/.git" && -f "$PROTO_DIR/compiler.pin.json" ]]; then
     local checkout_head pinned_revision
-    checkout_head="$(<"$PROTO_UI_DIR/.git/HEAD")"
-    if [[ "$checkout_head" =~ ^[0-9a-f]{40}$ ]]; then
-      pinned_revision="$("$NODE_BIN" -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).upstream.revision)' "$PROTO_DIR/compiler.pin.json")"
-      if [[ "$checkout_head" != "$pinned_revision" ]]; then
-        echo "error: PROTO_UI_DIR is at $checkout_head but proto-ui-04/compiler.pin.json pins $pinned_revision" >&2
-        exit 66
-      fi
+    checkout_head="$(git -C "$PROTO_UI_DIR" rev-parse HEAD)"
+    pinned_revision="$("$NODE_BIN" -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).upstream.revision)' "$PROTO_DIR/compiler.pin.json")"
+    if [[ "$checkout_head" != "$pinned_revision" ]]; then
+      echo "error: PROTO_UI_DIR is at $checkout_head but proto-ui-04/compiler.pin.json pins $pinned_revision" >&2
+      exit 66
     fi
   fi
 }

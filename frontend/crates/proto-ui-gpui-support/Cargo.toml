@@ -13,3 +13,4 @@ gpui-blanket-into-element = []
 
 [dependencies]
 gpui = { workspace = true }
+svgtypes = "0.16.1"

@@ -1,7 +1,7 @@
 # Proto-UI 0.4 控件迁移范围（`verdant-app/src/ui/` 的 12 个控件模块）
 
 状态：范围评估（2026-12-09）。
-Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Proto-UI` @ `98184f2a4a3f3e70cb9d101313a1fbcfe9458c5d`，Node 24.22.3，pnpm 10.32.1，target `gpui`。
+当前 Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Proto-UI` @ `b72c3c1e9d48d56573f145823ea9f64cfe0aa834`，Node 24.22.3，pnpm 10.32.1，target `gpui`（2026-12-22 pin 由 `98184f2a4a3f3e70cb9d101313a1fbcfe9458c5d` 升至该提交；下文 §3–§7 的 GPUI lowering 矩阵与接入范围实测记录的是 `98184f2` / `2ed345a8` 时的历史范围评估，未把旧探针结论改写成新 pin 的复测结果）。
 对照文档：`docs/PROTO-UI-04-MIGRATION-SEAM.md` §2.3（`8d7039de` 时的 GPUI lowering 矩阵）与 §3（DAW 缺口）。
 
 ## 1. 结论
@@ -21,7 +21,7 @@ Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Pr
     frontend/scripts/compile-proto04.sh <源.proto.ts> <输出.rs> <Name>
   ```
 
-  脚本在 `PROTO_UI_DIR` / 内置 generator 路径执行时会拒绝 Node < 24（退出码 65）；只有在 `PROTO_UI_DIR` 是 detached-HEAD checkout（`.git/HEAD` 为 40 位 SHA）且存在 `compiler.pin.json` 时才比对 pin，普通 clone / worktree 会跳过该比对；pin 不一致退出 66。这两个守卫由 PR #38 与 `--all` 批量模式合并后的脚本提供；`2ed688c` 上的脚本已被 PR #37 改写为 `--all` 批量模式，没有这两个守卫。
+  脚本在 `PROTO_UI_DIR` / 内置 generator 路径执行时会拒绝 Node < 24（退出码 65）；当 `PROTO_UI_DIR/.git` 存在（目录或 worktree 文件均可）且存在 `compiler.pin.json` 时，用 `git -C "$PROTO_UI_DIR" rev-parse HEAD` 解析实际 HEAD 并与 pin 比对（detached、分支、worktree 均覆盖），pin 不一致在写文件前退出 66（2026-12-22 修复，原先仅查 `.git/HEAD` 导致 worktree 与分支 checkout 跳过比对）。这两个守卫由 PR #38 与 `--all` 批量模式合并后的脚本提供；`2ed688c` 上的脚本已被 PR #37 改写为 `--all` 批量模式，没有这两个守卫。
 - 判定依据是退出码与诊断：0 = 生成；CLI 中 1 = 源无效或其他编译错误（混合诊断含 `source-invalid` 时优先返回 1），2 = unavailable compilation（适用于纯 `compiler-missing` / `backend-missing` / `extern-unbound`，或不含 `source-invalid` 的混合诊断），64 = 无效调用。`compile-proto04.sh` 的内置 generator 分支目前把 `unavailable` 统一 `exit 1`，不能直接套用 CLI 的退出码 2。
 - 探针包括上游 `packages/compiler/test/fixtures/authoring-*` 的固定用例，以及针对 GPUI target 的最小自定义原型（每个能力一个）。
 - 探针是最小用例，不是穷举：没有测到的组合记为「未验证」，不写成「支持」。

@@ -1,1260 +1,891 @@
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2093-2127.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData0 {
-    ///Proto "extend" at "proto-ui-04/src/collection-control.proto.ts":2110-2125.
-    pub extend: ::core::primitive::bool,
-    ///Proto "index" at "proto-ui-04/src/collection-control.proto.ts":2095-2109.
-    pub index: ::core::primitive::f64,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_0(
-    left: &VerdantCollectionControlData0,
-    right: &VerdantCollectionControlData0,
-) -> ::core::primitive::bool {
-    (left.extend) != (right.extend)
-        || ((left.index).to_bits() != (right.index).to_bits())
-            && !((left.index).is_nan() && (right.index).is_nan())
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2277-2313.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData1 {
-    ///Proto "index" at "proto-ui-04/src/collection-control.proto.ts":2279-2293.
-    pub index: ::core::primitive::f64,
-    ///Proto "selected" at "proto-ui-04/src/collection-control.proto.ts":2294-2311.
-    pub selected: ::core::primitive::bool,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_1(
-    left: &VerdantCollectionControlData1,
-    right: &VerdantCollectionControlData1,
-) -> ::core::primitive::bool {
-    ((left.index).to_bits() != (right.index).to_bits())
-        && !((left.index).is_nan() && (right.index).is_nan())
-        || (left.selected) != (right.selected)
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2386-2438.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData2 {
-    ///Proto "cursor" at "proto-ui-04/src/collection-control.proto.ts":2422-2436.
-    pub cursor: ::core::primitive::f64,
-    ///Proto "hasIndex" at "proto-ui-04/src/collection-control.proto.ts":2388-2406.
-    pub hasIndex: ::core::primitive::bool,
-    ///Proto "index" at "proto-ui-04/src/collection-control.proto.ts":2407-2421.
-    pub index: ::core::primitive::f64,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_2(
-    left: &VerdantCollectionControlData2,
-    right: &VerdantCollectionControlData2,
-) -> ::core::primitive::bool {
-    ((left.cursor).to_bits() != (right.cursor).to_bits())
-        && !((left.cursor).is_nan() && (right.cursor).is_nan())
-        || (left.hasIndex) != (right.hasIndex)
-        || ((left.index).to_bits() != (right.index).to_bits())
-            && !((left.index).is_nan() && (right.index).is_nan())
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2511-2547.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData3 {
-    ///Proto "index" at "proto-ui-04/src/collection-control.proto.ts":2513-2527.
-    pub index: ::core::primitive::f64,
-    ///Proto "keyboard" at "proto-ui-04/src/collection-control.proto.ts":2528-2545.
-    pub keyboard: ::core::primitive::bool,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_3(
-    left: &VerdantCollectionControlData3,
-    right: &VerdantCollectionControlData3,
-) -> ::core::primitive::bool {
-    ((left.index).to_bits() != (right.index).to_bits())
-        && !((left.index).is_nan() && (right.index).is_nan())
-        || (left.keyboard) != (right.keyboard)
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2628-2677.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData4 {
-    ///Proto "command" at "proto-ui-04/src/collection-control.proto.ts":2659-2675.
-    pub command: ::core::primitive::bool,
-    ///Proto "key" at "proto-ui-04/src/collection-control.proto.ts":2630-2642.
-    pub key: ::std::string::String,
-    ///Proto "shift" at "proto-ui-04/src/collection-control.proto.ts":2643-2658.
-    pub shift: ::core::primitive::bool,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_4(
-    left: &VerdantCollectionControlData4,
-    right: &VerdantCollectionControlData4,
-) -> ::core::primitive::bool {
-    (left.command) != (right.command) || (left.key) != (right.key)
-        || (left.shift) != (right.shift)
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2748-2769.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData5 {
-    ///Proto "authority" at "proto-ui-04/src/collection-control.proto.ts":2750-2767.
-    pub authority: ::std::string::String,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_5(
-    left: &VerdantCollectionControlData5,
-    right: &VerdantCollectionControlData5,
-) -> ::core::primitive::bool {
-    (left.authority) != (right.authority)
-}
-///Proto "record" at "proto-ui-04/src/collection-control.proto.ts":2820-2837.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantCollectionControlData6 {
-    ///Proto "index" at "proto-ui-04/src/collection-control.proto.ts":2822-2835.
-    pub index: ::core::primitive::f64,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_6(
-    left: &VerdantCollectionControlData6,
-    right: &VerdantCollectionControlData6,
-) -> ::core::primitive::bool {
-    ((left.index).to_bits() != (right.index).to_bits())
-        && !((left.index).is_nan() && (right.index).is_nan())
-}
-#[derive(Clone, Debug)]
-#[allow(non_snake_case, non_camel_case_types)]
-pub struct VerdantCollectionControlProps {
-    ///Proto "mode" at "proto-ui-04/src/collection-control.proto.ts":190-234.
-    pub mode: ::std::string::String,
-    ///Proto "orientation" at "proto-ui-04/src/collection-control.proto.ts":242-294.
-    pub orientation: ::std::string::String,
-    ///Proto "label" at "proto-ui-04/src/collection-control.proto.ts":302-340.
-    pub label: ::std::string::String,
-    ///Proto "propCursor" at "proto-ui-04/src/collection-control.proto.ts":348-390.
-    pub propCursor: ::core::primitive::f64,
-    ///Proto "count" at "proto-ui-04/src/collection-control.proto.ts":398-435.
-    pub count: ::core::primitive::f64,
-    ///Proto "disabled" at "proto-ui-04/src/collection-control.proto.ts":443-488.
-    pub disabled: ::core::primitive::bool,
-    ///Proto "hasExpanded" at "proto-ui-04/src/collection-control.proto.ts":496-544.
-    pub hasExpanded: ::core::primitive::bool,
-    ///Proto "expandedIndex" at "proto-ui-04/src/collection-control.proto.ts":552-597.
-    pub expandedIndex: ::core::primitive::f64,
-    ///Proto "authority" at "proto-ui-04/src/collection-control.proto.ts":605-647.
-    pub authority: ::std::string::String,
-}
-#[allow(non_snake_case)]
-impl VerdantCollectionControlProps {
-    pub fn new() -> Self {
-        Self {
-            mode: ::std::string::String::from("listbox"),
-            orientation: ::std::string::String::from("vertical"),
-            label: ::std::string::String::from(""),
-            propCursor: ::core::primitive::f64::from_bits(0x0000000000000000_u64),
-            count: ::core::primitive::f64::from_bits(0x0000000000000000_u64),
-            disabled: false,
-            hasExpanded: false,
-            expandedIndex: ::core::primitive::f64::from_bits(0x0000000000000000_u64),
-            authority: ::std::string::String::from(""),
-        }
+#[allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    unused_parens,
+    dead_code,
+    unreachable_code,
+    unreachable_patterns
+)]
+mod __pui_generated {
+    use ::gpui as g;
+    use ::proto_ui_gpui_support::{self as p, ActionOutcome};
+
+    type Cx<'a, T> = g::Context<'a, T>;
+    type Str = g::SharedString;
+    type Sty = g::StyleRefinement;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData0 {
+        pub extend: bool,
+        pub index: f64,
     }
-}
-impl ::core::default::Default for VerdantCollectionControlProps {
-    fn default() -> Self {
-        Self::new()
+
+    fn __pui_changed_0(
+        l: &VerdantCollectionControlData0,
+        r: &VerdantCollectionControlData0,
+    ) -> bool {
+        l.extend != r.extend || p::diff_f64(l.index, r.index)
     }
-}
-#[derive(Clone, Debug)]
-#[allow(non_snake_case, non_camel_case_types)]
-pub struct VerdantCollectionControlProjection {
-    mode: ::std::string::String,
-    orientation: ::std::string::String,
-    label: ::std::string::String,
-    count: ::core::primitive::f64,
-    disabled: ::core::primitive::bool,
-    cursor: ::core::primitive::f64,
-    focused: ::core::primitive::bool,
-    hasExpanded: ::core::primitive::bool,
-    expandedIndex: ::core::primitive::f64,
-    lastRevealed: ::core::primitive::f64,
-    authority: ::std::string::String,
-    isMenu: ::core::primitive::bool,
-    isTable: ::core::primitive::bool,
-    isHorizontal: ::core::primitive::bool,
-    isEmpty: ::core::primitive::bool,
-}
-#[allow(non_snake_case)]
-impl VerdantCollectionControlProjection {
-    ///Proto "mode" at "proto-ui-04/src/collection-control.proto.ts":1344-1380.
-    pub fn mode(&self) -> &::core::primitive::str {
-        self.mode.as_str()
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData1 {
+        pub index: f64,
+        pub selected: bool,
     }
-    ///Proto "orientation" at "proto-ui-04/src/collection-control.proto.ts":1386-1436.
-    pub fn orientation(&self) -> &::core::primitive::str {
-        self.orientation.as_str()
+
+    fn __pui_changed_1(
+        l: &VerdantCollectionControlData1,
+        r: &VerdantCollectionControlData1,
+    ) -> bool {
+        p::diff_f64(l.index, r.index) || l.selected != r.selected
     }
-    ///Proto "label" at "proto-ui-04/src/collection-control.proto.ts":1442-1480.
-    pub fn label(&self) -> &::core::primitive::str {
-        self.label.as_str()
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData2 {
+        pub cursor: f64,
+        pub hasIndex: bool,
+        pub index: f64,
     }
-    ///Proto "count" at "proto-ui-04/src/collection-control.proto.ts":1486-1524.
-    pub fn count(&self) -> ::core::primitive::f64 {
-        self.count
+
+    fn __pui_changed_2(
+        l: &VerdantCollectionControlData2,
+        r: &VerdantCollectionControlData2,
+    ) -> bool {
+        p::diff_f64(l.cursor, r.cursor) || l.hasIndex != r.hasIndex || p::diff_f64(l.index, r.index)
     }
-    ///Proto "disabled" at "proto-ui-04/src/collection-control.proto.ts":1530-1574.
-    pub fn disabled(&self) -> ::core::primitive::bool {
-        self.disabled
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData3 {
+        pub index: f64,
+        pub keyboard: bool,
     }
-    ///Proto "cursor" at "proto-ui-04/src/collection-control.proto.ts":1580-1614.
-    pub fn cursor(&self) -> ::core::primitive::f64 {
-        self.cursor
+
+    fn __pui_changed_3(
+        l: &VerdantCollectionControlData3,
+        r: &VerdantCollectionControlData3,
+    ) -> bool {
+        p::diff_f64(l.index, r.index) || l.keyboard != r.keyboard
     }
-    ///Proto "focused" at "proto-ui-04/src/collection-control.proto.ts":1620-1656.
-    pub fn focused(&self) -> ::core::primitive::bool {
-        self.focused
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData4 {
+        pub command: bool,
+        pub key: String,
+        pub shift: bool,
     }
-    ///Proto "hasExpanded" at "proto-ui-04/src/collection-control.proto.ts":1662-1712.
-    pub fn hasExpanded(&self) -> ::core::primitive::bool {
-        self.hasExpanded
+
+    fn __pui_changed_4(
+        l: &VerdantCollectionControlData4,
+        r: &VerdantCollectionControlData4,
+    ) -> bool {
+        l.command != r.command || l.key != r.key || l.shift != r.shift
     }
-    ///Proto "expandedIndex" at "proto-ui-04/src/collection-control.proto.ts":1718-1772.
-    pub fn expandedIndex(&self) -> ::core::primitive::f64 {
-        self.expandedIndex
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData5 {
+        pub authority: String,
     }
-    ///Proto "lastRevealed" at "proto-ui-04/src/collection-control.proto.ts":1778-1824.
-    pub fn lastRevealed(&self) -> ::core::primitive::f64 {
-        self.lastRevealed
+
+    fn __pui_changed_5(
+        l: &VerdantCollectionControlData5,
+        r: &VerdantCollectionControlData5,
+    ) -> bool {
+        l.authority != r.authority
     }
-    ///Proto "authority" at "proto-ui-04/src/collection-control.proto.ts":1830-1876.
-    pub fn authority(&self) -> &::core::primitive::str {
-        self.authority.as_str()
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantCollectionControlData6 {
+        pub index: f64,
     }
-    ///Proto "isMenu" at "proto-ui-04/src/collection-control.proto.ts":1882-1916.
-    pub fn isMenu(&self) -> ::core::primitive::bool {
-        self.isMenu
+
+    fn __pui_changed_6(
+        l: &VerdantCollectionControlData6,
+        r: &VerdantCollectionControlData6,
+    ) -> bool {
+        p::diff_f64(l.index, r.index)
     }
-    ///Proto "isTable" at "proto-ui-04/src/collection-control.proto.ts":1922-1958.
-    pub fn isTable(&self) -> ::core::primitive::bool {
-        self.isTable
+
+    #[derive(Clone, Debug)]
+    pub struct VerdantCollectionControlProps {
+        pub mode: String,
+        pub orientation: String,
+        pub label: String,
+        pub propCursor: f64,
+        pub count: f64,
+        pub disabled: bool,
+        pub hasExpanded: bool,
+        pub expandedIndex: f64,
+        pub authority: String,
     }
-    ///Proto "isHorizontal" at "proto-ui-04/src/collection-control.proto.ts":1964-2010.
-    pub fn isHorizontal(&self) -> ::core::primitive::bool {
-        self.isHorizontal
-    }
-    ///Proto "isEmpty" at "proto-ui-04/src/collection-control.proto.ts":2016-2052.
-    pub fn isEmpty(&self) -> ::core::primitive::bool {
-        self.isEmpty
-    }
-}
-///Proto "VerdantCollectionControl" at "proto-ui-04/src/collection-control.proto.ts":76-6522. Authored prototype "verdant-collection-control".
-#[allow(non_camel_case_types)]
-pub struct VerdantCollectionControl {
-    props: VerdantCollectionControlProps,
-    appearance: ::core::option::Option<
-        ::std::boxed::Box<
-            dyn ::core::ops::Fn(
-                &VerdantCollectionControlProjection,
-                &mut ::gpui::StyleRefinement,
-            ),
-        >,
-    >,
-    field_0: ::core::primitive::f64,
-    field_1: ::core::primitive::bool,
-    field_2: ::core::primitive::f64,
-    publication: ::proto_ui_gpui_support::PublicationQueue<
-        VerdantCollectionControlCommand,
-    >,
-}
-#[derive(Clone, Debug)]
-#[allow(non_camel_case_types)]
-pub enum VerdantCollectionControlSignal {
-    ///Proto "selected" at "proto-ui-04/src/collection-control.proto.ts":2076-2140.
-    selected(VerdantCollectionControlData0),
-    ///Proto "activated" at "proto-ui-04/src/collection-control.proto.ts":2164-2229.
-    activated(VerdantCollectionControlData0),
-    ///Proto "selectionChanged" at "proto-ui-04/src/collection-control.proto.ts":2260-2346.
-    selectionChanged(VerdantCollectionControlData1),
-    ///Proto "expanded" at "proto-ui-04/src/collection-control.proto.ts":2369-2463.
-    expanded(VerdantCollectionControlData2),
-    ///Proto "contextRequested" at "proto-ui-04/src/collection-control.proto.ts":2494-2580.
-    contextRequested(VerdantCollectionControlData3),
-    ///Proto "commandRequested" at "proto-ui-04/src/collection-control.proto.ts":2611-2710.
-    commandRequested(VerdantCollectionControlData4),
-    ///Proto "closed" at "proto-ui-04/src/collection-control.proto.ts":2731-2780.
-    closed(VerdantCollectionControlData5),
-    ///Proto "revealed" at "proto-ui-04/src/collection-control.proto.ts":2803-2850.
-    revealed(VerdantCollectionControlData6),
-}
-impl ::gpui::EventEmitter<VerdantCollectionControlSignal> for VerdantCollectionControl {}
-impl ::gpui::EventEmitter<::proto_ui_gpui_support::SegmentFailure>
-for VerdantCollectionControl {}
-#[allow(non_camel_case_types)]
-pub struct VerdantCollectionControlActions<'a, 'app> {
-    owner: &'a mut VerdantCollectionControl,
-    cx: &'a mut ::gpui::Context<'app, VerdantCollectionControl>,
-}
-#[allow(non_snake_case)]
-impl VerdantCollectionControlActions<'_, '_> {
-    ///Proto "syncCursor" at "proto-ui-04/src/collection-control.proto.ts":2876-2963.
-    pub fn syncCursor(
-        &mut self,
-        index: ::core::primitive::f64,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index,),
-            |view, cx, (argument_0,)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action18(argument_0),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "reconcile" at "proto-ui-04/src/collection-control.proto.ts":2988-3079.
-    pub fn reconcile(&mut self) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (),
-            |view, cx, ()| {
-                view.__pui_submit(VerdantCollectionControlCommand::Action19(), cx)
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "setFocused" at "proto-ui-04/src/collection-control.proto.ts":3105-3206.
-    pub fn setFocused(
-        &mut self,
-        nextFocused: ::core::primitive::bool,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (nextFocused,),
-            |view, cx, (argument_0,)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action20(argument_0),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "select" at "proto-ui-04/src/collection-control.proto.ts":3228-3689.
-    pub fn select(
-        &mut self,
-        index: ::core::primitive::f64,
-        extend: ::core::primitive::bool,
-        authority: ::std::string::String,
-        withReveal: ::core::primitive::bool,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index, extend, authority, withReveal),
-            |view, cx, (argument_0, argument_1, argument_2, argument_3)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action21(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                            argument_3,
-                        ),
-                        cx,
-                    )
-            },
-            |failure, cx| cx.emit(failure),
-        )
-    }
-    ///Proto "choose" at "proto-ui-04/src/collection-control.proto.ts":3711-4082.
-    pub fn choose(
-        &mut self,
-        index: ::core::primitive::f64,
-        extend: ::core::primitive::bool,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index, extend, authority),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action22(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |failure, cx| cx.emit(failure),
-        )
-    }
-    ///Proto "activate" at "proto-ui-04/src/collection-control.proto.ts":4106-4400.
-    pub fn activate(
-        &mut self,
-        index: ::core::primitive::f64,
-        extend: ::core::primitive::bool,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index, extend, authority),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action23(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "chooseSelection" at "proto-ui-04/src/collection-control.proto.ts":4431-4789.
-    pub fn chooseSelection(
-        &mut self,
-        index: ::core::primitive::f64,
-        isSelected: ::core::primitive::bool,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index, isSelected, authority),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action24(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "expand" at "proto-ui-04/src/collection-control.proto.ts":4811-5083.
-    pub fn expand(
-        &mut self,
-        hasIndex: ::core::primitive::bool,
-        index: ::core::primitive::f64,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (hasIndex, index, authority),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action25(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "dismiss" at "proto-ui-04/src/collection-control.proto.ts":5106-5288.
-    pub fn dismiss(
-        &mut self,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (authority,),
-            |view, cx, (argument_0,)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action26(argument_0),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "contextAt" at "proto-ui-04/src/collection-control.proto.ts":5313-5619.
-    pub fn contextAt(
-        &mut self,
-        index: ::core::primitive::f64,
-        keyboard: ::core::primitive::bool,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (index, keyboard, authority),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action27(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "command" at "proto-ui-04/src/collection-control.proto.ts":5642-5928.
-    pub fn command(
-        &mut self,
-        key: ::std::string::String,
-        shift: ::core::primitive::bool,
-        isCommand: ::core::primitive::bool,
-        authority: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (key, shift, isCommand, authority),
-            |view, cx, (argument_0, argument_1, argument_2, argument_3)| {
-                view
-                    .__pui_submit(
-                        VerdantCollectionControlCommand::Action28(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                            argument_3,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-}
-#[allow(non_camel_case_types)]
-enum VerdantCollectionControlCommand {
-    Props(VerdantCollectionControlProps),
-    Action18(::core::primitive::f64),
-    Action19(),
-    Action20(::core::primitive::bool),
-    Action21(
-        ::core::primitive::f64,
-        ::core::primitive::bool,
-        ::std::string::String,
-        ::core::primitive::bool,
-    ),
-    Action22(::core::primitive::f64, ::core::primitive::bool, ::std::string::String),
-    Action23(::core::primitive::f64, ::core::primitive::bool, ::std::string::String),
-    Action24(::core::primitive::f64, ::core::primitive::bool, ::std::string::String),
-    Action25(::core::primitive::bool, ::core::primitive::f64, ::std::string::String),
-    Action26(::std::string::String),
-    Action27(::core::primitive::f64, ::core::primitive::bool, ::std::string::String),
-    Action28(
-        ::std::string::String,
-        ::core::primitive::bool,
-        ::core::primitive::bool,
-        ::std::string::String,
-    ),
-}
-#[allow(non_snake_case)]
-impl VerdantCollectionControl {
-    ///Proto "select" at "proto-ui-04/src/collection-control.proto.ts":3228-3689.
-    #[allow(unused_variables)]
-    fn __pui_f21_b0(
-        argument_0: ::core::primitive::f64,
-        argument_1: ::core::primitive::bool,
-        argument_2: &::core::primitive::str,
-        argument_3: ::core::primitive::bool,
-        input_p5: &::core::primitive::bool,
-        input_p8: &::std::string::String,
-        input_p4: &::core::primitive::f64,
-        pending_0: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::f64,
-        >,
-        pending_1: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::bool,
-        >,
-        pending_2: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::f64,
-        >,
-        signals: &mut ::std::vec::Vec<VerdantCollectionControlSignal>,
-    ) -> ::core::result::Result<(), ::proto_ui_gpui_support::SegmentFailure> {
-        let local_4: ::core::primitive::bool;
-        if *input_p5 {
-            local_4 = true;
-        } else {
-            local_4 = !(((input_p8).as_str()) == (argument_2));
-        }
-        if local_4 {
-            return ::core::result::Result::Ok(());
-        }
-        if (*input_p4) == (::core::primitive::f64::from_bits(0x0000000000000000_u64)) {
-            return ::core::result::Result::Ok(());
-        }
-        {
-            let next = argument_0;
-            pending_0.write(next);
-        }
-        signals
-            .push(
-                VerdantCollectionControlSignal::selected(VerdantCollectionControlData0 {
-                    index: argument_0,
-                    extend: argument_1,
-                }),
-            );
-        if argument_3 {
-            {
-                let next = argument_0;
-                pending_2.write(next);
+
+    impl VerdantCollectionControlProps {
+        pub fn new() -> Self {
+            Self {
+                mode: String::from("listbox"),
+                orientation: String::from("vertical"),
+                label: String::from(""),
+                propCursor: 0.0,
+                count: 0.0,
+                disabled: false,
+                hasExpanded: false,
+                expandedIndex: 0.0,
+                authority: String::from(""),
             }
-            signals
-                .push(
-                    VerdantCollectionControlSignal::revealed(VerdantCollectionControlData6 {
-                        index: argument_0,
-                    }),
-                );
-            ::core::result::Result::Ok(())
-        } else {
-            ::core::result::Result::Ok(())
         }
     }
-    ///Proto "choose" at "proto-ui-04/src/collection-control.proto.ts":3711-4082.
-    #[allow(unused_variables)]
-    fn __pui_f22_b0(
-        argument_0: ::core::primitive::f64,
-        argument_1: ::core::primitive::bool,
-        argument_2: &::core::primitive::str,
-        input_p5: &::core::primitive::bool,
-        input_p8: &::std::string::String,
-        input_p4: &::core::primitive::f64,
-        pending_0: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::f64,
-        >,
-        pending_1: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::bool,
-        >,
-        pending_2: &mut ::proto_ui_gpui_support::PendingWrite<
-            '_,
-            ::core::primitive::f64,
-        >,
-        signals: &mut ::std::vec::Vec<VerdantCollectionControlSignal>,
-    ) -> ::core::result::Result<(), ::proto_ui_gpui_support::SegmentFailure> {
-        let local_3: ::core::primitive::bool;
-        if *input_p5 {
-            local_3 = true;
-        } else {
-            local_3 = !(((input_p8).as_str()) == (argument_2));
-        }
-        if local_3 {
-            return ::core::result::Result::Ok(());
-        }
-        if (*input_p4) == (::core::primitive::f64::from_bits(0x0000000000000000_u64)) {
-            return ::core::result::Result::Ok(());
-        }
-        {
-            let next = argument_0;
-            pending_0.write(next);
-        }
-        signals
-            .push(
-                VerdantCollectionControlSignal::selected(VerdantCollectionControlData0 {
-                    index: argument_0,
-                    extend: argument_1,
-                }),
-            );
-        signals
-            .push(
-                VerdantCollectionControlSignal::activated(VerdantCollectionControlData0 {
-                    index: argument_0,
-                    extend: argument_1,
-                }),
-            );
-        ::core::result::Result::Ok(())
-    }
-    pub fn new(props: VerdantCollectionControlProps) -> Self {
-        let field_0 = *&props.propCursor;
-        let field_1 = false;
-        let field_2 = ::core::primitive::f64::from_bits(0xbff0000000000000_u64);
-        Self {
-            props,
-            appearance: ::core::option::Option::None,
-            field_0,
-            field_1,
-            field_2,
-            publication: ::core::default::Default::default(),
+
+    impl Default for VerdantCollectionControlProps {
+        fn default() -> Self {
+            Self::new()
         }
     }
-    pub fn with_appearance(
-        mut self,
-        style: impl ::core::ops::Fn(
-            &VerdantCollectionControlProjection,
-            &mut ::gpui::StyleRefinement,
-        ) + 'static,
-    ) -> Self {
-        self.appearance = ::core::option::Option::Some(::std::boxed::Box::new(style));
-        self
+
+    #[derive(Clone, Debug)]
+    pub struct VerdantCollectionControlProjection {
+        mode: String,
+        orientation: String,
+        label: String,
+        count: f64,
+        disabled: bool,
+        cursor: f64,
+        focused: bool,
+        hasExpanded: bool,
+        expandedIndex: f64,
+        lastRevealed: f64,
+        authority: String,
+        isMenu: bool,
+        isTable: bool,
+        isHorizontal: bool,
+        isEmpty: bool,
     }
-    pub fn projection(&self) -> VerdantCollectionControlProjection {
-        VerdantCollectionControlProjection {
-            mode: ::std::string::String::from((&self.props.mode).as_str()),
-            orientation: ::std::string::String::from((&self.props.orientation).as_str()),
-            label: ::std::string::String::from((&self.props.label).as_str()),
-            count: *&self.props.count,
-            disabled: *&self.props.disabled,
-            cursor: *&self.field_0,
-            focused: *&self.field_1,
-            hasExpanded: *&self.props.hasExpanded,
-            expandedIndex: *&self.props.expandedIndex,
-            lastRevealed: *&self.field_2,
-            authority: ::std::string::String::from((&self.props.authority).as_str()),
-            isMenu: ((&self.props.mode).as_str()) == ("menu"),
-            isTable: ((&self.props.mode).as_str()) == ("table"),
-            isHorizontal: ((&self.props.orientation).as_str()) == ("horizontal"),
-            isEmpty: (*&self.props.count)
-                == (::core::primitive::f64::from_bits(0x0000000000000000_u64)),
+
+    impl VerdantCollectionControlProjection {
+        pub fn mode(&self) -> &str {
+            self.mode.as_str()
+        }
+
+        pub fn orientation(&self) -> &str {
+            self.orientation.as_str()
+        }
+
+        pub fn label(&self) -> &str {
+            self.label.as_str()
+        }
+
+        pub fn count(&self) -> f64 {
+            self.count
+        }
+
+        pub fn disabled(&self) -> bool {
+            self.disabled
+        }
+
+        pub fn cursor(&self) -> f64 {
+            self.cursor
+        }
+
+        pub fn focused(&self) -> bool {
+            self.focused
+        }
+
+        pub fn hasExpanded(&self) -> bool {
+            self.hasExpanded
+        }
+
+        pub fn expandedIndex(&self) -> f64 {
+            self.expandedIndex
+        }
+
+        pub fn lastRevealed(&self) -> f64 {
+            self.lastRevealed
+        }
+
+        pub fn authority(&self) -> &str {
+            self.authority.as_str()
+        }
+
+        pub fn isMenu(&self) -> bool {
+            self.isMenu
+        }
+
+        pub fn isTable(&self) -> bool {
+            self.isTable
+        }
+
+        pub fn isHorizontal(&self) -> bool {
+            self.isHorizontal
+        }
+
+        pub fn isEmpty(&self) -> bool {
+            self.isEmpty
         }
     }
-    pub fn set_props(
-        &mut self,
+
+    #[derive(Clone, Debug)]
+    pub enum VerdantCollectionControlSignal {
+        selected(VerdantCollectionControlData0),
+        activated(VerdantCollectionControlData0),
+        selectionChanged(VerdantCollectionControlData1),
+        expanded(VerdantCollectionControlData2),
+        contextRequested(VerdantCollectionControlData3),
+        commandRequested(VerdantCollectionControlData4),
+        closed(VerdantCollectionControlData5),
+        revealed(VerdantCollectionControlData6),
+    }
+
+    impl g::EventEmitter<VerdantCollectionControlSignal> for VerdantCollectionControl {}
+
+    pub struct VerdantCollectionControl {
         props: VerdantCollectionControlProps,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        self.__pui_submit(VerdantCollectionControlCommand::Props(props), cx)
+        appearance: Option<Box<dyn Fn(&VerdantCollectionControlProjection, &mut Sty)>>,
+        field_0: f64,
+        field_1: bool,
+        field_2: f64,
+        publication: p::PublicationQueue<VerdantCollectionControlCommand>,
     }
-    fn __pui_props(
-        &mut self,
-        props: VerdantCollectionControlProps,
-        cx: &mut ::gpui::Context<Self>,
-    ) {
-        let changed = (self.props.mode) != (props.mode)
-            || (self.props.orientation) != (props.orientation)
-            || (self.props.label) != (props.label)
-            || ((self.props.count).to_bits() != (props.count).to_bits())
-                && !((self.props.count).is_nan() && (props.count).is_nan())
-            || (self.props.disabled) != (props.disabled)
-            || (self.props.hasExpanded) != (props.hasExpanded)
-            || ((self.props.expandedIndex).to_bits() != (props.expandedIndex).to_bits())
-                && !((self.props.expandedIndex).is_nan()
-                    && (props.expandedIndex).is_nan())
-            || (self.props.authority) != (props.authority);
-        self.props = props;
-        if changed {
-            cx.notify();
-            self.publication.after_effects(cx, Self::__pui_resume);
+
+    pub struct VerdantCollectionControlActions<'a, 'app> {
+        owner: &'a mut VerdantCollectionControl,
+        cx: &'a mut Cx<'app, VerdantCollectionControl>,
+    }
+
+    impl VerdantCollectionControlActions<'_, '_> {
+        pub fn syncCursor(&mut self, arg_0: f64) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantCollectionControlCommand::Action18(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn reconcile(&mut self) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantCollectionControlCommand::Action19, __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn setFocused(&mut self, arg_0: bool) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantCollectionControlCommand::Action20(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn select(
+            &mut self,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+            arg_3: bool,
+        ) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action21(arg_0, arg_1, arg_2, arg_3),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn choose(&mut self, arg_0: f64, arg_1: bool, arg_2: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action22(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn activate(&mut self, arg_0: f64, arg_1: bool, arg_2: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action23(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn chooseSelection(&mut self, arg_0: f64, arg_1: bool, arg_2: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action24(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn expand(&mut self, arg_0: bool, arg_1: f64, arg_2: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action25(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn dismiss(&mut self, arg_0: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantCollectionControlCommand::Action26(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn contextAt(&mut self, arg_0: f64, arg_1: bool, arg_2: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action27(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn command(
+            &mut self,
+            arg_0: String,
+            arg_1: bool,
+            arg_2: bool,
+            arg_3: String,
+        ) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantCollectionControlCommand::Action28(arg_0, arg_1, arg_2, arg_3),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
         }
     }
-    pub fn actions<'a, 'app>(
-        &'a mut self,
-        cx: &'a mut ::gpui::Context<'app, Self>,
-    ) -> VerdantCollectionControlActions<'a, 'app> {
-        VerdantCollectionControlActions {
-            owner: self,
-            cx,
-        }
+
+    enum VerdantCollectionControlCommand {
+        Props(VerdantCollectionControlProps),
+        Action18(f64),
+        Action19,
+        Action20(bool),
+        Action21(f64, bool, String, bool),
+        Action22(f64, bool, String),
+        Action23(f64, bool, String),
+        Action24(f64, bool, String),
+        Action25(bool, f64, String),
+        Action26(String),
+        Action27(f64, bool, String),
+        Action28(String, bool, bool, String),
     }
-    fn __pui_submit(
-        &mut self,
-        command: VerdantCollectionControlCommand,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        match self.publication.admit(command) {
-            ::core::option::Option::Some(command) => self.__pui_run(command, cx),
-            ::core::option::Option::None => {
-                ::proto_ui_gpui_support::ActionOutcome::Queued
+
+    impl VerdantCollectionControl {
+        pub fn new(props: VerdantCollectionControlProps) -> Self {
+            let field_0 = props.propCursor;
+            let field_1 = false;
+            let field_2 = -1.0;
+            Self {
+                props,
+                appearance: None,
+                field_0,
+                field_1,
+                field_2,
+                publication: p::PublicationQueue::new(),
             }
         }
-    }
-    fn __pui_resume(&mut self, cx: &mut ::gpui::Context<Self>) {
-        self.publication.resume();
-        while let ::core::option::Option::Some(command) = self.publication.next_ready() {
-            if let ::proto_ui_gpui_support::ActionOutcome::Failed(failure) = self
-                .__pui_run(command, cx)
-            {
-                cx.emit(failure);
-                self.publication.after_effects(cx, Self::__pui_resume);
+
+        pub fn with_appearance(
+            mut self,
+            s: impl Fn(&VerdantCollectionControlProjection, &mut Sty) + 'static,
+        ) -> Self {
+            self.appearance = Some(Box::new(s));
+            self
+        }
+
+        pub fn projection(&self) -> VerdantCollectionControlProjection {
+            VerdantCollectionControlProjection {
+                mode: String::from(self.props.mode.as_str()),
+                orientation: String::from(self.props.orientation.as_str()),
+                label: String::from(self.props.label.as_str()),
+                count: self.props.count,
+                disabled: self.props.disabled,
+                cursor: self.field_0,
+                focused: self.field_1,
+                hasExpanded: self.props.hasExpanded,
+                expandedIndex: self.props.expandedIndex,
+                lastRevealed: self.field_2,
+                authority: String::from(self.props.authority.as_str()),
+                isMenu: Self::__pui_fn_3(self.props.mode.as_str()),
+                isTable: Self::__pui_fn_4(self.props.mode.as_str()),
+                isHorizontal: Self::__pui_fn_5(self.props.orientation.as_str()),
+                isEmpty: Self::__pui_fn_6(self.props.count),
             }
         }
-    }
-    fn __pui_run(
-        &mut self,
-        command: VerdantCollectionControlCommand,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        match command {
-            VerdantCollectionControlCommand::Props(props) => {
-                self.__pui_props(props, cx);
-                ::proto_ui_gpui_support::ActionOutcome::Committed
+
+        pub fn set_props(
+            &mut self,
+            props: VerdantCollectionControlProps,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            self.__pui_submit(VerdantCollectionControlCommand::Props(props), cx)
+        }
+
+        pub fn actions<'a, 'app>(
+            &'a mut self,
+            cx: &'a mut Cx<'app, Self>,
+        ) -> VerdantCollectionControlActions<'a, 'app> {
+            VerdantCollectionControlActions { owner: self, cx }
+        }
+
+        fn __pui_submit(
+            &mut self,
+            cmd: VerdantCollectionControlCommand,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            if self.publication.publishing {
+                self.publication.q.push_back(cmd);
+                return ActionOutcome::Queued;
             }
-            VerdantCollectionControlCommand::Action18(argument_0) => {
-                let mut changed = false;
-                {
-                    let next = argument_0;
-                    changed
-                        |= ((self.field_0).to_bits() != (next).to_bits())
-                            && !((self.field_0).is_nan() && (next).is_nan());
-                    self.field_0 = next;
-                }
-                {
+            self.__pui_run(cmd, cx)
+        }
+
+        fn __pui_resume(&mut self, cx: &mut Cx<Self>) {
+            self.publication.publishing = false;
+            while !self.publication.publishing {
+                let Some(cmd) = self.publication.q.pop_front() else {
+                    break;
+                };
+                self.__pui_run(cmd, cx);
+            }
+        }
+
+        fn __pui_run(
+            &mut self,
+            cmd: VerdantCollectionControlCommand,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            match cmd {
+                VerdantCollectionControlCommand::Props(props) => {
+                    let changed = self.props.mode != props.mode
+                        || self.props.orientation != props.orientation
+                        || self.props.label != props.label
+                        || p::diff_f64(self.props.count, props.count)
+                        || self.props.disabled != props.disabled
+                        || self.props.hasExpanded != props.hasExpanded
+                        || p::diff_f64(self.props.expandedIndex, props.expandedIndex)
+                        || self.props.authority != props.authority;
+                    self.props = props;
                     if changed {
+                        p::begin_delivery(cx);
                         cx.notify();
+                        self.publication.mark(cx, true, Self::__pui_resume);
                     }
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
+                    ActionOutcome::Committed
                 }
-            }
-            VerdantCollectionControlCommand::Action19() => {
-                let mut changed = false;
-                {
-                    let next = *&self.props.propCursor;
-                    changed
-                        |= ((self.field_0).to_bits() != (next).to_bits())
-                            && !((self.field_0).is_nan() && (next).is_nan());
-                    self.field_0 = next;
+                VerdantCollectionControlCommand::Action18(arg_0) => self.__pui_action_18(cx, arg_0),
+                VerdantCollectionControlCommand::Action19 => self.__pui_action_19(cx),
+                VerdantCollectionControlCommand::Action20(arg_0) => self.__pui_action_20(cx, arg_0),
+                VerdantCollectionControlCommand::Action21(arg_0, arg_1, arg_2, arg_3) => {
+                    self.__pui_action_21(cx, arg_0, arg_1, arg_2, arg_3)
                 }
-                {
-                    if changed {
-                        cx.notify();
-                    }
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
+                VerdantCollectionControlCommand::Action22(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_22(cx, arg_0, arg_1, arg_2)
                 }
-            }
-            VerdantCollectionControlCommand::Action20(argument_0) => {
-                let mut changed = false;
-                {
-                    let next = argument_0;
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
+                VerdantCollectionControlCommand::Action23(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_23(cx, arg_0, arg_1, arg_2)
                 }
-                {
-                    if changed {
-                        cx.notify();
-                    }
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
+                VerdantCollectionControlCommand::Action24(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_24(cx, arg_0, arg_1, arg_2)
                 }
-            }
-            VerdantCollectionControlCommand::Action21(
-                argument_0,
-                argument_1,
-                argument_2,
-                argument_3,
-            ) => {
-                let mut pending_0 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_0,
-                );
-                let mut pending_1 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_1,
-                );
-                let mut pending_2 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_2,
-                );
-                let mut signals = ::std::vec::Vec::new();
-                if let ::core::result::Result::Err(failure) = Self::__pui_f21_b0(
-                    argument_0,
-                    argument_1,
-                    (argument_2).as_str(),
-                    argument_3,
-                    &self.props.disabled,
-                    &self.props.authority,
-                    &self.props.count,
-                    &mut pending_0,
-                    &mut pending_1,
-                    &mut pending_2,
-                    &mut signals,
-                ) {
-                    return ::proto_ui_gpui_support::ActionOutcome::Failed(failure);
+                VerdantCollectionControlCommand::Action25(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_25(cx, arg_0, arg_1, arg_2)
                 }
-                let mut changed = false;
-                if let ::core::option::Option::Some(next) = pending_0.finish() {
-                    changed
-                        |= ((self.field_0).to_bits() != (next).to_bits())
-                            && !((self.field_0).is_nan() && (next).is_nan());
-                    self.field_0 = next;
+                VerdantCollectionControlCommand::Action26(arg_0) => self.__pui_action_26(cx, arg_0),
+                VerdantCollectionControlCommand::Action27(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_27(cx, arg_0, arg_1, arg_2)
                 }
-                if let ::core::option::Option::Some(next) = pending_1.finish() {
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
-                }
-                if let ::core::option::Option::Some(next) = pending_2.finish() {
-                    changed
-                        |= ((self.field_2).to_bits() != (next).to_bits())
-                            && !((self.field_2).is_nan() && (next).is_nan());
-                    self.field_2 = next;
-                }
-                if changed || !signals.is_empty() {
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            if changed {
-                                cx.notify();
-                            }
-                            for signal in signals {
-                                cx.emit(signal);
-                            }
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                }
-                ::proto_ui_gpui_support::ActionOutcome::Committed
-            }
-            VerdantCollectionControlCommand::Action22(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let mut pending_0 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_0,
-                );
-                let mut pending_1 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_1,
-                );
-                let mut pending_2 = ::proto_ui_gpui_support::PendingWrite::new(
-                    &self.field_2,
-                );
-                let mut signals = ::std::vec::Vec::new();
-                if let ::core::result::Result::Err(failure) = Self::__pui_f22_b0(
-                    argument_0,
-                    argument_1,
-                    (argument_2).as_str(),
-                    &self.props.disabled,
-                    &self.props.authority,
-                    &self.props.count,
-                    &mut pending_0,
-                    &mut pending_1,
-                    &mut pending_2,
-                    &mut signals,
-                ) {
-                    return ::proto_ui_gpui_support::ActionOutcome::Failed(failure);
-                }
-                let mut changed = false;
-                if let ::core::option::Option::Some(next) = pending_0.finish() {
-                    changed
-                        |= ((self.field_0).to_bits() != (next).to_bits())
-                            && !((self.field_0).is_nan() && (next).is_nan());
-                    self.field_0 = next;
-                }
-                if let ::core::option::Option::Some(next) = pending_1.finish() {
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
-                }
-                if let ::core::option::Option::Some(next) = pending_2.finish() {
-                    changed
-                        |= ((self.field_2).to_bits() != (next).to_bits())
-                            && !((self.field_2).is_nan() && (next).is_nan());
-                    self.field_2 = next;
-                }
-                if changed || !signals.is_empty() {
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            if changed {
-                                cx.notify();
-                            }
-                            for signal in signals {
-                                cx.emit(signal);
-                            }
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                }
-                ::proto_ui_gpui_support::ActionOutcome::Committed
-            }
-            VerdantCollectionControlCommand::Action23(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let local_3: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_3 = true;
-                } else {
-                    local_3 = !(((&self.props.authority).as_str())
-                        == ((argument_2).as_str()));
-                }
-                if local_3 {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                if (*&self.props.count)
-                    == (::core::primitive::f64::from_bits(0x0000000000000000_u64))
-                {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::activated(VerdantCollectionControlData0 {
-                        index: argument_0,
-                        extend: argument_1,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantCollectionControlCommand::Action24(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let mut changed = false;
-                let local_3: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_3 = true;
-                } else {
-                    local_3 = !(((&self.props.authority).as_str())
-                        == ((argument_2).as_str()));
-                }
-                if local_3 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                if (*&self.props.count)
-                    == (::core::primitive::f64::from_bits(0x0000000000000000_u64))
-                {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                {
-                    let next = argument_0;
-                    changed
-                        |= ((self.field_0).to_bits() != (next).to_bits())
-                            && !((self.field_0).is_nan() && (next).is_nan());
-                    self.field_0 = next;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::selectionChanged(VerdantCollectionControlData1 {
-                        index: argument_0,
-                        selected: argument_1,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            if changed {
-                                cx.notify();
-                            }
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantCollectionControlCommand::Action25(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let local_3: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_3 = true;
-                } else {
-                    local_3 = !(((&self.props.authority).as_str())
-                        == ((argument_2).as_str()));
-                }
-                if local_3 {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::expanded(VerdantCollectionControlData2 {
-                        hasIndex: argument_0,
-                        index: argument_1,
-                        cursor: *&self.field_0,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantCollectionControlCommand::Action26(argument_0) => {
-                let local_1: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_1 = true;
-                } else {
-                    local_1 = !(((&self.props.authority).as_str())
-                        == ((argument_0).as_str()));
-                }
-                if local_1 {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::closed(VerdantCollectionControlData5 {
-                        authority: ::std::string::String::from((argument_0).as_str()),
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantCollectionControlCommand::Action27(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let local_3: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_3 = true;
-                } else {
-                    local_3 = !(((&self.props.authority).as_str())
-                        == ((argument_2).as_str()));
-                }
-                if local_3 {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                if (*&self.props.count)
-                    == (::core::primitive::f64::from_bits(0x0000000000000000_u64))
-                {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::contextRequested(VerdantCollectionControlData3 {
-                        index: argument_0,
-                        keyboard: argument_1,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantCollectionControlCommand::Action28(
-                argument_0,
-                argument_1,
-                argument_2,
-                argument_3,
-            ) => {
-                let local_4: ::core::primitive::bool;
-                if *&self.props.disabled {
-                    local_4 = true;
-                } else {
-                    local_4 = !(((&self.props.authority).as_str())
-                        == ((argument_3).as_str()));
-                }
-                if local_4 {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantCollectionControlSignal::commandRequested(VerdantCollectionControlData4 {
-                        key: ::std::string::String::from((argument_0).as_str()),
-                        shift: argument_1,
-                        command: argument_2,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
+                VerdantCollectionControlCommand::Action28(arg_0, arg_1, arg_2, arg_3) => {
+                    self.__pui_action_28(cx, arg_0, arg_1, arg_2, arg_3)
                 }
             }
         }
-    }
-}
-impl ::gpui::Render for VerdantCollectionControl {
-    #[allow(unused_variables, unused_mut, unused_imports)]
-    fn render(
-        &mut self,
-        _window: &mut ::gpui::Window,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> impl ::gpui::IntoElement {
-        use ::gpui::{
-            ParentElement as _, Styled as _, InteractiveElement as _,
-            StatefulInteractiveElement as _,
-        };
-        //Proto "text region" at "proto-ui-04/src/collection-control.proto.ts":6486-6511.
-        let text_1 = ::gpui::SharedString::from(
-            ::std::string::String::from((&self.props.label).as_str()),
-        );
-        {
-            //Proto "div" at "proto-ui-04/src/collection-control.proto.ts":6462-6513.
-            let mut node = ::gpui::div();
-            if let ::core::option::Option::Some(appearance) = &self.appearance {
-                appearance(&self.projection(), node.style());
+
+        fn __pui_action_18(&mut self, cx: &mut Cx<Self>, arg_0: f64) -> ActionOutcome {
+            let __prev_0 = self.field_0;
+            self.field_0 = arg_0;
+            if p::diff_f64(__prev_0, self.field_0) {
+                p::begin_delivery(cx);
+                cx.notify();
+                self.publication.mark(cx, true, Self::__pui_resume);
             }
-            node = node
-                .child(
-                    ::gpui::Text::new(
-                        ("VerdantCollectionControl/1", cx.entity_id()).into(),
-                        text_1,
-                    ),
-                );
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_19(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+            let __prev_0 = self.field_0;
+            self.field_0 = self.props.propCursor;
+            if p::diff_f64(__prev_0, self.field_0) {
+                p::begin_delivery(cx);
+                cx.notify();
+                self.publication.mark(cx, true, Self::__pui_resume);
+            }
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_20(&mut self, cx: &mut Cx<Self>, arg_0: bool) -> ActionOutcome {
+            let __prev_1 = self.field_1;
+            self.field_1 = arg_0;
+            if __prev_1 != self.field_1 {
+                p::begin_delivery(cx);
+                cx.notify();
+                self.publication.mark(cx, true, Self::__pui_resume);
+            }
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_21(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+            arg_3: bool,
+        ) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut pending_2 = p::PendingWrite::new(&self.field_2);
+            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
+            let mut effect_2: Option<(VerdantCollectionControlData6,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if self.props.count == 0.0 {
+                return ActionOutcome::Committed;
+            }
+            pending_0.write(arg_0);
+            effect_1 = Some((VerdantCollectionControlData0 {
+                index: arg_0,
+                extend: arg_1,
+            },));
+            if arg_3 {
+                pending_2.write(arg_0);
+                effect_2 = Some((VerdantCollectionControlData6 { index: arg_0 },));
+            }
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= p::diff_f64(self.field_0, next);
+                self.field_0 = next;
+            }
+            if let Some(next) = pending_2.finish() {
+                changed |= p::diff_f64(self.field_2, next);
+                self.field_2 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_3) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::selected(prepared_3.0));
+            }
+            if let Some(prepared_4) = effect_2.take() {
+                cx.emit(VerdantCollectionControlSignal::revealed(prepared_4.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_22(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+        ) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
+            let mut effect_2: Option<(VerdantCollectionControlData0,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if self.props.count == 0.0 {
+                return ActionOutcome::Committed;
+            }
+            pending_0.write(arg_0);
+            effect_1 = Some((VerdantCollectionControlData0 {
+                index: arg_0,
+                extend: arg_1,
+            },));
+            effect_2 = Some((VerdantCollectionControlData0 {
+                index: arg_0,
+                extend: arg_1,
+            },));
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= p::diff_f64(self.field_0, next);
+                self.field_0 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_3) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::selected(prepared_3.0));
+            }
+            if let Some(prepared_4) = effect_2.take() {
+                cx.emit(VerdantCollectionControlSignal::activated(prepared_4.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_23(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+        ) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if self.props.count == 0.0 {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantCollectionControlData0 {
+                index: arg_0,
+                extend: arg_1,
+            },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::activated(prepared_2.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_24(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+        ) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut effect_1: Option<(VerdantCollectionControlData1,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if self.props.count == 0.0 {
+                return ActionOutcome::Committed;
+            }
+            pending_0.write(arg_0);
+            effect_1 = Some((VerdantCollectionControlData1 {
+                index: arg_0,
+                selected: arg_1,
+            },));
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= p::diff_f64(self.field_0, next);
+                self.field_0 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::selectionChanged(
+                    prepared_2.0,
+                ));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_25(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: bool,
+            arg_1: f64,
+            arg_2: String,
+        ) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantCollectionControlData2,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantCollectionControlData2 {
+                hasIndex: arg_0,
+                index: arg_1,
+                cursor: self.field_0,
+            },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::expanded(prepared_2.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_26(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantCollectionControlData5,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_0.as_str() {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantCollectionControlData5 { authority: arg_0 },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::closed(prepared_2.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_27(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: f64,
+            arg_1: bool,
+            arg_2: String,
+        ) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantCollectionControlData3,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if self.props.count == 0.0 {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantCollectionControlData3 {
+                index: arg_0,
+                keyboard: arg_1,
+            },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::contextRequested(
+                    prepared_2.0,
+                ));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_28(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: String,
+            arg_1: bool,
+            arg_2: bool,
+            arg_3: String,
+        ) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantCollectionControlData4,)> = None;
+            if self.props.disabled || self.props.authority.as_str() != arg_3.as_str() {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantCollectionControlData4 {
+                key: arg_0,
+                shift: arg_1,
+                command: arg_2,
+            },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantCollectionControlSignal::commandRequested(
+                    prepared_2.0,
+                ));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_fn_3(p0: &str) -> bool {
+            p0 == "menu"
+        }
+
+        fn __pui_fn_4(p0: &str) -> bool {
+            p0 == "table"
+        }
+
+        fn __pui_fn_5(p1: &str) -> bool {
+            p1 == "horizontal"
+        }
+
+        fn __pui_fn_6(p4: f64) -> bool {
+            p4 == 0.0
+        }
+    }
+
+    impl g::Render for VerdantCollectionControl {
+        fn render(&mut self, _window: &mut g::Window, cx: &mut Cx<Self>) -> impl g::IntoElement {
+            use g::InteractiveElement as _;
+            use g::IntoElement as _;
+            use g::ParentElement as _;
+            use g::StatefulInteractiveElement as _;
+            use g::Styled as _;
+            let text_1 = Str::from(self.props.label.as_str());
+            let mut node = g::div();
+            if let Some(a) = &self.appearance {
+                a(&self.projection(), node.style());
+            }
+            node = node.child(g::Text::new(
+                ("VerdantCollectionControl/1", cx.entity_id()).into(),
+                text_1,
+            ));
             node
         }
     }
 }
+
+pub use self::__pui_generated::*;
