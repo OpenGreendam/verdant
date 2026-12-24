@@ -139,6 +139,11 @@ impl<A> Default for PublicationQueue<A> {
 }
 
 impl<A> PublicationQueue<A> {
+    /// An empty queue with no delivery interval open.
+    pub const fn new() -> Self {
+        Self { publishing: false, q: VecDeque::new() }
+    }
+
     pub fn is_publishing(&self) -> bool { self.publishing }
 
     pub fn retire(&mut self) { self.q.clear(); }
