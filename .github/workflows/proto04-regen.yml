@@ -42,7 +42,7 @@ jobs:
         run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts --filter "@proto.ui/compiler..."
       - name: Build the pinned compiler's package dists
         working-directory: .ci/proto-ui-upstream
-        run: node scripts/build/public-packages.mjs
+        run: node scripts/build/public-packages.mjs --package @proto.ui/compiler
       - name: Regenerate every unit with the pinned compiler
         working-directory: frontend
         env:
