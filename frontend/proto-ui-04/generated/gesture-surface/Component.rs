@@ -1,1011 +1,785 @@
-///Proto "record" at "proto-ui-04/src/gesture-surface.proto.ts":2430-2519.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantGestureSurfaceData0 {
-    ///Proto "lease" at "proto-ui-04/src/gesture-surface.proto.ts":2465-2479.
-    pub lease: ::core::primitive::f64,
-    ///Proto "pointerKind" at "proto-ui-04/src/gesture-surface.proto.ts":2438-2458.
-    pub pointerKind: ::std::string::String,
-    ///Proto "x" at "proto-ui-04/src/gesture-surface.proto.ts":2486-2496.
-    pub x: ::core::primitive::f64,
-    ///Proto "y" at "proto-ui-04/src/gesture-surface.proto.ts":2503-2513.
-    pub y: ::core::primitive::f64,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_0(
-    left: &VerdantGestureSurfaceData0,
-    right: &VerdantGestureSurfaceData0,
-) -> ::core::primitive::bool {
-    ((left.lease).to_bits() != (right.lease).to_bits())
-        && !((left.lease).is_nan() && (right.lease).is_nan())
-        || (left.pointerKind) != (right.pointerKind)
-        || ((left.x).to_bits() != (right.x).to_bits())
-            && !((left.x).is_nan() && (right.x).is_nan())
-        || ((left.y).to_bits() != (right.y).to_bits())
-            && !((left.y).is_nan() && (right.y).is_nan())
-}
-///Proto "record" at "proto-ui-04/src/gesture-surface.proto.ts":2585-2623.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantGestureSurfaceData1 {
-    ///Proto "lease" at "proto-ui-04/src/gesture-surface.proto.ts":2608-2621.
-    pub lease: ::core::primitive::f64,
-    ///Proto "pointerKind" at "proto-ui-04/src/gesture-surface.proto.ts":2587-2607.
-    pub pointerKind: ::std::string::String,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_1(
-    left: &VerdantGestureSurfaceData1,
-    right: &VerdantGestureSurfaceData1,
-) -> ::core::primitive::bool {
-    ((left.lease).to_bits() != (right.lease).to_bits())
-        && !((left.lease).is_nan() && (right.lease).is_nan())
-        || (left.pointerKind) != (right.pointerKind)
-}
-///Proto "record" at "proto-ui-04/src/gesture-surface.proto.ts":2819-2852.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantGestureSurfaceData2 {
-    ///Proto "lease" at "proto-ui-04/src/gesture-surface.proto.ts":2821-2835.
-    pub lease: ::core::primitive::f64,
-    ///Proto "reason" at "proto-ui-04/src/gesture-surface.proto.ts":2836-2850.
-    pub reason: ::std::string::String,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_2(
-    left: &VerdantGestureSurfaceData2,
-    right: &VerdantGestureSurfaceData2,
-) -> ::core::primitive::bool {
-    ((left.lease).to_bits() != (right.lease).to_bits())
-        && !((left.lease).is_nan() && (right.lease).is_nan())
-        || (left.reason) != (right.reason)
-}
-///Proto "record" at "proto-ui-04/src/gesture-surface.proto.ts":2920-2939.
-#[allow(non_camel_case_types, non_snake_case)]
-#[derive(Clone, Debug, PartialEq)]
-pub struct VerdantGestureSurfaceData3 {
-    ///Proto "command" at "proto-ui-04/src/gesture-surface.proto.ts":2922-2937.
-    pub command: ::std::string::String,
-}
-#[allow(dead_code, unused_variables)]
-fn __pui_data_changed_3(
-    left: &VerdantGestureSurfaceData3,
-    right: &VerdantGestureSurfaceData3,
-) -> ::core::primitive::bool {
-    (left.command) != (right.command)
-}
-#[derive(Clone, Debug)]
-#[allow(non_snake_case, non_camel_case_types)]
-pub struct VerdantGestureSurfaceProps {
-    ///Proto "label" at "proto-ui-04/src/gesture-surface.proto.ts":187-225.
-    pub label: ::std::string::String,
-    ///Proto "commandMode" at "proto-ui-04/src/gesture-surface.proto.ts":233-277.
-    pub commandMode: ::std::string::String,
-    ///Proto "disabled" at "proto-ui-04/src/gesture-surface.proto.ts":285-330.
-    pub disabled: ::core::primitive::bool,
-    ///Proto "attached" at "proto-ui-04/src/gesture-surface.proto.ts":338-383.
-    pub attached: ::core::primitive::bool,
-    ///Proto "threshold" at "proto-ui-04/src/gesture-surface.proto.ts":391-432.
-    pub threshold: ::core::primitive::f64,
-    ///Proto "authority" at "proto-ui-04/src/gesture-surface.proto.ts":440-482.
-    pub authority: ::std::string::String,
-}
-#[allow(non_snake_case)]
-impl VerdantGestureSurfaceProps {
-    pub fn new() -> Self {
-        Self {
-            label: ::std::string::String::from(""),
-            commandMode: ::std::string::String::from(""),
-            disabled: false,
-            attached: false,
-            threshold: ::core::primitive::f64::from_bits(0x0000000000000000_u64),
-            authority: ::std::string::String::from(""),
+#[allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    unused_parens,
+    dead_code,
+    unreachable_code,
+    unreachable_patterns
+)]
+mod __pui_generated {
+    use ::gpui as g;
+    use ::proto_ui_gpui_support::{self as p, ActionOutcome};
+
+    type Cx<'a, T> = g::Context<'a, T>;
+    type Str = g::SharedString;
+    type Sty = g::StyleRefinement;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantGestureSurfaceData0 {
+        pub lease: f64,
+        pub pointerKind: String,
+        pub x: f64,
+        pub y: f64,
+    }
+
+    fn __pui_changed_0(l: &VerdantGestureSurfaceData0, r: &VerdantGestureSurfaceData0) -> bool {
+        p::diff_f64(l.lease, r.lease)
+            || l.pointerKind != r.pointerKind
+            || p::diff_f64(l.x, r.x)
+            || p::diff_f64(l.y, r.y)
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantGestureSurfaceData1 {
+        pub lease: f64,
+        pub pointerKind: String,
+    }
+
+    fn __pui_changed_1(l: &VerdantGestureSurfaceData1, r: &VerdantGestureSurfaceData1) -> bool {
+        p::diff_f64(l.lease, r.lease) || l.pointerKind != r.pointerKind
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantGestureSurfaceData2 {
+        pub lease: f64,
+        pub reason: String,
+    }
+
+    fn __pui_changed_2(l: &VerdantGestureSurfaceData2, r: &VerdantGestureSurfaceData2) -> bool {
+        p::diff_f64(l.lease, r.lease) || l.reason != r.reason
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VerdantGestureSurfaceData3 {
+        pub command: String,
+    }
+
+    fn __pui_changed_3(l: &VerdantGestureSurfaceData3, r: &VerdantGestureSurfaceData3) -> bool {
+        l.command != r.command
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct VerdantGestureSurfaceProps {
+        pub label: String,
+        pub commandMode: String,
+        pub disabled: bool,
+        pub attached: bool,
+        pub threshold: f64,
+        pub authority: String,
+    }
+
+    impl VerdantGestureSurfaceProps {
+        pub fn new() -> Self {
+            Self {
+                label: String::from(""),
+                commandMode: String::from(""),
+                disabled: false,
+                attached: false,
+                threshold: 0.0,
+                authority: String::from(""),
+            }
         }
     }
-}
-impl ::core::default::Default for VerdantGestureSurfaceProps {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-#[derive(Clone, Debug)]
-#[allow(non_snake_case, non_camel_case_types)]
-pub struct VerdantGestureSurfaceProjection {
-    label: ::std::string::String,
-    commandMode: ::std::string::String,
-    disabled: ::core::primitive::bool,
-    attached: ::core::primitive::bool,
-    threshold: ::core::primitive::f64,
-    authority: ::std::string::String,
-    phase: ::std::string::String,
-    pointerKind: ::std::string::String,
-    lease: ::core::primitive::f64,
-    operation: ::std::string::String,
-    axis: ::std::string::String,
-    originX: ::core::primitive::f64,
-    originY: ::core::primitive::f64,
-    freeTime: ::core::primitive::bool,
-    focused: ::core::primitive::bool,
-    active: ::core::primitive::bool,
-    dragging: ::core::primitive::bool,
-    canBegin: ::core::primitive::bool,
-}
-#[allow(non_snake_case)]
-impl VerdantGestureSurfaceProjection {
-    ///Proto "label" at "proto-ui-04/src/gesture-surface.proto.ts":1579-1617.
-    pub fn label(&self) -> &::core::primitive::str {
-        self.label.as_str()
-    }
-    ///Proto "commandMode" at "proto-ui-04/src/gesture-surface.proto.ts":1623-1673.
-    pub fn commandMode(&self) -> &::core::primitive::str {
-        self.commandMode.as_str()
-    }
-    ///Proto "disabled" at "proto-ui-04/src/gesture-surface.proto.ts":1679-1723.
-    pub fn disabled(&self) -> ::core::primitive::bool {
-        self.disabled
-    }
-    ///Proto "attached" at "proto-ui-04/src/gesture-surface.proto.ts":1729-1773.
-    pub fn attached(&self) -> ::core::primitive::bool {
-        self.attached
-    }
-    ///Proto "threshold" at "proto-ui-04/src/gesture-surface.proto.ts":1779-1825.
-    pub fn threshold(&self) -> ::core::primitive::f64 {
-        self.threshold
-    }
-    ///Proto "authority" at "proto-ui-04/src/gesture-surface.proto.ts":1831-1877.
-    pub fn authority(&self) -> &::core::primitive::str {
-        self.authority.as_str()
-    }
-    ///Proto "phase" at "proto-ui-04/src/gesture-surface.proto.ts":1883-1915.
-    pub fn phase(&self) -> &::core::primitive::str {
-        self.phase.as_str()
-    }
-    ///Proto "pointerKind" at "proto-ui-04/src/gesture-surface.proto.ts":1921-1965.
-    pub fn pointerKind(&self) -> &::core::primitive::str {
-        self.pointerKind.as_str()
-    }
-    ///Proto "lease" at "proto-ui-04/src/gesture-surface.proto.ts":1971-2003.
-    pub fn lease(&self) -> ::core::primitive::f64 {
-        self.lease
-    }
-    ///Proto "operation" at "proto-ui-04/src/gesture-surface.proto.ts":2009-2049.
-    pub fn operation(&self) -> &::core::primitive::str {
-        self.operation.as_str()
-    }
-    ///Proto "axis" at "proto-ui-04/src/gesture-surface.proto.ts":2055-2085.
-    pub fn axis(&self) -> &::core::primitive::str {
-        self.axis.as_str()
-    }
-    ///Proto "originX" at "proto-ui-04/src/gesture-surface.proto.ts":2091-2127.
-    pub fn originX(&self) -> ::core::primitive::f64 {
-        self.originX
-    }
-    ///Proto "originY" at "proto-ui-04/src/gesture-surface.proto.ts":2133-2169.
-    pub fn originY(&self) -> ::core::primitive::f64 {
-        self.originY
-    }
-    ///Proto "freeTime" at "proto-ui-04/src/gesture-surface.proto.ts":2175-2213.
-    pub fn freeTime(&self) -> ::core::primitive::bool {
-        self.freeTime
-    }
-    ///Proto "focused" at "proto-ui-04/src/gesture-surface.proto.ts":2219-2255.
-    pub fn focused(&self) -> ::core::primitive::bool {
-        self.focused
-    }
-    ///Proto "active" at "proto-ui-04/src/gesture-surface.proto.ts":2261-2295.
-    pub fn active(&self) -> ::core::primitive::bool {
-        self.active
-    }
-    ///Proto "dragging" at "proto-ui-04/src/gesture-surface.proto.ts":2301-2339.
-    pub fn dragging(&self) -> ::core::primitive::bool {
-        self.dragging
-    }
-    ///Proto "canBegin" at "proto-ui-04/src/gesture-surface.proto.ts":2345-2383.
-    pub fn canBegin(&self) -> ::core::primitive::bool {
-        self.canBegin
-    }
-}
-///Proto "VerdantGestureSurface" at "proto-ui-04/src/gesture-surface.proto.ts":76-5924. Authored prototype "verdant-gesture-surface".
-#[allow(non_camel_case_types)]
-pub struct VerdantGestureSurface {
-    props: VerdantGestureSurfaceProps,
-    appearance: ::core::option::Option<
-        ::std::boxed::Box<
-            dyn ::core::ops::Fn(
-                &VerdantGestureSurfaceProjection,
-                &mut ::gpui::StyleRefinement,
-            ),
-        >,
-    >,
-    field_0: ::std::string::String,
-    field_1: ::std::string::String,
-    field_2: ::core::primitive::f64,
-    field_3: ::std::string::String,
-    field_4: ::std::string::String,
-    field_5: ::core::primitive::f64,
-    field_6: ::core::primitive::f64,
-    field_7: ::core::primitive::bool,
-    field_8: ::core::primitive::bool,
-    publication: ::proto_ui_gpui_support::PublicationQueue<VerdantGestureSurfaceCommand>,
-}
-#[derive(Clone, Debug)]
-#[allow(non_camel_case_types)]
-pub enum VerdantGestureSurfaceSignal {
-    ///Proto "contactStarted" at "proto-ui-04/src/gesture-surface.proto.ts":2413-2538.
-    contactStarted(VerdantGestureSurfaceData0),
-    ///Proto "contactDragging" at "proto-ui-04/src/gesture-surface.proto.ts":2568-2655.
-    contactDragging(VerdantGestureSurfaceData1),
-    ///Proto "contactFinished" at "proto-ui-04/src/gesture-surface.proto.ts":2685-2772.
-    contactFinished(VerdantGestureSurfaceData1),
-    ///Proto "contactCanceled" at "proto-ui-04/src/gesture-surface.proto.ts":2802-2872.
-    contactCanceled(VerdantGestureSurfaceData2),
-    ///Proto "commandRequested" at "proto-ui-04/src/gesture-surface.proto.ts":2903-2960.
-    commandRequested(VerdantGestureSurfaceData3),
-}
-impl ::gpui::EventEmitter<VerdantGestureSurfaceSignal> for VerdantGestureSurface {}
-#[allow(non_camel_case_types)]
-pub struct VerdantGestureSurfaceActions<'a, 'app> {
-    owner: &'a mut VerdantGestureSurface,
-    cx: &'a mut ::gpui::Context<'app, VerdantGestureSurface>,
-}
-#[allow(non_snake_case)]
-impl VerdantGestureSurfaceActions<'_, '_> {
-    ///Proto "begin" at "proto-ui-04/src/gesture-surface.proto.ts":2981-3555.
-    pub fn begin(
-        &mut self,
-        kind: ::std::string::String,
-        nextLease: ::core::primitive::f64,
-        x: ::core::primitive::f64,
-        y: ::core::primitive::f64,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (kind, nextLease, x, y),
-            |view, cx, (argument_0, argument_1, argument_2, argument_3)| {
-                view
-                    .__pui_submit(
-                        VerdantGestureSurfaceCommand::Action28(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                            argument_3,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "sample" at "proto-ui-04/src/gesture-surface.proto.ts":3577-4063.
-    pub fn sample(
-        &mut self,
-        kind: ::std::string::String,
-        crossedThreshold: ::core::primitive::bool,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (kind, crossedThreshold),
-            |view, cx, (argument_0, argument_1)| {
-                view
-                    .__pui_submit(
-                        VerdantGestureSurfaceCommand::Action29(argument_0, argument_1),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "setIntent" at "proto-ui-04/src/gesture-surface.proto.ts":4088-4316.
-    pub fn setIntent(
-        &mut self,
-        nextOp: ::std::string::String,
-        nextAxis: ::std::string::String,
-        nextFreeTime: ::core::primitive::bool,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (nextOp, nextAxis, nextFreeTime),
-            |view, cx, (argument_0, argument_1, argument_2)| {
-                view
-                    .__pui_submit(
-                        VerdantGestureSurfaceCommand::Action30(
-                            argument_0,
-                            argument_1,
-                            argument_2,
-                        ),
-                        cx,
-                    )
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "finish" at "proto-ui-04/src/gesture-surface.proto.ts":4338-4787.
-    pub fn finish(
-        &mut self,
-        kind: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (kind,),
-            |view, cx, (argument_0,)| {
-                view.__pui_submit(VerdantGestureSurfaceCommand::Action31(argument_0), cx)
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "cancel" at "proto-ui-04/src/gesture-surface.proto.ts":4809-5222.
-    pub fn cancel(
-        &mut self,
-        reason: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (reason,),
-            |view, cx, (argument_0,)| {
-                view.__pui_submit(VerdantGestureSurfaceCommand::Action32(argument_0), cx)
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "emitCommand" at "proto-ui-04/src/gesture-surface.proto.ts":5249-5399.
-    pub fn emitCommand(
-        &mut self,
-        command: ::std::string::String,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (command,),
-            |view, cx, (argument_0,)| {
-                view.__pui_submit(VerdantGestureSurfaceCommand::Action33(argument_0), cx)
-            },
-            |_, _| {},
-        )
-    }
-    ///Proto "setFocused" at "proto-ui-04/src/gesture-surface.proto.ts":5425-5526.
-    pub fn setFocused(
-        &mut self,
-        nextFocused: ::core::primitive::bool,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        ::proto_ui_gpui_support::dispatch_action(
-            !self.owner.publication.is_publishing(),
-            self.owner,
-            self.cx,
-            (nextFocused,),
-            |view, cx, (argument_0,)| {
-                view.__pui_submit(VerdantGestureSurfaceCommand::Action34(argument_0), cx)
-            },
-            |_, _| {},
-        )
-    }
-}
-#[allow(non_camel_case_types)]
-enum VerdantGestureSurfaceCommand {
-    Props(VerdantGestureSurfaceProps),
-    Action28(
-        ::std::string::String,
-        ::core::primitive::f64,
-        ::core::primitive::f64,
-        ::core::primitive::f64,
-    ),
-    Action29(::std::string::String, ::core::primitive::bool),
-    Action30(::std::string::String, ::std::string::String, ::core::primitive::bool),
-    Action31(::std::string::String),
-    Action32(::std::string::String),
-    Action33(::std::string::String),
-    Action34(::core::primitive::bool),
-}
-#[allow(non_snake_case)]
-impl VerdantGestureSurface {
-    ///Proto "canBegin" at "proto-ui-04/src/gesture-surface.proto.ts":1437-1572.
-    #[allow(unused_variables)]
-    fn __pui_f27_b0(
-        input_p3: &::core::primitive::bool,
-        input_p2: &::core::primitive::bool,
-        input_f0: &::std::string::String,
-    ) -> ::core::primitive::bool {
-        let local_0: ::core::primitive::bool;
-        let local_1: ::core::primitive::bool;
-        if *input_p3 {
-            local_0 = !(*input_p2);
-        } else {
-            local_0 = false;
-        }
-        if local_0 {
-            local_1 = ((input_f0).as_str()) == ("idle");
-        } else {
-            local_1 = false;
-        }
-        local_1
-    }
-    pub fn new(props: VerdantGestureSurfaceProps) -> Self {
-        let field_0 = ::std::string::String::from("idle");
-        let field_1 = ::std::string::String::from("");
-        let field_2 = ::core::primitive::f64::from_bits(0x0000000000000000_u64);
-        let field_3 = ::std::string::String::from("");
-        let field_4 = ::std::string::String::from("");
-        let field_5 = ::core::primitive::f64::from_bits(0x0000000000000000_u64);
-        let field_6 = ::core::primitive::f64::from_bits(0x0000000000000000_u64);
-        let field_7 = false;
-        let field_8 = false;
-        Self {
-            props,
-            appearance: ::core::option::Option::None,
-            field_0,
-            field_1,
-            field_2,
-            field_3,
-            field_4,
-            field_5,
-            field_6,
-            field_7,
-            field_8,
-            publication: ::core::default::Default::default(),
+
+    impl Default for VerdantGestureSurfaceProps {
+        fn default() -> Self {
+            Self::new()
         }
     }
-    pub fn with_appearance(
-        mut self,
-        style: impl ::core::ops::Fn(
-            &VerdantGestureSurfaceProjection,
-            &mut ::gpui::StyleRefinement,
-        ) + 'static,
-    ) -> Self {
-        self.appearance = ::core::option::Option::Some(::std::boxed::Box::new(style));
-        self
+
+    #[derive(Clone, Debug)]
+    pub struct VerdantGestureSurfaceProjection {
+        label: String,
+        commandMode: String,
+        disabled: bool,
+        attached: bool,
+        threshold: f64,
+        authority: String,
+        phase: String,
+        pointerKind: String,
+        lease: f64,
+        operation: String,
+        axis: String,
+        originX: f64,
+        originY: f64,
+        freeTime: bool,
+        focused: bool,
+        active: bool,
+        dragging: bool,
+        canBegin: bool,
     }
-    pub fn projection(&self) -> VerdantGestureSurfaceProjection {
-        VerdantGestureSurfaceProjection {
-            label: ::std::string::String::from((&self.props.label).as_str()),
-            commandMode: ::std::string::String::from((&self.props.commandMode).as_str()),
-            disabled: *&self.props.disabled,
-            attached: *&self.props.attached,
-            threshold: *&self.props.threshold,
-            authority: ::std::string::String::from((&self.props.authority).as_str()),
-            phase: ::std::string::String::from((&self.field_0).as_str()),
-            pointerKind: ::std::string::String::from((&self.field_1).as_str()),
-            lease: *&self.field_2,
-            operation: ::std::string::String::from((&self.field_3).as_str()),
-            axis: ::std::string::String::from((&self.field_4).as_str()),
-            originX: *&self.field_5,
-            originY: *&self.field_6,
-            freeTime: *&self.field_7,
-            focused: *&self.field_8,
-            active: !(((&self.field_0).as_str()) == ("idle")),
-            dragging: ((&self.field_0).as_str()) == ("dragging"),
-            canBegin: Self::__pui_f27_b0(
-                &self.props.attached,
-                &self.props.disabled,
-                &self.field_0,
-            ),
+
+    impl VerdantGestureSurfaceProjection {
+        pub fn label(&self) -> &str {
+            self.label.as_str()
+        }
+
+        pub fn commandMode(&self) -> &str {
+            self.commandMode.as_str()
+        }
+
+        pub fn disabled(&self) -> bool {
+            self.disabled
+        }
+
+        pub fn attached(&self) -> bool {
+            self.attached
+        }
+
+        pub fn threshold(&self) -> f64 {
+            self.threshold
+        }
+
+        pub fn authority(&self) -> &str {
+            self.authority.as_str()
+        }
+
+        pub fn phase(&self) -> &str {
+            self.phase.as_str()
+        }
+
+        pub fn pointerKind(&self) -> &str {
+            self.pointerKind.as_str()
+        }
+
+        pub fn lease(&self) -> f64 {
+            self.lease
+        }
+
+        pub fn operation(&self) -> &str {
+            self.operation.as_str()
+        }
+
+        pub fn axis(&self) -> &str {
+            self.axis.as_str()
+        }
+
+        pub fn originX(&self) -> f64 {
+            self.originX
+        }
+
+        pub fn originY(&self) -> f64 {
+            self.originY
+        }
+
+        pub fn freeTime(&self) -> bool {
+            self.freeTime
+        }
+
+        pub fn focused(&self) -> bool {
+            self.focused
+        }
+
+        pub fn active(&self) -> bool {
+            self.active
+        }
+
+        pub fn dragging(&self) -> bool {
+            self.dragging
+        }
+
+        pub fn canBegin(&self) -> bool {
+            self.canBegin
         }
     }
-    pub fn set_props(
-        &mut self,
+
+    #[derive(Clone, Debug)]
+    pub enum VerdantGestureSurfaceSignal {
+        contactStarted(VerdantGestureSurfaceData0),
+        contactDragging(VerdantGestureSurfaceData1),
+        contactFinished(VerdantGestureSurfaceData1),
+        contactCanceled(VerdantGestureSurfaceData2),
+        commandRequested(VerdantGestureSurfaceData3),
+    }
+
+    impl g::EventEmitter<VerdantGestureSurfaceSignal> for VerdantGestureSurface {}
+
+    pub struct VerdantGestureSurface {
         props: VerdantGestureSurfaceProps,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        self.__pui_submit(VerdantGestureSurfaceCommand::Props(props), cx)
+        style_projection: Option<Box<dyn Fn(&VerdantGestureSurfaceProjection, &mut Sty)>>,
+        field_0: String,
+        field_1: String,
+        field_2: f64,
+        field_3: String,
+        field_4: String,
+        field_5: f64,
+        field_6: f64,
+        field_7: bool,
+        field_8: bool,
+        publication: p::PublicationQueue<VerdantGestureSurfaceCommand>,
     }
-    fn __pui_props(
-        &mut self,
-        props: VerdantGestureSurfaceProps,
-        cx: &mut ::gpui::Context<Self>,
-    ) {
-        let changed = (self.props.label) != (props.label)
-            || (self.props.commandMode) != (props.commandMode)
-            || (self.props.disabled) != (props.disabled)
-            || (self.props.attached) != (props.attached)
-            || ((self.props.threshold).to_bits() != (props.threshold).to_bits())
-                && !((self.props.threshold).is_nan() && (props.threshold).is_nan())
-            || (self.props.authority) != (props.authority);
-        self.props = props;
-        if changed {
-            cx.notify();
-            self.publication.after_effects(cx, Self::__pui_resume);
+
+    pub struct VerdantGestureSurfaceActions<'a, 'app> {
+        owner: &'a mut VerdantGestureSurface,
+        cx: &'a mut Cx<'app, VerdantGestureSurface>,
+    }
+
+    impl VerdantGestureSurfaceActions<'_, '_> {
+        pub fn begin(
+            &mut self,
+            arg_0: String,
+            arg_1: f64,
+            arg_2: f64,
+            arg_3: f64,
+        ) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantGestureSurfaceCommand::Action27(arg_0, arg_1, arg_2, arg_3),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn sample(&mut self, arg_0: String, arg_1: bool) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantGestureSurfaceCommand::Action28(arg_0, arg_1),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn setIntent(&mut self, arg_0: String, arg_1: String, arg_2: bool) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(
+                        VerdantGestureSurfaceCommand::Action29(arg_0, arg_1, arg_2),
+                        __pui_c,
+                    )
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn finish(&mut self, arg_0: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantGestureSurfaceCommand::Action30(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn cancel(&mut self, arg_0: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantGestureSurfaceCommand::Action31(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn emitCommand(&mut self, arg_0: String) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantGestureSurfaceCommand::Action32(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
+        }
+
+        pub fn setFocused(&mut self, arg_0: bool) -> ActionOutcome {
+            p::dispatch_action(
+                !self.owner.publication.publishing,
+                self.owner,
+                self.cx,
+                move |__pui_v, __pui_c| {
+                    __pui_v.__pui_submit(VerdantGestureSurfaceCommand::Action33(arg_0), __pui_c)
+                },
+                |_, _| {},
+            )
         }
     }
-    pub fn actions<'a, 'app>(
-        &'a mut self,
-        cx: &'a mut ::gpui::Context<'app, Self>,
-    ) -> VerdantGestureSurfaceActions<'a, 'app> {
-        VerdantGestureSurfaceActions {
-            owner: self,
-            cx,
-        }
+
+    enum VerdantGestureSurfaceCommand {
+        Props(VerdantGestureSurfaceProps),
+        Action27(String, f64, f64, f64),
+        Action28(String, bool),
+        Action29(String, String, bool),
+        Action30(String),
+        Action31(String),
+        Action32(String),
+        Action33(bool),
     }
-    fn __pui_submit(
-        &mut self,
-        command: VerdantGestureSurfaceCommand,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        match self.publication.admit(command) {
-            ::core::option::Option::Some(command) => self.__pui_run(command, cx),
-            ::core::option::Option::None => {
-                ::proto_ui_gpui_support::ActionOutcome::Queued
+
+    impl VerdantGestureSurface {
+        pub fn new(props: VerdantGestureSurfaceProps) -> Self {
+            let field_0 = String::from("idle");
+            let field_1 = String::from("");
+            let field_2 = 0.0;
+            let field_3 = String::from("");
+            let field_4 = String::from("");
+            let field_5 = 0.0;
+            let field_6 = 0.0;
+            let field_7 = false;
+            let field_8 = false;
+            Self {
+                props,
+                style_projection: None,
+                field_0,
+                field_1,
+                field_2,
+                field_3,
+                field_4,
+                field_5,
+                field_6,
+                field_7,
+                field_8,
+                publication: p::PublicationQueue::new(),
             }
         }
-    }
-    fn __pui_resume(&mut self, cx: &mut ::gpui::Context<Self>) {
-        self.publication.resume();
-        while let ::core::option::Option::Some(command) = self.publication.next_ready() {
-            self.__pui_run(command, cx);
+
+        pub fn with_style_projection(
+            mut self,
+            s: impl Fn(&VerdantGestureSurfaceProjection, &mut Sty) + 'static,
+        ) -> Self {
+            self.style_projection = Some(Box::new(s));
+            self
         }
-    }
-    fn __pui_run(
-        &mut self,
-        command: VerdantGestureSurfaceCommand,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> ::proto_ui_gpui_support::ActionOutcome {
-        match command {
-            VerdantGestureSurfaceCommand::Props(props) => {
-                self.__pui_props(props, cx);
-                ::proto_ui_gpui_support::ActionOutcome::Committed
+
+        pub fn projection(&self) -> VerdantGestureSurfaceProjection {
+            VerdantGestureSurfaceProjection {
+                label: String::from(self.props.label.as_str()),
+                commandMode: String::from(self.props.commandMode.as_str()),
+                disabled: self.props.disabled,
+                attached: self.props.attached,
+                threshold: self.props.threshold,
+                authority: String::from(self.props.authority.as_str()),
+                phase: String::from(self.field_0.as_str()),
+                pointerKind: String::from(self.field_1.as_str()),
+                lease: self.field_2,
+                operation: String::from(self.field_3.as_str()),
+                axis: String::from(self.field_4.as_str()),
+                originX: self.field_5,
+                originY: self.field_6,
+                freeTime: self.field_7,
+                focused: self.field_8,
+                active: Self::__pui_fn_9(self.field_0.as_str()),
+                dragging: Self::__pui_fn_10(self.field_0.as_str()),
+                canBegin: Self::__pui_fn_11(
+                    self.props.attached,
+                    self.props.disabled,
+                    self.field_0.as_str(),
+                ),
             }
-            VerdantGestureSurfaceCommand::Action28(
-                argument_0,
-                argument_1,
-                argument_2,
-                argument_3,
-            ) => {
-                let mut changed = false;
-                let local_4: ::core::primitive::bool;
-                let local_5: ::core::primitive::bool;
-                if !(*&self.props.attached) {
-                    local_4 = true;
-                } else {
-                    local_4 = *&self.props.disabled;
-                }
-                if local_4 {
-                    local_5 = true;
-                } else {
-                    local_5 = !(((&self.field_0).as_str()) == ("idle"));
-                }
-                if local_5 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                {
-                    let next = ::std::string::String::from("pressed");
-                    changed |= (self.field_0) != (next);
-                    self.field_0 = next;
-                }
-                {
-                    let next = ::std::string::String::from((argument_0).as_str());
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
-                }
-                {
-                    let next = argument_1;
-                    changed
-                        |= ((self.field_2).to_bits() != (next).to_bits())
-                            && !((self.field_2).is_nan() && (next).is_nan());
-                    self.field_2 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_3) != (next);
-                    self.field_3 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_4) != (next);
-                    self.field_4 = next;
-                }
-                {
-                    let next = argument_2;
-                    changed
-                        |= ((self.field_5).to_bits() != (next).to_bits())
-                            && !((self.field_5).is_nan() && (next).is_nan());
-                    self.field_5 = next;
-                }
-                {
-                    let next = argument_3;
-                    changed
-                        |= ((self.field_6).to_bits() != (next).to_bits())
-                            && !((self.field_6).is_nan() && (next).is_nan());
-                    self.field_6 = next;
-                }
-                {
-                    let next = false;
-                    changed |= (self.field_7) != (next);
-                    self.field_7 = next;
-                }
-                {
-                    let signal = VerdantGestureSurfaceSignal::contactStarted(VerdantGestureSurfaceData0 {
-                        pointerKind: ::std::string::String::from((argument_0).as_str()),
-                        lease: argument_1,
-                        x: argument_2,
-                        y: argument_3,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            if changed {
-                                cx.notify();
-                            }
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
+        }
+
+        pub fn set_props(
+            &mut self,
+            props: VerdantGestureSurfaceProps,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            self.__pui_submit(VerdantGestureSurfaceCommand::Props(props), cx)
+        }
+
+        pub fn actions<'a, 'app>(
+            &'a mut self,
+            cx: &'a mut Cx<'app, Self>,
+        ) -> VerdantGestureSurfaceActions<'a, 'app> {
+            VerdantGestureSurfaceActions { owner: self, cx }
+        }
+
+        fn __pui_submit(
+            &mut self,
+            cmd: VerdantGestureSurfaceCommand,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            if self.publication.publishing {
+                self.publication.q.push_back(cmd);
+                return ActionOutcome::Queued;
             }
-            VerdantGestureSurfaceCommand::Action29(argument_0, argument_1) => {
-                let mut changed = false;
-                let local_2: ::core::primitive::bool;
-                let local_3: ::core::primitive::bool;
-                let local_4: ::core::primitive::bool;
-                if !(*&self.props.attached) {
-                    local_2 = true;
-                } else {
-                    local_2 = *&self.props.disabled;
-                }
-                if local_2 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                let local_5: ::std::string::String = ::std::string::String::from(
-                    (&self.field_0).as_str(),
-                );
-                if ((local_5).as_str()) == ("idle") {
-                    local_3 = true;
-                } else {
-                    local_3 = !(((&self.field_1).as_str()) == ((argument_0).as_str()));
-                }
-                if local_3 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                if ((local_5).as_str()) == ("pressed") {
-                    local_4 = !(argument_1);
-                } else {
-                    local_4 = false;
-                }
-                if local_4 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
-                }
-                if !(((local_5).as_str()) == ("dragging")) {
-                    {
-                        let next = ::std::string::String::from("dragging");
-                        changed |= (self.field_0) != (next);
-                        self.field_0 = next;
-                    }
-                    {
-                        let signal = VerdantGestureSurfaceSignal::contactDragging(VerdantGestureSurfaceData1 {
-                            pointerKind: ::std::string::String::from(
-                                (argument_0).as_str(),
-                            ),
-                            lease: *&self.field_2,
-                        });
-                        ::proto_ui_gpui_support::publish_action(
-                            cx,
-                            |cx| {
-                                if changed {
-                                    cx.notify();
-                                }
-                                cx.emit(signal);
-                                &mut self.publication
-                            },
-                            Self::__pui_resume,
-                        );
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    }
-                } else {
-                    {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    }
-                }
+            self.__pui_run(cmd, cx)
+        }
+
+        fn __pui_resume(&mut self, cx: &mut Cx<Self>) {
+            self.publication.publishing = false;
+            while !self.publication.publishing {
+                let Some(cmd) = self.publication.q.pop_front() else {
+                    break;
+                };
+                self.__pui_run(cmd, cx);
             }
-            VerdantGestureSurfaceCommand::Action30(
-                argument_0,
-                argument_1,
-                argument_2,
-            ) => {
-                let mut changed = false;
-                {
-                    let next = ::std::string::String::from((argument_0).as_str());
-                    changed |= (self.field_3) != (next);
-                    self.field_3 = next;
-                }
-                {
-                    let next = ::std::string::String::from((argument_1).as_str());
-                    changed |= (self.field_4) != (next);
-                    self.field_4 = next;
-                }
-                {
-                    let next = argument_2;
-                    changed |= (self.field_7) != (next);
-                    self.field_7 = next;
-                }
-                {
+        }
+
+        fn __pui_run(
+            &mut self,
+            cmd: VerdantGestureSurfaceCommand,
+            cx: &mut Cx<Self>,
+        ) -> ActionOutcome {
+            match cmd {
+                VerdantGestureSurfaceCommand::Props(props) => {
+                    let changed = self.props.label != props.label
+                        || self.props.commandMode != props.commandMode
+                        || self.props.disabled != props.disabled
+                        || self.props.attached != props.attached
+                        || p::diff_f64(self.props.threshold, props.threshold)
+                        || self.props.authority != props.authority;
+                    self.props = props;
                     if changed {
+                        p::begin_delivery(cx);
                         cx.notify();
+                        self.publication.mark(cx, true, Self::__pui_resume);
                     }
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
+                    ActionOutcome::Committed
                 }
-            }
-            VerdantGestureSurfaceCommand::Action31(argument_0) => {
-                let mut changed = false;
-                let local_1: ::core::primitive::bool;
-                let local_2: ::std::string::String = ::std::string::String::from(
-                    (&self.field_0).as_str(),
-                );
-                if ((local_2).as_str()) == ("idle") {
-                    local_1 = true;
-                } else {
-                    local_1 = !(((&self.field_1).as_str()) == ((argument_0).as_str()));
+                VerdantGestureSurfaceCommand::Action27(arg_0, arg_1, arg_2, arg_3) => {
+                    self.__pui_action_27(cx, arg_0, arg_1, arg_2, arg_3)
                 }
-                if local_1 {
-                    return {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    };
+                VerdantGestureSurfaceCommand::Action28(arg_0, arg_1) => {
+                    self.__pui_action_28(cx, arg_0, arg_1)
                 }
-                let local_3: ::core::primitive::f64 = *&self.field_2;
-                {
-                    let next = ::std::string::String::from("idle");
-                    changed |= (self.field_0) != (next);
-                    self.field_0 = next;
+                VerdantGestureSurfaceCommand::Action29(arg_0, arg_1, arg_2) => {
+                    self.__pui_action_29(cx, arg_0, arg_1, arg_2)
                 }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
-                }
-                {
-                    let next = ::core::primitive::f64::from_bits(0x0000000000000000_u64);
-                    changed
-                        |= ((self.field_2).to_bits() != (next).to_bits())
-                            && !((self.field_2).is_nan() && (next).is_nan());
-                    self.field_2 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_3) != (next);
-                    self.field_3 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_4) != (next);
-                    self.field_4 = next;
-                }
-                {
-                    let next = false;
-                    changed |= (self.field_7) != (next);
-                    self.field_7 = next;
-                }
-                {
-                    let signal = VerdantGestureSurfaceSignal::contactFinished(VerdantGestureSurfaceData1 {
-                        pointerKind: ::std::string::String::from((argument_0).as_str()),
-                        lease: local_3,
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            if changed {
-                                cx.notify();
-                            }
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantGestureSurfaceCommand::Action32(argument_0) => {
-                let mut changed = false;
-                let local_1: ::core::primitive::bool = !(((&self.field_0).as_str())
-                    == ("idle"));
-                let local_2: ::core::primitive::f64 = *&self.field_2;
-                {
-                    let next = ::std::string::String::from("idle");
-                    changed |= (self.field_0) != (next);
-                    self.field_0 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_1) != (next);
-                    self.field_1 = next;
-                }
-                {
-                    let next = ::core::primitive::f64::from_bits(0x0000000000000000_u64);
-                    changed
-                        |= ((self.field_2).to_bits() != (next).to_bits())
-                            && !((self.field_2).is_nan() && (next).is_nan());
-                    self.field_2 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_3) != (next);
-                    self.field_3 = next;
-                }
-                {
-                    let next = ::std::string::String::from("");
-                    changed |= (self.field_4) != (next);
-                    self.field_4 = next;
-                }
-                {
-                    let next = false;
-                    changed |= (self.field_7) != (next);
-                    self.field_7 = next;
-                }
-                if local_1 {
-                    {
-                        let signal = VerdantGestureSurfaceSignal::contactCanceled(VerdantGestureSurfaceData2 {
-                            lease: local_2,
-                            reason: ::std::string::String::from((argument_0).as_str()),
-                        });
-                        ::proto_ui_gpui_support::publish_action(
-                            cx,
-                            |cx| {
-                                if changed {
-                                    cx.notify();
-                                }
-                                cx.emit(signal);
-                                &mut self.publication
-                            },
-                            Self::__pui_resume,
-                        );
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    }
-                } else {
-                    {
-                        if changed {
-                            ::proto_ui_gpui_support::publish_action(
-                                cx,
-                                |cx| {
-                                    cx.notify();
-                                    &mut self.publication
-                                },
-                                Self::__pui_resume,
-                            );
-                        }
-                        ::proto_ui_gpui_support::ActionOutcome::Committed
-                    }
-                }
-            }
-            VerdantGestureSurfaceCommand::Action33(argument_0) => {
-                if *&self.props.disabled {
-                    return ::proto_ui_gpui_support::ActionOutcome::Committed;
-                }
-                {
-                    let signal = VerdantGestureSurfaceSignal::commandRequested(VerdantGestureSurfaceData3 {
-                        command: ::std::string::String::from((argument_0).as_str()),
-                    });
-                    ::proto_ui_gpui_support::publish_action(
-                        cx,
-                        |cx| {
-                            cx.emit(signal);
-                            &mut self.publication
-                        },
-                        Self::__pui_resume,
-                    );
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
-            }
-            VerdantGestureSurfaceCommand::Action34(argument_0) => {
-                let mut changed = false;
-                {
-                    let next = argument_0;
-                    changed |= (self.field_8) != (next);
-                    self.field_8 = next;
-                }
-                {
-                    if changed {
-                        cx.notify();
-                    }
-                    ::proto_ui_gpui_support::ActionOutcome::Committed
-                }
+                VerdantGestureSurfaceCommand::Action30(arg_0) => self.__pui_action_30(cx, arg_0),
+                VerdantGestureSurfaceCommand::Action31(arg_0) => self.__pui_action_31(cx, arg_0),
+                VerdantGestureSurfaceCommand::Action32(arg_0) => self.__pui_action_32(cx, arg_0),
+                VerdantGestureSurfaceCommand::Action33(arg_0) => self.__pui_action_33(cx, arg_0),
             }
         }
-    }
-}
-impl ::gpui::Render for VerdantGestureSurface {
-    #[allow(unused_variables, unused_mut, unused_imports)]
-    fn render(
-        &mut self,
-        _window: &mut ::gpui::Window,
-        cx: &mut ::gpui::Context<Self>,
-    ) -> impl ::gpui::IntoElement {
-        use ::gpui::{
-            ParentElement as _, Styled as _, InteractiveElement as _,
-            StatefulInteractiveElement as _,
-        };
-        //Proto "text region" at "proto-ui-04/src/gesture-surface.proto.ts":5888-5913.
-        let text_1 = ::gpui::SharedString::from(
-            ::std::string::String::from((&self.props.label).as_str()),
-        );
-        {
-            //Proto "div" at "proto-ui-04/src/gesture-surface.proto.ts":5864-5915.
-            let mut node = ::gpui::div();
-            if let ::core::option::Option::Some(appearance) = &self.appearance {
-                appearance(&self.projection(), node.style());
+
+        fn __pui_action_27(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: String,
+            arg_1: f64,
+            arg_2: f64,
+            arg_3: f64,
+        ) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut pending_1 = p::PendingWrite::new(&self.field_1);
+            let mut pending_2 = p::PendingWrite::new(&self.field_2);
+            let mut pending_3 = p::PendingWrite::new(&self.field_3);
+            let mut pending_4 = p::PendingWrite::new(&self.field_4);
+            let mut pending_5 = p::PendingWrite::new(&self.field_5);
+            let mut pending_6 = p::PendingWrite::new(&self.field_6);
+            let mut pending_7 = p::PendingWrite::new(&self.field_7);
+            let mut effect_1: Option<(VerdantGestureSurfaceData0,)> = None;
+            if !self.props.attached || self.props.disabled || pending_0.read().as_str() != "idle" {
+                return ActionOutcome::Committed;
             }
-            node = node
-                .child(
-                    ::gpui::Text::new(
-                        ("VerdantGestureSurface/1", cx.entity_id()).into(),
-                        text_1,
-                    ),
-                );
+            pending_0.write(String::from("pressed"));
+            pending_1.write(String::from(arg_0.as_str()));
+            pending_2.write(arg_1);
+            pending_3.write(String::from(""));
+            pending_4.write(String::from(""));
+            pending_5.write(arg_2);
+            pending_6.write(arg_3);
+            pending_7.write(false);
+            effect_1 = Some((VerdantGestureSurfaceData0 {
+                pointerKind: arg_0,
+                lease: arg_1,
+                x: arg_2,
+                y: arg_3,
+            },));
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= self.field_0 != next;
+                self.field_0 = next;
+            }
+            if let Some(next) = pending_1.finish() {
+                changed |= self.field_1 != next;
+                self.field_1 = next;
+            }
+            if let Some(next) = pending_2.finish() {
+                changed |= p::diff_f64(self.field_2, next);
+                self.field_2 = next;
+            }
+            if let Some(next) = pending_3.finish() {
+                changed |= self.field_3 != next;
+                self.field_3 = next;
+            }
+            if let Some(next) = pending_4.finish() {
+                changed |= self.field_4 != next;
+                self.field_4 = next;
+            }
+            if let Some(next) = pending_5.finish() {
+                changed |= p::diff_f64(self.field_5, next);
+                self.field_5 = next;
+            }
+            if let Some(next) = pending_6.finish() {
+                changed |= p::diff_f64(self.field_6, next);
+                self.field_6 = next;
+            }
+            if let Some(next) = pending_7.finish() {
+                changed |= self.field_7 != next;
+                self.field_7 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantGestureSurfaceSignal::contactStarted(prepared_2.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_28(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: String,
+            arg_1: bool,
+        ) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut effect_1: Option<(VerdantGestureSurfaceData1,)> = None;
+            if !self.props.attached || self.props.disabled {
+                return ActionOutcome::Committed;
+            }
+            let local_2: String = String::from(pending_0.read().as_str());
+            if local_2.as_str() == "idle" || self.field_1.as_str() != arg_0.as_str() {
+                return ActionOutcome::Committed;
+            }
+            if local_2.as_str() == "pressed" && !arg_1 {
+                return ActionOutcome::Committed;
+            }
+            if local_2.as_str() != "dragging" {
+                pending_0.write(String::from("dragging"));
+                effect_1 = Some((VerdantGestureSurfaceData1 {
+                    pointerKind: arg_0,
+                    lease: self.field_2,
+                },));
+            }
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= self.field_0 != next;
+                self.field_0 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_3) = effect_1.take() {
+                cx.emit(VerdantGestureSurfaceSignal::contactDragging(prepared_3.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_29(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: String,
+            arg_1: String,
+            arg_2: bool,
+        ) -> ActionOutcome {
+            let __prev_3 = self.field_3.clone();
+            let __prev_4 = self.field_4.clone();
+            let __prev_7 = self.field_7;
+            self.field_3 = arg_0;
+            self.field_4 = arg_1;
+            self.field_7 = arg_2;
+            if __prev_3 != self.field_3 || __prev_4 != self.field_4 || __prev_7 != self.field_7 {
+                p::begin_delivery(cx);
+                cx.notify();
+                self.publication.mark(cx, true, Self::__pui_resume);
+            }
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_30(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut pending_1 = p::PendingWrite::new(&self.field_1);
+            let mut pending_2 = p::PendingWrite::new(&self.field_2);
+            let mut pending_3 = p::PendingWrite::new(&self.field_3);
+            let mut pending_4 = p::PendingWrite::new(&self.field_4);
+            let mut pending_7 = p::PendingWrite::new(&self.field_7);
+            let mut effect_1: Option<(VerdantGestureSurfaceData1,)> = None;
+            let local_2: String = String::from(pending_0.read().as_str());
+            if local_2.as_str() == "idle" || pending_1.read().as_str() != arg_0.as_str() {
+                return ActionOutcome::Committed;
+            }
+            let local_3: f64 = *pending_2.read();
+            pending_0.write(String::from("idle"));
+            pending_1.write(String::from(""));
+            pending_2.write(0.0);
+            pending_3.write(String::from(""));
+            pending_4.write(String::from(""));
+            pending_7.write(false);
+            effect_1 = Some((VerdantGestureSurfaceData1 {
+                pointerKind: arg_0,
+                lease: local_3,
+            },));
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= self.field_0 != next;
+                self.field_0 = next;
+            }
+            if let Some(next) = pending_1.finish() {
+                changed |= self.field_1 != next;
+                self.field_1 = next;
+            }
+            if let Some(next) = pending_2.finish() {
+                changed |= p::diff_f64(self.field_2, next);
+                self.field_2 = next;
+            }
+            if let Some(next) = pending_3.finish() {
+                changed |= self.field_3 != next;
+                self.field_3 = next;
+            }
+            if let Some(next) = pending_4.finish() {
+                changed |= self.field_4 != next;
+                self.field_4 = next;
+            }
+            if let Some(next) = pending_7.finish() {
+                changed |= self.field_7 != next;
+                self.field_7 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_4) = effect_1.take() {
+                cx.emit(VerdantGestureSurfaceSignal::contactFinished(prepared_4.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_31(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
+            let mut pending_0 = p::PendingWrite::new(&self.field_0);
+            let mut pending_1 = p::PendingWrite::new(&self.field_1);
+            let mut pending_2 = p::PendingWrite::new(&self.field_2);
+            let mut pending_3 = p::PendingWrite::new(&self.field_3);
+            let mut pending_4 = p::PendingWrite::new(&self.field_4);
+            let mut pending_7 = p::PendingWrite::new(&self.field_7);
+            let mut effect_1: Option<(VerdantGestureSurfaceData2,)> = None;
+            let local_2: bool = pending_0.read().as_str() != "idle";
+            let local_3: f64 = *pending_2.read();
+            pending_0.write(String::from("idle"));
+            pending_1.write(String::from(""));
+            pending_2.write(0.0);
+            pending_3.write(String::from(""));
+            pending_4.write(String::from(""));
+            pending_7.write(false);
+            if local_2 {
+                effect_1 = Some((VerdantGestureSurfaceData2 {
+                    lease: local_3,
+                    reason: arg_0,
+                },));
+            }
+            let mut changed = false;
+            if let Some(next) = pending_0.finish() {
+                changed |= self.field_0 != next;
+                self.field_0 = next;
+            }
+            if let Some(next) = pending_1.finish() {
+                changed |= self.field_1 != next;
+                self.field_1 = next;
+            }
+            if let Some(next) = pending_2.finish() {
+                changed |= p::diff_f64(self.field_2, next);
+                self.field_2 = next;
+            }
+            if let Some(next) = pending_3.finish() {
+                changed |= self.field_3 != next;
+                self.field_3 = next;
+            }
+            if let Some(next) = pending_4.finish() {
+                changed |= self.field_4 != next;
+                self.field_4 = next;
+            }
+            if let Some(next) = pending_7.finish() {
+                changed |= self.field_7 != next;
+                self.field_7 = next;
+            }
+            p::begin_delivery(cx);
+            if changed {
+                cx.notify();
+            }
+            if let Some(prepared_4) = effect_1.take() {
+                cx.emit(VerdantGestureSurfaceSignal::contactCanceled(prepared_4.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_32(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
+            let mut effect_1: Option<(VerdantGestureSurfaceData3,)> = None;
+            if self.props.disabled {
+                return ActionOutcome::Committed;
+            }
+            effect_1 = Some((VerdantGestureSurfaceData3 { command: arg_0 },));
+            p::begin_delivery(cx);
+            if let Some(prepared_2) = effect_1.take() {
+                cx.emit(VerdantGestureSurfaceSignal::commandRequested(prepared_2.0));
+            }
+            self.publication.mark(cx, true, Self::__pui_resume);
+            ActionOutcome::Committed
+        }
+
+        fn __pui_action_33(&mut self, cx: &mut Cx<Self>, arg_0: bool) -> ActionOutcome {
+            let __prev_8 = self.field_8;
+            self.field_8 = arg_0;
+            if __prev_8 != self.field_8 {
+                p::begin_delivery(cx);
+                cx.notify();
+                self.publication.mark(cx, true, Self::__pui_resume);
+            }
+            ActionOutcome::Committed
+        }
+
+        fn __pui_fn_9(f0: &str) -> bool {
+            f0 != "idle"
+        }
+
+        fn __pui_fn_10(f0: &str) -> bool {
+            f0 == "dragging"
+        }
+
+        fn __pui_fn_11(p3: bool, p2: bool, f0: &str) -> bool {
+            p3 && !p2 && f0 == "idle"
+        }
+    }
+
+    impl g::Render for VerdantGestureSurface {
+        fn render(&mut self, _window: &mut g::Window, cx: &mut Cx<Self>) -> impl g::IntoElement {
+            use g::InteractiveElement as _;
+            use g::IntoElement as _;
+            use g::ParentElement as _;
+            use g::StatefulInteractiveElement as _;
+            use g::Styled as _;
+            let text_1 = Str::from(self.props.label.as_str());
+            let mut node = g::div();
+            if let Some(a) = &self.style_projection {
+                a(&self.projection(), node.style());
+            }
+            node = node.child(g::Text::new(
+                ("VerdantGestureSurface/1", cx.entity_id()).into(),
+                text_1,
+            ));
             node
         }
     }
 }
+
+pub use self::__pui_generated::*;
