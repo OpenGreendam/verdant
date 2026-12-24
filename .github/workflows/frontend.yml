@@ -72,8 +72,11 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: ${{ steps.compiler-pin.outputs.pnpm }}
-      - name: Install the pinned compiler dependency closure
-        run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts --filter "@proto.ui/compiler..."
+      - name: Install the pinned Proto-UI dependencies
+        run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts
+      - name: Build the pinned compiler's package dists
+        working-directory: .ci/proto-ui-upstream
+        run: node scripts/build/public-packages.mjs
       - name: Recompile every unit with the pinned compiler and compare with the retained Rust
         working-directory: frontend
         env:

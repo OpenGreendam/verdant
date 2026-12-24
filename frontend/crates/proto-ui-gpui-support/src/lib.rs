@@ -75,6 +75,19 @@ pub fn with_owner<T: 'static>(
 struct ActionDelivery(usize);
 impl gpui::Global for ActionDelivery {}
 
+/// Bitwise float difference: two NaNs compare equal to themselves only when
+/// both are NaN, mirroring the compiler's numeric data-change rule.
+pub fn diff_f64(a: f64, b: f64) -> bool {
+    a.to_bits() != b.to_bits() && !(a.is_nan() && b.is_nan())
+}
+
+/// Open a delivery interval on the App. GPUI delivers the batch after the
+/// entity update, so the marker is installed with the deferred effects that
+/// carry the notification.
+pub fn begin_delivery(cx: &mut App) {
+    cx.defer(|app| app.default_global::<ActionDelivery>().0 += 1);
+}
+
 /// GPUI delivers a batch after the entity update. Mark that interval on the App so
 /// a listener calling a separately compiled receiver observes the same boundary.
 pub fn publish_action<'a, T: 'static, A: 'a>(
@@ -82,29 +95,28 @@ pub fn publish_action<'a, T: 'static, A: 'a>(
     effects: impl FnOnce(&mut Context<T>) -> &'a mut PublicationQueue<A>,
     resume: fn(&mut T, &mut Context<T>),
 ) {
-    cx.defer(|app| app.default_global::<ActionDelivery>().0 += 1);
+    begin_delivery(cx);
     let queue = effects(cx);
-    queue.mark(cx, resume, |app| app.global_mut::<ActionDelivery>().0 -= 1);
+    queue.mark(cx, true, resume);
 }
 
 /// A receiver with its own pending batch admits the call through its local queue.
 /// Other receivers defer only during delivery, using GPUI's existing effect queue.
-pub fn dispatch_action<T: 'static, A: 'static>(
+pub fn dispatch_action<T: 'static>(
     defer: bool,
     owner: &mut T,
     cx: &mut Context<T>,
-    args: A,
-    run: fn(&mut T, &mut Context<T>, A) -> ActionOutcome,
+    run: impl FnOnce(&mut T, &mut Context<T>) -> ActionOutcome + 'static,
     report: fn(SegmentFailure, &mut Context<T>),
 ) -> ActionOutcome {
     if !defer || !cx.try_global::<ActionDelivery>().is_some_and(|depth| depth.0 > 0) {
-        return run(owner, cx, args);
+        return run(owner, cx);
     }
     let owner = cx.weak_entity();
     cx.defer(move |app| {
         if let Some(owner) = owner.upgrade() {
             owner.update(app, |owner, cx| {
-                if let ActionOutcome::Failed(failure) = run(owner, cx, args) {
+                if let ActionOutcome::Failed(failure) = run(owner, cx) {
                     report(failure, cx);
                 }
             });
@@ -116,31 +128,36 @@ pub fn dispatch_action<T: 'static, A: 'static>(
 /// A native notification and all signals from one commit finish before the next queued action.
 #[derive(Debug)]
 pub struct PublicationQueue<A> {
-    publishing: bool,
-    waiting: VecDeque<A>,
+    pub publishing: bool,
+    pub q: VecDeque<A>,
 }
 
 impl<A> Default for PublicationQueue<A> {
     fn default() -> Self {
-        Self { publishing: false, waiting: VecDeque::new() }
+        Self { publishing: false, q: VecDeque::new() }
     }
 }
 
 impl<A> PublicationQueue<A> {
+    /// An empty queue with no delivery interval open.
+    pub const fn new() -> Self {
+        Self { publishing: false, q: VecDeque::new() }
+    }
+
     pub fn is_publishing(&self) -> bool { self.publishing }
 
-    pub fn retire(&mut self) { self.waiting.clear(); }
+    pub fn retire(&mut self) { self.q.clear(); }
 
     /// A queued scope can be the final owner of a native host callback.
     pub fn retire_after_update(&mut self, cx: &mut App) where A: 'static {
-        if !self.waiting.is_empty() {
-            release_after_update(cx, std::mem::take(&mut self.waiting));
+        if !self.q.is_empty() {
+            release_after_update(cx, std::mem::take(&mut self.q));
         }
     }
 
     pub fn admit(&mut self, action: A) -> Option<A> {
         if self.publishing {
-            self.waiting.push_back(action);
+            self.q.push_back(action);
             None
         } else {
             Some(action)
@@ -154,19 +171,24 @@ impl<A> PublicationQueue<A> {
         cx: &mut Context<T>,
         resume: fn(&mut T, &mut Context<T>),
     ) {
-        self.mark(cx, resume, |_| {});
+        self.mark(cx, false, resume);
     }
 
-    fn mark<T: 'static>(
+    /// Close the delivery interval and resume queued actions after the deferred
+    /// notify/emit effects. `closes_delivery` decrements the interval opened by
+    /// `begin_delivery` for this batch.
+    pub fn mark<T: 'static>(
         &mut self,
         cx: &mut Context<T>,
+        closes_delivery: bool,
         resume: fn(&mut T, &mut Context<T>),
-        end: fn(&mut App),
     ) {
         self.publishing = true;
         let owner = cx.weak_entity();
         cx.defer(move |app| {
-            end(app);
+            if closes_delivery {
+                app.global_mut::<ActionDelivery>().0 -= 1;
+            }
             if let Some(owner) = owner.upgrade() {
                 owner.update(app, resume);
             }
@@ -179,7 +201,7 @@ impl<A> PublicationQueue<A> {
 
     /// A queued action that publishes a new batch installs its own end marker.
     pub fn next_ready(&mut self) -> Option<A> {
-        if self.publishing { None } else { self.waiting.pop_front() }
+        if self.publishing { None } else { self.q.pop_front() }
     }
 }
 
