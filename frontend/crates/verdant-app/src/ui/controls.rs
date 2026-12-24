@@ -291,6 +291,27 @@ fn dispatch_native_action(
             });
             task.deliver_in_window(proto, None, window, cx)
         }
+        // The pinned compiler opens a delivery interval on pointerDown, so a
+        // click later in the same input stack is Queued. The host callback
+        // contract (stop_propagation / prevent_default must act inside the
+        // input stack) still requires synchronous delivery for pointer
+        // activations; the generated queue orders the state commit, and the
+        // later signal finds the empty placeholder. Keyboard/submit
+        // reentrancy keeps the deferred delivery the tests pin.
+        proto_ui_gpui_support::ActionOutcome::Queued
+            if matches!(
+                &task.action,
+                NativeAction::Activate(activation)
+                    | NativeAction::Assistive(activation, _)
+                    | NativeAction::Context(activation)
+                    if matches!(activation.origin, ActivationOrigin::Pointer)
+            ) =>
+        {
+            state.update(cx, |state, _| {
+                state.native_signal_deliveries.push_back(None);
+            });
+            task.deliver_in_window(proto, None, window, cx)
+        }
         proto_ui_gpui_support::ActionOutcome::Queued => {
             state.update(cx, |state, _| {
                 state.native_signal_deliveries.push_back(Some(task));
