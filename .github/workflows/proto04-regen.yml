@@ -6,6 +6,8 @@ name: proto04-regen
 
 on:
   workflow_dispatch:
+  push:
+    branches: [task/proto-ui-04-pin-669ace58]
 
 permissions:
   contents: read
