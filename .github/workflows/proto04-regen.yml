@@ -40,6 +40,9 @@ jobs:
           version: ${{ steps.compiler-pin.outputs.pnpm }}
       - name: Install the pinned compiler dependency closure
         run: pnpm --dir .ci/proto-ui-upstream install --frozen-lockfile --ignore-scripts --filter "@proto.ui/compiler..."
+      - name: Build the pinned compiler's package dists
+        working-directory: .ci/proto-ui-upstream
+        run: node scripts/build/public-packages.mjs
       - name: Regenerate every unit with the pinned compiler
         working-directory: frontend
         env:
