@@ -11,6 +11,7 @@ use gpui::{
 };
 use verdant_graph_point::{VerdantGraphPoint, VerdantGraphPointProps, VerdantGraphPointSignal};
 
+use crate::editor::Editor;
 use crate::ui::{
     MoveGestureBinding, MoveGestureCancelReason, MoveGestureInput, MoveGestureLease,
     MoveGestureSample, UiAuthority,
@@ -143,13 +144,43 @@ impl GraphPointProps {
     }
 }
 
+/// The editor owns this reservation from pointer admission until it releases
+/// the drag. A delayed signal cannot reclaim a cancelled reservation.
+pub(crate) struct GraphContact {
+    window: gpui::AnyWindowHandle,
+    contact: std::rc::Weak<super::knob::Contact>,
+    generation: u64,
+}
+
+impl GraphContact {
+    pub(crate) fn window(&self) -> gpui::AnyWindowHandle {
+        self.window
+    }
+
+    pub(crate) fn cancel(&self) {
+        let Some(contact) = self.contact.upgrade().filter(|c| c.is_current(self.generation)) else {
+            return;
+        };
+        if let Some(lease) = contact.lease.borrow().as_ref().and_then(std::rc::Weak::upgrade) {
+            lease.cancel_detached();
+        }
+        contact.input.set(None);
+    }
+}
+
+#[derive(Clone)]
+struct EditorBinding {
+    editor: gpui::WeakEntity<Editor>,
+    reserve: Rc<dyn Fn(Rc<GraphContact>, &mut Editor, &mut Context<Editor>) -> bool>,
+}
+
 struct PointControl {
     proto: Entity<VerdantGraphPoint>,
     authority: UiAuthority,
     wire_authority: String,
     callback: GraphPointCallback,
-    // A published selection owns its preview until the generated terminal
-    // signal arrives, even after native capture ends or the host rebinds.
+    // Pin the exact gesture callback across re-renders and queued delivery.
+    reservation: Option<std::rc::Weak<GraphContact>>,
     selected: Option<GraphPointCallback>,
     _signals: gpui::Subscription,
     _changes: gpui::Subscription,
@@ -172,10 +203,15 @@ impl PointControl {
             authority: props.authority.clone(),
             wire_authority,
             callback,
+            reservation: None,
             selected: None,
             _signals: signals,
             _changes: changes,
         }
+    }
+
+    fn revoked(&self) -> bool {
+        self.reservation.as_ref().is_some_and(|owner| owner.strong_count() == 0)
     }
 
     fn event(&self, signal: &VerdantGraphPointSignal) -> Option<GraphPointEvent> {
@@ -213,7 +249,7 @@ struct PointState {
     last_preview: Option<(f64, f64)>,
     hitbox: Option<gpui::HitboxId>,
     capture: Option<crate::host_pointer::OwnedPointerCapture>,
-    editor: Option<gpui::WeakEntity<crate::editor::Editor>>,
+    editor: Option<EditorBinding>,
     contact: Rc<super::knob::Contact>,
 }
 
@@ -274,6 +310,7 @@ impl PointState {
             // on the next mount, even if it reuses the same authority.
             self.detached = true;
             self.control.selected = None;
+            self.control.reservation = None;
             self.contact.input.set(None);
             self.capture = None;
             return;
@@ -355,7 +392,12 @@ impl MoveGestureBinding for GraphPointBinding {
     fn should_start(&self, _sample: &MoveGestureSample, _window: &mut Window, cx: &mut App) -> bool {
         let (disabled, idle, editor, contact) = {
             let state = self.state.borrow();
-            (state.detached || state.props.disabled, !state.contact.is_active(), state.editor.clone(), state.contact.clone())
+            (
+                state.detached || state.props.disabled,
+                !state.contact.is_active() && state.control.reservation.is_none(),
+                state.editor.as_ref().map(|binding| binding.editor.clone()),
+                state.contact.clone(),
+            )
         };
         if disabled || !idle || !(self.guard.borrow())(cx) {
             return false;
@@ -382,10 +424,28 @@ impl MoveGestureBinding for GraphPointBinding {
         state.double_click = false;
         if !reset {
             state.last_preview = None;
-            state.contact.begin(sample.input);
+            let generation = state.contact.begin(sample.input);
             state.contact.window.set(Some(window.window_handle()));
-            if let Some(editor) = state.editor.as_ref().and_then(gpui::WeakEntity::upgrade) {
-                editor.update(cx, |ed, _| ed.set_control_contact(&state.contact));
+            if let Some(binding) = &state.editor {
+                let source = Rc::new(GraphContact {
+                    window: window.window_handle(),
+                    contact: Rc::downgrade(&state.contact),
+                    generation,
+                });
+                let reservation = Rc::downgrade(&source);
+                let registered = binding.editor.update(cx, |ed, cx| {
+                    if !(binding.reserve)(source, ed, cx) {
+                        return false;
+                    }
+                    ed.set_control_contact(&state.contact);
+                    true
+                });
+                if !matches!(registered, Ok(true)) {
+                    state.contact.input.set(None);
+                    return;
+                }
+                state.control.reservation = Some(reservation);
+                state.control.selected = Some(state.control.callback.clone());
             }
             if sample.input == MoveGestureInput::Mouse && let Some(hitbox) = state.hitbox {
                 state.capture = Some(crate::host_pointer::OwnedPointerCapture::acquire(
@@ -493,6 +553,9 @@ impl GraphPointEntity {
                 | GraphPointEvent::ValueCommit { authority, .. }) = self.retiring[index].event(signal)
             else { return };
             let old = self.retiring.swap_remove(index);
+            if old.revoked() {
+                return;
+            }
             let callback = old.selected.unwrap_or(old.callback);
             callback(GraphPointEvent::InteractionCancel { authority }, window, cx);
             return;
@@ -502,8 +565,18 @@ impl GraphPointEntity {
             return;
         }
         let Some(mut event) = state.control.event(signal) else { return };
-        let displaced = state.editor.as_ref().is_some_and(|editor| {
-            editor.upgrade().is_none_or(|editor| {
+        let revoked = state.control.revoked();
+        if matches!(event, GraphPointEvent::InteractionCancel { .. } | GraphPointEvent::ValueCommit { .. }) {
+            state.control.reservation = None;
+            if revoked {
+                state.control.selected = None;
+            }
+        }
+        if revoked {
+            return;
+        }
+        let displaced = state.editor.as_ref().is_some_and(|binding| {
+            binding.editor.upgrade().is_none_or(|editor| {
                 editor.read(cx).active_control_contact().is_some_and(|c| !Rc::ptr_eq(&c, &state.contact))
             })
         });
@@ -520,8 +593,7 @@ impl GraphPointEntity {
             }
             _ if displaced => return,
             GraphPointEvent::Selected { .. } => {
-                control.selected = Some(control.callback.clone());
-                control.callback.clone()
+                control.selected.get_or_insert_with(|| control.callback.clone()).clone()
             }
             GraphPointEvent::ValuePreview { .. } => {
                 let Some(owner) = &control.selected else { return };
@@ -715,7 +787,7 @@ pub(crate) struct GraphPoint {
     guard: Rc<dyn Fn(&App) -> bool>,
     draw: GraphPointDraw,
     on_event: GraphPointCallback,
-    editor: Option<gpui::WeakEntity<crate::editor::Editor>>,
+    editor: Option<EditorBinding>,
 }
 
 pub(crate) fn graph_point(
@@ -736,8 +808,12 @@ pub(crate) fn graph_point(
 }
 
 impl GraphPoint {
-    pub(crate) fn editor(mut self, editor: gpui::WeakEntity<crate::editor::Editor>) -> Self {
-        self.editor = Some(editor);
+    pub(crate) fn editor(
+        mut self,
+        editor: gpui::WeakEntity<Editor>,
+        reserve: impl Fn(Rc<GraphContact>, &mut Editor, &mut Context<Editor>) -> bool + 'static,
+    ) -> Self {
+        self.editor = Some(EditorBinding { editor, reserve: Rc::new(reserve) });
         self
     }
 }

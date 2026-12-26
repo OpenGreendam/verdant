@@ -407,9 +407,12 @@ impl KnobBinding {
         if state.contact.input.get() != Some(input) {
             return None;
         }
-        // Capture can disappear or change owners after the last move. Check the token
-        // while it is still installed, including on an up with a queued preview.
-        if input == MoveGestureInput::Mouse && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx)) {
+        // Escape clears editor ownership before its deferred cancellation. Even an up
+        // with a queued preview must still own both the editor contact and mouse capture.
+        let owned = state.contact.window.get() == Some(window.window_handle())
+            && state.target.editor.upgrade().and_then(|editor| editor.read(cx).active_control_contact())
+                .is_some_and(|active| Rc::ptr_eq(&active, &state.contact));
+        if !owned || (input == MoveGestureInput::Mouse && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx))) {
             if let Some(lease) = state.lease.clone().filter(|lease| lease.is_active()) {
                 lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
             } else {
@@ -469,7 +472,15 @@ impl MoveGestureBinding for KnobBinding {
             if !matches!(outcome, ActionOutcome::Committed | ActionOutcome::Queued) {
                 return None;
             }
-            let generation = state.contact.begin(sample.input);
+            // A deferred Escape retains the old Rc. Reusing it would let that cancellation
+            // reach a replacement drag on this same keyed knob.
+            let contact = Rc::new(Contact::default());
+            contact.generation.set(state.contact.generation.get());
+            contact.window.set(Some(window.window_handle()));
+            *contact.lease.borrow_mut() = state.lease.as_ref().map(Rc::downgrade);
+            let generation = contact.begin(sample.input);
+            state.contact.input.set(None);
+            state.contact = contact;
             let _ = state.target.editor.update(cx, |editor, _| editor.set_control_contact(&state.contact));
             let reset = reset.then(|| {
                 state.contact.input.set(None);
@@ -649,23 +660,14 @@ impl RenderOnce for Knob {
 
         let state = window.use_keyed_state(key.clone(), cx, |window, cx| {
             let weak = cx.entity().downgrade();
-            let contact = Rc::new(Contact::default());
-            contact.window.set(Some(window.window_handle()));
             let focus = cx.focus_handle().tab_stop(!disabled).tab_index(0);
             let lease = MoveGestureLease::new(Box::new(KnobBinding { state: weak }));
-            *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
-            let blur_lease = lease.clone();
-            let blur_contact = contact.clone();
-            let blur_sub = cx.on_blur(&focus, window, move |_, window, cx| {
-                let generation = blur_contact.generation.get();
-                let blur_lease = blur_lease.clone();
-                let blur_contact = blur_contact.clone();
+            let blur_sub = cx.on_blur(&focus, window, move |state, window, cx| {
+                let blur_contact = state.contact.clone();
                 window.defer(cx, move |window, cx| {
                     // Focus changes can be delivered from inside an entity update.
                     // Cancel after that update unwinds, without retiring a newer drag.
-                    if blur_contact.generation.get() == generation && blur_contact.is_active() {
-                        blur_lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
-                    }
+                    blur_contact.cancel_in_window(window, cx);
                 });
             });
             KnobState {
@@ -679,7 +681,7 @@ impl RenderOnce for Knob {
                 pointer: None,
                 direct: None,
                 double_click: Rc::new(Cell::new(false)),
-                contact,
+                contact: Rc::new(Contact::default()),
                 capture: None,
                 bounds: None,
                 hitbox: None,
@@ -909,6 +911,72 @@ impl RenderOnce for Knob {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::TestAppContext;
+
+    struct DeviceKnob(Entity<Editor>);
+
+    impl gpui::Render for DeviceKnob {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let editor = self.0.read(cx);
+            let track = editor.session.track.clone();
+            let key = crate::instrument::instrument_key_for_generation(
+                &track, verdant_plugins::builtin_dsp::SYNTH_ID, editor.document_generation,
+            );
+            let target = DeviceTarget::Track(track);
+            let slot = crate::instrument::INSTRUMENT_SLOT;
+            let gain = editor.current_device_parameters(&target, slot, key).unwrap().into_iter().find(|d| d.id == "gain").unwrap();
+            knob(self.0.clone(), target, slot, key, gain, "Gain", editor.theme, 64.0)
+        }
+    }
+
+    #[gpui::test]
+    fn escape_before_mouse_up_rejects_the_preview_and_spares_the_next_drag(cx: &mut TestAppContext) {
+        use crate::native_test_support::{frames, instrument_project};
+        use gpui::{MouseMoveEvent, MouseUpEvent, PlatformInput, point, size};
+
+        let host = cx.open_window(size(px(240.0), px(180.0)), |window, cx| {
+            DeviceKnob(cx.new(|cx| Editor::for_native_test(instrument_project(), window, cx)))
+        });
+        host.update(cx, |_, window, _| window.activate_window()).unwrap();
+        frames(host, cx);
+        let release = |position, window: &mut Window, cx: &mut App| {
+            window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent {
+                position, button: MouseButton::Left, ..Default::default()
+            }), cx);
+        };
+        let (next, end, before) = host.update(cx, |host, window, cx| {
+            let before = host.0.read(cx).revision().get();
+            let start = test_knob_bounds(window, "Gain", cx).unwrap().center();
+            let end = start + point(px(0.0), px(18.0));
+            let drag = |window: &mut Window, cx: &mut App| {
+                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent {
+                    position: start, button: MouseButton::Left, ..Default::default()
+                }), cx);
+                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent {
+                    position: end, pressed_button: Some(MouseButton::Left), ..Default::default()
+                }), cx);
+                host.0.read(cx).active_control_contact().expect("knob owns a drag")
+            };
+            let old = drag(window, cx);
+            host.0.update(cx, |editor, cx| editor.run_command(crate::commands::AppCommand::Escape, window, cx));
+            assert!(!host.0.read(cx).has_control_contact());
+            assert!(old.is_active(), "the window has not delivered the deferred cancellation yet");
+            release(end, window, cx);
+            assert!(!old.is_active());
+            assert_eq!(host.0.read(cx).revision().get(), before);
+            (drag(window, cx), end, before)
+        }).unwrap();
+
+        cx.run_until_parked();
+        host.update(cx, |host, window, cx| {
+            assert!(next.is_active(), "the old Escape must not cancel the replacement");
+            assert_eq!(host.0.read(cx).revision().get(), before);
+            release(end, window, cx);
+            assert_eq!(host.0.read(cx).revision().get(), before + 1);
+        }).unwrap();
+        cx.run_until_parked();
+        host.update(cx, |host, _, cx| assert_eq!(host.0.read(cx).revision().get(), before + 1)).unwrap();
+    }
 
     #[test]
     fn gain_drag_preserves_180_pixels_for_the_full_30_db_range() {

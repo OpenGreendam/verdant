@@ -753,6 +753,11 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
                     ed.set_numeric(id, event_arg.clone(), event.value, NumericPhase::Commit, cx);
                 }
                 EventKind::Cancel | EventKind::Activate | EventKind::Edit => {
+                    if event.kind == EventKind::Cancel && cx.global::<NumericScrubState>().active.as_ref()
+                        .is_some_and(|(owner, key)| *owner == cx.entity_id() && key != &event_key)
+                    {
+                        return;
+                    }
                     cancel_numeric_scrub(cx.entity_id(), cx);
                     if ed.numeric_preview.as_ref().is_some_and(|(active_id, active_arg, _)| *active_id == id && *active_arg == event_arg) {
                         ed.numeric_preview = None; ed.sync_mixer();
@@ -1312,6 +1317,17 @@ mod pointer_boundary_tests {
 
     #[gpui::test]
     fn replacing_the_selected_note_retires_the_same_key_scrub(cx: &mut TestAppContext) {
+        retire_note_scrub(false, false, cx);
+    }
+
+    #[gpui::test]
+    fn select_all_retires_the_preview_even_if_release_precedes_render(cx: &mut TestAppContext) {
+        for release_before_render in [false, true] {
+            retire_note_scrub(true, release_before_render, cx);
+        }
+    }
+
+    fn retire_note_scrub(select_all: bool, release_before_render: bool, cx: &mut TestAppContext) {
         let mut project = crate::native_test_support::instrument_project();
         let first = verdant_domain::Note::new(0, 480, 60);
         let second = verdant_domain::Note::new(480, 480, 67);
@@ -1333,10 +1349,20 @@ mod pointer_boundary_tests {
                 position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
             }), cx);
         }).unwrap();
-        window.update(cx, |host, _, cx| {
+        window.update(cx, |host, window, cx| {
             assert!(host.editor.read(cx).numeric_preview.is_some());
-            host.editor.update(cx, |ed, _| ed.session.selection = [b.clone()].into());
-            host.arg = Arg::Note(b);
+            if select_all {
+                host.editor.update(cx, |ed, cx| ed.run_command(AppCommand::SelectAll, window, cx));
+                assert_eq!(host.editor.read(cx).session.selection.len(), 2);
+                if release_before_render {
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                        position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+                    }), cx);
+                }
+            } else {
+                host.editor.update(cx, |ed, _| ed.session.selection = [b.clone()].into());
+                host.arg = Arg::Note(b);
+            }
             cx.notify();
         }).unwrap();
         crate::native_test_support::frames(window, cx);
@@ -1350,7 +1376,7 @@ mod pointer_boundary_tests {
         }).unwrap();
         window.update(cx, |host, _, cx| {
             let ed = host.editor.read(cx);
-            assert_eq!(ed.numeric_value(host.id, host.arg.clone()), 67.0);
+            assert_eq!(ed.numeric_value(host.id, host.arg.clone()), if select_all { 60.0 } else { 67.0 });
             assert_eq!(ed.revision().get(), 0);
         }).unwrap();
     }

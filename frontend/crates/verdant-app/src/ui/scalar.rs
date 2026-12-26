@@ -273,9 +273,9 @@ impl Target {
             && (self.valid)(editor)
     }
 
-    fn dispatch(&self, contact: &Rc<Contact>, delivery: Delivery, event: Event, window: &mut Window, cx: &mut App) {
-        if self.window != window.window_handle() { return; }
-        let _ = self.editor.update(cx, |editor, cx| {
+    fn dispatch(&self, contact: &Rc<Contact>, delivery: Delivery, event: Event, window: &mut Window, cx: &mut App) -> bool {
+        if self.window != window.window_handle() { return false; }
+        self.editor.update(cx, |editor, cx| {
             // A later press may already have ended before this signal runs. The
             // editor retains its weak contact after release and clears it on Escape.
             let current = match delivery {
@@ -283,12 +283,19 @@ impl Target {
                 Delivery::Pointer | Delivery::Canceling => editor.proto_pointer_contact.as_ref()
                     .map_or(event.kind == EventKind::Cancel, |latest| latest.as_ptr() == Rc::as_ptr(contact)),
             };
-            if current && self.valid(editor)
-                && UiAuthority::for_editor(editor).with_scope(self.authority.scope.clone()) == self.authority
+            if !current || !self.valid(editor) { return false; }
+            // Selection changes retire numeric pills. Their outgoing contact
+            // still owns cleanup of its preview, never a write to the new selection.
+            let retiring_numeric = event.kind == EventKind::Cancel && self.numeric_target.is_some()
+                && delivery != Delivery::Direct && editor.proto_pointer_contact.is_some();
+            if !retiring_numeric
+                && UiAuthority::for_editor(editor).with_scope(self.authority.scope.clone()) != self.authority
             {
-                (self.callback)(editor, event, window, cx);
+                return false;
             }
-        });
+            (self.callback)(editor, event, window, cx);
+            true
+        }).unwrap_or(false)
     }
 }
 
@@ -299,24 +306,25 @@ fn emit_to_editor(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let Some((target, contact, delivery)) = state.update(cx, |owner, cx| {
-        if owner.control.proto.entity_id() != emitter || !event.value.is_finite() { return None; }
-        let projection = owner.control.proto.read(cx).projection();
-        let delivery = owner.control.delivery;
-        if projection.authority() != owner.target.authority.key()
-            || ((owner.spec.disabled || projection.disabled() || delivery == Delivery::Canceling)
-                && event.kind != EventKind::Cancel)
-        {
-            return None;
+    let owner = state.read(cx);
+    if owner.control.proto.entity_id() != emitter || !event.value.is_finite() { return; }
+    let projection = owner.control.proto.read(cx).projection();
+    let delivery = owner.control.delivery;
+    if projection.authority() != owner.target.authority.key()
+        || ((owner.spec.disabled || projection.disabled() || delivery == Delivery::Canceling)
+            && event.kind != EventKind::Cancel)
+        || (event.kind == EventKind::Cancel && owner.control.rollback.is_none())
+    {
+        return;
+    }
+    let target = owner.target.clone();
+    let contact = owner.contact.clone();
+    if !target.dispatch(&contact, delivery, event, window, cx) || event.kind == EventKind::Preview { return; }
+    state.update(cx, |owner, _| {
+        if owner.control.proto.entity_id() == emitter && Rc::ptr_eq(&owner.contact, &contact) {
+            owner.control.rollback = (event.kind == EventKind::Start).then_some(event.value);
         }
-        match event.kind {
-            EventKind::Start => owner.control.rollback = Some(event.value),
-            EventKind::Preview => {}
-            _ => owner.control.rollback = None,
-        }
-        Some((owner.target.clone(), owner.contact.clone(), delivery))
-    }) else { return };
-    target.dispatch(&contact, delivery, event, window, cx);
+    });
 }
 
 // The pointer's delivery lifetime extends through its queued terminal signal.
@@ -510,8 +518,10 @@ impl ScalarState {
             self.release_pointer(window, cx);
             self.control.proto.update(cx, |control, cx| control.actions(cx).cancel("Detached".into()));
         }
-        if let Some(value) = self.control.rollback.take() {
-            self.target.dispatch(&self.contact, Delivery::Canceling, Event { kind: EventKind::Cancel, value }, window, cx);
+        if let Some(value) = self.control.rollback
+            && self.target.dispatch(&self.contact, Delivery::Canceling, Event { kind: EventKind::Cancel, value }, window, cx)
+        {
+            self.control.rollback = None;
         }
     }
 
