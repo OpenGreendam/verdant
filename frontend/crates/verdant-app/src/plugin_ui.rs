@@ -54,7 +54,6 @@ struct PluginBrowserWindow {
     scanning: bool,
     selected: usize,
     collection: Option<crate::ui::collection::CollectionHandle>,
-    collection_engine: Option<crate::ui::scroll::EngineBinding>,
     message: String,
 }
 
@@ -174,7 +173,7 @@ impl Editor {
                                 let field = view.search.read(cx);
                                 if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
                                 if let Some(source) = view.collection.clone() {
-                                    source.filter_key_str(key, *shift, *command, false, &view.catalog_authority(), window, cx);
+                                    source.filter_key_str(key, *shift, *command, true, &view.catalog_authority(), window, cx);
                                 }
                             },
                             TextEvent::Failure(error) => { view.message = error.clone(); cx.notify(); },
@@ -182,7 +181,7 @@ impl Editor {
                         }
                     }).detach();
                     PluginBrowserWindow { editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
-                        client, track, slot, search, scanning: false, selected:0, collection:None, collection_engine:None, message: String::new() }
+                        client, track, slot, search, scanning: false, selected:0, collection:None, message: String::new() }
                 })
             }) { self.notice(format!("无法打开插件浏览器：{error}")); cx.notify(); }
         }
@@ -264,7 +263,7 @@ impl PluginBrowserWindow {
         }
     }
     fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,window:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
-        self.collection=Some(handle.clone()); self.collection_engine=Some(engine.clone());
+        self.collection=Some(handle.clone());
         let th=Theme::for_appearance(window.appearance()); let keyboard=handle.clone();
         let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(6.))
             .on_scroll(move|_,window,cx|engine.notify_input(window,cx))
@@ -314,14 +313,14 @@ impl PluginBrowserWindow {
         let view=cx.entity().downgrade();
         let event_auth=authority.clone();
         let sink:crate::ui::collection::Sink=std::rc::Rc::new(move|event,window,cx|{let _=view.update(cx,|view,cx|{
-            if view.catalog_authority()!=event_auth{return;}
+            if view.search.read(cx).value() != view.browser.query || view.catalog_authority() != event_auth { return; }
             match event {
                 CollectionEvent::Close => window.remove_window(),
                 CollectionEvent::Command { key, .. } => match key.as_ref() {
                     "focus-filter" => view.search.update(cx, |field, cx| { window.focus(&field.focus, cx); }),
                     "reveal" => {
-                        if let (Some(_source), Some(engine)) = (view.collection.clone(), view.collection_engine.clone()) {
-                            crate::ui::collection::reveal_item(_source.cursor(cx), engine, false, window);
+                        if let Some(source) = &view.collection {
+                            source.reveal_item(source.cursor(cx), window, cx);
                         }
                     }
                     _ => {}
@@ -329,8 +328,8 @@ impl PluginBrowserWindow {
                 CollectionEvent::Select { index, .. } => { view.selected = index; cx.notify(); }
                 CollectionEvent::Activate { index, .. } => view.insert_entry(index, window, cx),
                 CollectionEvent::Reveal { index } => {
-                    if let (Some(_source), Some(engine)) = (view.collection.clone(), view.collection_engine.clone()) {
-                        crate::ui::collection::reveal_item(index, engine, false, window);
+                    if let Some(source) = &view.collection {
+                        source.reveal_item(index, window, cx);
                     }
                 }
                 CollectionEvent::Context { .. } | CollectionEvent::Selection { .. } | CollectionEvent::Expand { .. } => {}

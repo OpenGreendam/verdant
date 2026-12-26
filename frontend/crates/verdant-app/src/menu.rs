@@ -797,7 +797,7 @@ pub fn context_menu_layer(ed: &Editor, menu: &OpenMenu, window: &mut Window, cx:
     layer
 }
 
-type CollectionSource = Rc<RefCell<Option<(CollectionHandle, EngineBinding)>>>;
+type CollectionSource = Rc<RefCell<Option<CollectionHandle>>>;
 
 fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, parent: Option<CollectionSource>,
     leaf_source: CollectionSource, _window: &mut Window, cx: &mut Context<Editor>) -> (impl IntoElement, CollectionSource) {
@@ -829,7 +829,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
     let id: SharedString = if path.is_empty() { "compiled-context-menu".into() } else { format!("compiled-submenu-{}", menu.instance).into() };
     let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &gpui::FocusHandle, engine: Option<EngineBinding>, window: &mut Window, cx: &mut gpui::App| {
         let engine = engine.expect("menu viewport binding");
-        *source_draw.borrow_mut() = Some((handle.clone(), engine.clone()));
+        *source_draw.borrow_mut() = Some(handle.clone());
         #[cfg(test)]
         {
             *snapshot.handle.borrow_mut() = Some(handle.clone());
@@ -886,8 +886,8 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
                 }
                 CollectionEvent::Select { index, .. } => {
                     if let Some(menu) = ed.interaction.menu_mut().and_then(|root| root.panel_mut(&path)) { menu.selected = index; }
-                    if let Some((_, engine)) = source_sink.borrow().clone() {
-                        crate::ui::collection::reveal_item(index, engine, false, window);
+                    if let Some(source) = source_sink.borrow().as_ref() {
+                        source.reveal_item(index, window, cx);
                     }
                     cx.notify();
                 }
@@ -902,7 +902,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
         .scroll_engine(Engine::Native(viewport))
         .unhandled_key(Rc::new(move |event, window, cx| {
             if event.keystroke.key == "left" && let Some(parent) = &parent
-                && let Some((source, _)) = parent.borrow().as_ref() {
+                && let Some(source) = parent.borrow().as_ref() {
                 crate::ui::collection::key(source, event, window, cx);
             }
         }));
@@ -992,7 +992,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
                             let ed = editor.read(cx);
                             let current = ed.interaction.menu().filter(|root| root.window == window.window_handle()).and_then(|root| root.panel(path));
                             if current.is_some_and(|panel| menu_authority(ed, panel, panel.branch_revision) == choose_auth)
-                                && let Some((child, _)) = leaf.borrow().as_ref() {
+                                && let Some(child) = leaf.borrow().as_ref() {
                                 child.focus_self(window, cx);
                             }
                         }

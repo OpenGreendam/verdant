@@ -62,8 +62,19 @@ impl PointTarget {
 
     fn owns(&self, drag: &DeviceDrag) -> bool {
         drag.key == self.target.key
+            && drag.track == self.target.track
+            && drag.slot == self.target.slot
+            && drag.scope == self.scope
             && drag.control == self.point.control
             && drag.surface.same(&self.surface)
+            && Some(&drag.basis) == self.basis.as_ref()
+    }
+
+    fn clear_preview(&self, ed: &mut Editor, cx: &mut gpui::Context<Editor>) {
+        if ed.interaction.device_drag().is_some_and(|drag| self.owns(drag)) {
+            let _ = ed.interaction.take_device_drag();
+            cx.notify();
+        }
     }
 
     fn values(&self, x: f64, y: f64) -> Option<Vec<(String, f64)>> {
@@ -82,16 +93,6 @@ impl PointTarget {
         values.extend(self.point.also.iter().cloned());
         values.iter().all(|(_, value)| value.is_finite()).then_some(values)
     }
-}
-
-fn clear_preview(target: &PointTarget, cx: &mut App) {
-    let _ = target.editor.update(cx, |ed, cx| {
-        if !ed.interaction.device_drag().is_some_and(|drag| target.owns(drag)) {
-            return;
-        }
-        let _ = ed.interaction.take_device_drag();
-        cx.notify();
-    });
 }
 
 #[derive(Clone)]
@@ -224,8 +225,7 @@ impl RenderOnce for Point {
                 GraphPointEvent::Selected { authority } if authority == expected_auth => {
                     let _ = target.editor.update(cx, |ed, cx| {
                         if !target.current(ed, cx) {
-                            let _ = ed.interaction.take_device_drag();
-                            cx.notify();
+                            target.clear_preview(ed, cx);
                             return;
                         }
                         if let Control::Band(index) = target.point.control {
@@ -261,6 +261,10 @@ impl RenderOnce for Point {
                         return;
                     };
                     let _ = target.editor.update(cx, |ed, cx| {
+                        if !target.current(ed, cx) {
+                            target.clear_preview(ed, cx);
+                            return;
+                        }
                         if let Some(drag) = ed
                             .interaction
                             .device_drag_mut()
@@ -288,8 +292,7 @@ impl RenderOnce for Point {
                     };
                     let _ = target.editor.update(cx, |ed, cx| {
                         if !target.current(ed, cx) {
-                            let _ = ed.interaction.take_device_drag();
-                            cx.notify();
+                            target.clear_preview(ed, cx);
                             return;
                         }
                         let _ = ed.interaction.take_device_drag();
@@ -301,7 +304,7 @@ impl RenderOnce for Point {
                     });
                 }
                 GraphPointEvent::InteractionCancel { authority } if authority == expected_auth => {
-                    clear_preview(target, cx);
+                    let _ = target.editor.update(cx, |ed, cx| target.clear_preview(ed, cx));
                 }
                 GraphPointEvent::ContextMenu { authority } if authority == expected_auth => {
                     let Some(menu) = target.menu.clone() else {

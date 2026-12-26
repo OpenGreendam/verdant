@@ -163,8 +163,11 @@ fn timeline_scrollbars_native_press_policy_selects_the_drag_origin(cx: &mut Test
                 assert!(window.captured_hitbox().is_some());
                 let expected = origin + geometry.delta(start, end);
                 up(end, false, window, cx);
-                near(viewport(host.editor.read(cx), arrange), expected);
+                assert!(window.captured_hitbox().is_none());
                 expected
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| settled(host, expected, 0, window, cx)).unwrap();
@@ -196,12 +199,15 @@ fn timeline_scrollbars_sample_terminal_shift_after_preview_repaint(cx: &mut Test
             crate::native_test_support::frames(window, cx);
             let end = start + point(px(29.0), px(0.0));
             let expected = origin + geometry.delta(start, end) * 0.1;
-            window.update(cx, |host, window, cx| {
+            window.update(cx, |_, window, cx| {
                 let s = snap(window, arrange, cx);
                 near(s.drag_origin, origin);
                 near(s.initial_value, INITIAL);
                 assert!(window.captured_hitbox().is_some());
                 up(end, true, window, cx);
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
                 near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
@@ -257,6 +263,43 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
                 settled(host, expected, revision, window, cx);
             }).unwrap();
         }
+    }
+}
+
+#[gpui::test]
+fn timeline_preview_rolls_back_on_detach_or_escape_before_same_update_up(cx: &mut TestAppContext) {
+    for detach in [false, true] {
+        let window = open(true, cx);
+        let start = window.update(cx, |host, window, cx| {
+            let start = Geometry::new(snap(window, true, cx), VISIBLE).slot_point();
+            down(start, window, cx);
+            assert_ne!(viewport(host.editor.read(cx), true), INITIAL);
+            assert!(window.captured_hitbox().is_some());
+            if detach {
+                host.arrange = false;
+                cx.notify();
+            } else {
+                host.editor.update(cx, |ed, cx| ed.run_command(AppCommand::Escape, window, cx));
+                up(start, false, window, cx);
+                assert!(window.captured_hitbox().is_none());
+            }
+            start
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            let ed = host.editor.read(cx);
+            near(viewport(ed, true), INITIAL);
+            near(viewport(ed, false), OTHER);
+            assert!(!ed.has_proto_pointer_contact());
+            assert!(window.captured_hitbox().is_none());
+            up(start + point(px(39.0), px(0.0)), false, window, cx);
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
+            let ed = host.editor.read(cx);
+            near(viewport(ed, true), INITIAL);
+            near(viewport(ed, false), OTHER);
+            assert_eq!(ed.revision().get(), 0);
+        }).unwrap();
     }
 }
 

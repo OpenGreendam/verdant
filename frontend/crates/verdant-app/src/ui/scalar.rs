@@ -1,18 +1,22 @@
-//! Native GPUI scalar continuous control (faders, pan, splitters, timeline
-//! scrollbars, dialog sliders) backed by `ControlGesturePlanner` and
-//! `MoveGestureLease` with monotonic `UiAuthority` validation.
+//! The compiled control owns the scalar transaction. GPUI owns contact,
+//! capture, coordinate mapping, focus, accessibility and the editor boundary.
 
 use std::{
-    cell::{Cell, RefCell},
+    cell::Cell,
+    collections::VecDeque,
     rc::Rc,
 };
 
 use gpui::{
-    AccessibleAction, App, Bounds, Context, Entity, FocusHandle, Focusable, HitboxBehavior,
+    AccessibleAction, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, HitboxBehavior,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce, Role,
     SharedString, WeakEntity, Window, canvas, div, prelude::*,
 };
-use verdant_session::{ControlEffect, ControlGesturePlanner, ControlGuards, GestureEvent, GesturePhase};
+use proto_ui_gpui_support::ActionOutcome;
+use verdant_continuous_control::{
+    VerdantContinuousControl as Control, VerdantContinuousControlProps as Props,
+    VerdantContinuousControlSignal as Signal,
+};
 
 use super::{
     MoveGestureBinding, MoveGestureCancelReason, MoveGestureInput, MoveGestureLease,
@@ -20,6 +24,7 @@ use super::{
     knob::Contact,
 };
 use crate::{
+    commands::{CommandArg, NumericId},
     editor::Editor,
     host_pointer::OwnedPointerCapture,
 };
@@ -77,16 +82,18 @@ pub(crate) fn test_scalar_snapshot(window: &Window, key: &str, cx: &App) -> Opti
     }
     let ent = weak.upgrade()?;
     let s = ent.read(cx);
-    let phase = match s.phase.get() {
-        GesturePhase::Idle => "idle",
-        GesturePhase::Armed => "armed",
-        GesturePhase::Dragging => "dragging",
+    let projection = s.control.proto.read(cx).projection();
+    let phase = match projection.phase() {
+        "idle" => "idle",
+        "armed" => "armed",
+        "dragging" => "dragging",
+        phase => panic!("unexpected scalar phase {phase}"),
     };
     Some(TestScalarSnapshot {
         bounds: *bounds,
-        value: s.live_value.get(),
-        initial_value: s.initial_value.get(),
-        drag_origin: s.drag_origin.get(),
+        value: projection.liveValue(),
+        initial_value: projection.initialValue(),
+        drag_origin: projection.dragOrigin(),
         min: s.spec.min,
         max: s.spec.max,
         step: s.spec.step,
@@ -115,7 +122,7 @@ pub(crate) fn test_scalar_set_disabled(window: &mut Window, key: &str, disabled:
     if let Some(ent) = weak.and_then(|w| w.upgrade()) {
         let lease = ent.update(cx, |s, _| {
             s.spec.disabled = disabled;
-            if disabled && s.phase.get() != GesturePhase::Idle {
+            if disabled && s.contact.is_active() {
                 s.lease.clone()
             } else {
                 None
@@ -127,7 +134,7 @@ pub(crate) fn test_scalar_set_disabled(window: &mut Window, key: &str, disabled:
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Spec {
     pub value: f64,
     pub min: f64,
@@ -148,6 +155,26 @@ pub(crate) struct Spec {
 }
 
 impl Spec {
+    fn props(&self, authority: &UiAuthority) -> Props {
+        Props {
+            label: self.label.clone(),
+            value: self.value,
+            min: self.min,
+            max: self.max,
+            defaultValue: self.default_value,
+            step: self.step,
+            fineStep: self.fine_step,
+            dragMode: self.drag_mode.into(),
+            trackPress: self.track_press.into(),
+            doubleAction: self.double_action.into(),
+            tapAction: self.tap_action.into(),
+            keyMode: self.key_mode.into(),
+            previewEcho: self.preview_echo,
+            disabled: self.disabled,
+            authority: authority.key(),
+        }
+    }
+
     pub fn slider(value: f64, min: f64, max: f64, label: impl Into<String>) -> Self {
         Self {
             value,
@@ -180,7 +207,7 @@ pub(crate) enum EventKind {
     Edit,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Event {
     pub kind: EventKind,
     pub value: f64,
@@ -218,6 +245,7 @@ type Visual = Rc<dyn Fn(Display, Actions, &mut Window, &mut App) -> gpui::AnyEle
 struct Target {
     editor: WeakEntity<Editor>,
     authority: UiAuthority,
+    numeric_target: Option<(NumericId, CommandArg)>,
     revision_num: u64,
     window: gpui::AnyWindowHandle,
     callback: Callback,
@@ -227,6 +255,16 @@ struct Target {
 }
 
 impl Target {
+    fn same_owner(&self, next: &Self) -> bool {
+        self.editor.entity_id() == next.editor.entity_id()
+            && self.window == next.window
+            && self.authority == next.authority
+            && self.numeric_target == next.numeric_target
+            && self.revision_num == next.revision_num
+            && self.dialog == next.dialog
+            && self.mixer_preview == next.mixer_preview
+    }
+
     fn valid(&self, editor: &Editor) -> bool {
         self.authority.matches_editor(editor)
             && editor.revision().get() == self.revision_num
@@ -234,41 +272,157 @@ impl Target {
             && editor.allows_scalar_edit(self.mixer_preview)
             && (self.valid)(editor)
     }
+
+    fn dispatch(&self, contact: &Rc<Contact>, delivery: Delivery, event: Event, window: &mut Window, cx: &mut App) {
+        if self.window != window.window_handle() { return; }
+        let _ = self.editor.update(cx, |editor, cx| {
+            // A later press may already have ended before this signal runs. The
+            // editor retains its weak contact after release and clears it on Escape.
+            let current = match delivery {
+                Delivery::Direct => !editor.has_control_contact(),
+                Delivery::Pointer | Delivery::Canceling => editor.proto_pointer_contact.as_ref()
+                    .map_or(event.kind == EventKind::Cancel, |latest| latest.as_ptr() == Rc::as_ptr(contact)),
+            };
+            if current && self.valid(editor)
+                && UiAuthority::for_editor(editor).with_scope(self.authority.scope.clone()) == self.authority
+            {
+                (self.callback)(editor, event, window, cx);
+            }
+        });
+    }
 }
 
-fn emit_to_editor(target: &Target, event: Event, window: &mut Window, cx: &mut App) {
-    if window.window_handle() != target.window || !event.value.is_finite() {
-        return;
-    }
-    let callback = target.callback.clone();
-    let _ = target.editor.update(cx, |editor, cx| {
-        if target.valid(editor) {
-            callback(editor, event, window, cx);
+fn emit_to_editor(
+    state: &Entity<ScalarState>,
+    emitter: gpui::EntityId,
+    event: Event,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let Some((target, contact, delivery)) = state.update(cx, |owner, cx| {
+        if owner.control.proto.entity_id() != emitter || !event.value.is_finite() { return None; }
+        let projection = owner.control.proto.read(cx).projection();
+        let delivery = owner.control.delivery;
+        if projection.authority() != owner.target.authority.key()
+            || ((owner.spec.disabled || projection.disabled() || delivery == Delivery::Canceling)
+                && event.kind != EventKind::Cancel)
+        {
+            return None;
         }
-    });
+        match event.kind {
+            EventKind::Start => owner.control.rollback = Some(event.value),
+            EventKind::Preview => {}
+            _ => owner.control.rollback = None,
+        }
+        Some((owner.target.clone(), owner.contact.clone(), delivery))
+    }) else { return };
+    target.dispatch(&contact, delivery, event, window, cx);
+}
+
+// The pointer's delivery lifetime extends through its queued terminal signal.
+#[derive(Clone, Copy, PartialEq)]
+enum Delivery { Direct, Pointer, Canceling }
+
+// Signals carry values but no authority. A changed owner gets a new publisher
+// and subscription, including when it subsequently returns to an earlier key.
+struct ScalarControl {
+    proto: Entity<Control>,
+    _signals: gpui::Subscription,
+    _changes: gpui::Subscription,
+    delivery: Delivery,
+    // Value published to the editor by started, retained until its terminal
+    // callback. A disappearing owner cannot receive a queued cancellation.
+    rollback: Option<f64>,
+    delivered: VecDeque<Event>,
+}
+
+impl ScalarControl {
+    fn new(props: Props, window: &Window, cx: &mut Context<ScalarState>) -> Self {
+        let proto = cx.new(|_| Control::new(props));
+        let changes = cx.observe(&proto, |state, emitter, cx| {
+            if state.control.proto.entity_id() == emitter.entity_id() {
+                cx.notify();
+            }
+        });
+        let signals = cx.subscribe_in(&proto, window, |state, emitter, signal: &Signal, window, cx| {
+            let id = emitter.entity_id();
+            if state.control.proto.entity_id() != id {
+                return;
+            }
+            let (kind, value) = match signal {
+                Signal::started(event) => (EventKind::Start, event.value),
+                Signal::previewed(event) => (EventKind::Preview, event.value),
+                Signal::committed(event) => (EventKind::Commit, event.value),
+                Signal::canceled(event) if event.reason == "tap-cancel"
+                    && state.control.delivery == Delivery::Pointer && state.spec.tap_action == "activate" => {
+                    // Only finish can identify a tap. The requested activation
+                    // supplies its one terminal editor callback.
+                    emitter.update(cx, |control, cx| control.actions(cx).requestActivate());
+                    return;
+                }
+                Signal::canceled(event) => (EventKind::Cancel, event.value),
+                Signal::activated(event) => (EventKind::Activate, event.value),
+                Signal::editRequested(event) => (EventKind::Edit, event.value),
+            };
+            let event = Event { kind, value };
+            // A native press can already have acquired its editor preview from
+            // the committed projection. Consume only that exact publication.
+            let delivered = state.control.delivered.front() == Some(&event);
+            if delivered {
+                state.control.delivered.pop_front();
+                if kind != EventKind::Cancel { return; }
+            }
+            let owner = cx.weak_entity();
+            window.defer(cx, move |window, cx| {
+                if let Some(owner) = owner.upgrade() {
+                    if !delivered {
+                        emit_to_editor(&owner, id, event, window, cx);
+                    }
+                    if !matches!(kind, EventKind::Start | EventKind::Preview) {
+                        owner.update(cx, |state, _| {
+                            if state.control.proto.entity_id() == id {
+                                state.control.delivery = Delivery::Direct;
+                            }
+                        });
+                    }
+                }
+            });
+        });
+        Self { proto, _signals: signals, _changes: changes, delivery: Delivery::Direct, rollback: None, delivered: VecDeque::new() }
+    }
 }
 
 #[derive(Clone)]
 pub(crate) struct Actions {
     state: WeakEntity<ScalarState>,
+    owner: Rc<()>,
 }
 
 impl Actions {
+    fn current(&self, window: &Window, cx: &App) -> Option<Entity<ScalarState>> {
+        let entity = self.state.upgrade()?;
+        let state = entity.read(cx);
+        (Rc::ptr_eq(&state.owner, &self.owner)
+            && state.target.window == window.window_handle()
+            && !state.spec.disabled)
+            .then_some(entity)
+    }
+
+    fn commit(&self, value: f64, window: &Window, cx: &mut App) {
+        let Some(entity) = self.current(window, cx) else { return };
+        let state = entity.read(cx);
+        if !value.is_finite() || state.contact.is_active() { return; }
+        let proto = state.control.proto.clone();
+        proto.update(cx, |control, cx| control.actions(cx).commitDirect(value));
+    }
+
     pub fn key(&self, event: &KeyDownEvent, window: &mut Window, cx: &mut App) -> bool {
-        let Some(ent) = self.state.upgrade() else {
-            return false;
-        };
-        if ent.read(cx).spec.disabled {
-            return false;
-        }
+        let Some(ent) = self.current(window, cx) else { return false };
         let mods = event.keystroke.modifiers;
         let fine = mods.shift;
         let key = event.keystroke.key.as_str();
-        let (target, spec, phase) = {
-            let s = ent.read(cx);
-            (s.target.borrow().clone(), s.spec.clone(), s.phase.get())
-        };
-        if phase != GesturePhase::Idle {
+        let state = ent.read(cx);
+        if state.contact.is_active() {
             if key == "escape" {
                 if let Some(lease) = ent.read(cx).lease.clone() {
                     lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
@@ -279,6 +433,7 @@ impl Actions {
             }
             return false;
         }
+        let spec = &state.spec;
         let step = if fine { spec.fine_step } else { spec.step };
         let table_point = spec.key_mode == "table-point";
         let next = match key {
@@ -290,30 +445,15 @@ impl Actions {
             "pagedown" if !table_point => Some((spec.value - step * 10.0).clamp(spec.min, spec.max)),
             "home" if !table_point => Some(spec.min),
             "end" if !table_point => Some(spec.max),
-            "enter" => {
-                emit_to_editor(
-                    &target,
-                    Event {
-                        kind: EventKind::Edit,
-                        value: spec.value,
-                    },
-                    window,
-                    cx,
-                );
-                window.prevent_default();
-                cx.stop_propagation();
-                return true;
-            }
-            "space" => {
-                emit_to_editor(
-                    &target,
-                    Event {
-                        kind: EventKind::Activate,
-                        value: spec.value,
-                    },
-                    window,
-                    cx,
-                );
+            "enter" | "space" => {
+                let proto = state.control.proto.clone();
+                proto.update(cx, |control, cx| {
+                    if key == "enter" {
+                        control.actions(cx).requestEdit()
+                    } else {
+                        control.actions(cx).requestActivate()
+                    }
+                });
                 window.prevent_default();
                 cx.stop_propagation();
                 return true;
@@ -322,15 +462,7 @@ impl Actions {
             _ => None,
         };
         if let Some(val) = next {
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Commit,
-                    value: val,
-                },
-                window,
-                cx,
-            );
+            self.commit(val, window, cx);
             window.prevent_default();
             cx.stop_propagation();
             return true;
@@ -339,68 +471,57 @@ impl Actions {
     }
 
     pub fn adjust(&self, direction: f64, fine: bool, window: &mut Window, cx: &mut App) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let (target, spec) = {
-            let s = ent.read(cx);
-            (s.target.borrow().clone(), s.spec.clone())
-        };
-        if spec.disabled || !direction.is_finite() {
-            return;
-        }
+        let Some(ent) = self.current(window, cx) else { return };
+        if !direction.is_finite() { return; }
+        let spec = &ent.read(cx).spec;
         let step = if fine { spec.fine_step } else { spec.step };
         let next = (spec.value + direction * step).clamp(spec.min, spec.max);
-        emit_to_editor(
-            &target,
-            Event {
-                kind: EventKind::Commit,
-                value: next,
-            },
-            window,
-            cx,
-        );
+        self.commit(next, window, cx);
     }
 
     pub fn reset(&self, window: &mut Window, cx: &mut App) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let (target, spec) = {
-            let s = ent.read(cx);
-            (s.target.borrow().clone(), s.spec.clone())
-        };
-        if spec.disabled {
-            return;
-        }
-        emit_to_editor(
-            &target,
-            Event {
-                kind: EventKind::Commit,
-                value: spec.default_value,
-            },
-            window,
-            cx,
-        );
+        let Some(ent) = self.current(window, cx) else { return };
+        let value = ent.read(cx).spec.default_value;
+        self.commit(value, window, cx);
     }
 }
 
 struct ScalarState {
     focus: FocusHandle,
-    target: RefCell<Target>,
+    owner: Rc<()>,
+    target: Target,
     spec: Spec,
-    geometry: RefCell<Geometry>,
-    track_geometry: RefCell<Option<TrackGeometry>>,
-    phase: Cell<GesturePhase>,
-    live_value: Cell<f64>,
-    initial_value: Cell<f64>,
-    drag_origin: Cell<f64>,
+    control: ScalarControl,
+    geometry: Geometry,
+    track_geometry: Option<TrackGeometry>,
+    // Native deltas can arrive before a queued begin publishes its projection.
+    mapping_origin: Option<f64>,
     double_click: Rc<Cell<bool>>,
     contact: Rc<Contact>,
-    capture: RefCell<Option<OwnedPointerCapture>>,
-    bounds: RefCell<Option<Bounds<Pixels>>>,
-    hitbox: RefCell<Option<gpui::HitboxId>>,
+    capture: Option<OwnedPointerCapture>,
+    bounds: Option<Bounds<Pixels>>,
+    hitbox: Option<gpui::HitboxId>,
     lease: Option<Rc<MoveGestureLease>>,
+}
+
+impl ScalarState {
+    fn retire_pointer(&mut self, window: &mut Window, cx: &mut App) {
+        if self.contact.is_active() {
+            self.release_pointer(window, cx);
+            self.control.proto.update(cx, |control, cx| control.actions(cx).cancel("Detached".into()));
+        }
+        if let Some(value) = self.control.rollback.take() {
+            self.target.dispatch(&self.contact, Delivery::Canceling, Event { kind: EventKind::Cancel, value }, window, cx);
+        }
+    }
+
+    fn release_pointer(&mut self, window: &mut Window, cx: &mut App) {
+        self.contact.input.set(None);
+        self.mapping_origin = None;
+        if let Some(capture) = self.capture.take() {
+            capture.release(window, cx);
+        }
+    }
 }
 
 impl Focusable for ScalarState {
@@ -422,12 +543,33 @@ struct ScalarBinding {
 }
 
 impl ScalarBinding {
+    fn pointer_value(
+        state: &ScalarState,
+        sample: &MoveGestureSample,
+        window: &Window,
+        cx: &App,
+    ) -> Option<f64> {
+        if state.spec.disabled || state.target.window != window.window_handle()
+            // Escape retires editor ownership before its deferred lease cancel.
+            // A final native sample in the same update must roll back too.
+            || state.target.editor.upgrade()?.read(cx).active_control_contact()
+                .is_none_or(|current| !Rc::ptr_eq(&current, &state.contact))
+            || (sample.input == MoveGestureInput::Mouse
+                && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx)))
+        {
+            return None;
+        }
+        let mapped = Self::sample_value(state, sample, window)?;
+        let value = if sample.modifiers.shift { mapped.fine } else { mapped.value };
+        value.is_finite().then(|| value.clamp(state.spec.min, state.spec.max))
+    }
+
     fn sample_value(
         state: &ScalarState,
         sample: &MoveGestureSample,
         window: &Window,
     ) -> Option<Sample> {
-        let bounds = (*state.bounds.borrow())?;
+        let bounds = state.bounds?;
         if !sample.position.x.is_finite()
             || !sample.position.y.is_finite()
             || !sample.total_delta.x.is_finite()
@@ -442,13 +584,7 @@ impl ScalarBinding {
         {
             return None;
         }
-        let initial = if state.phase.get() == GesturePhase::Idle {
-            state.spec.value
-        } else if state.track_geometry.borrow().is_some() {
-            state.drag_origin.get()
-        } else {
-            state.initial_value.get()
-        };
+        let initial = state.mapping_origin.unwrap_or(state.spec.value);
         if state.spec.drag_mode == "steps" {
             let dominant = if sample.total_delta.x.abs() >= sample.total_delta.y.abs() {
                 sample.total_delta.x
@@ -462,7 +598,7 @@ impl ScalarBinding {
                 jump: false,
             });
         }
-        let mapped = (state.geometry.borrow())(sample, bounds, initial);
+        let mapped = (state.geometry)(sample, bounds, initial);
         (mapped.value.is_finite() && mapped.fine.is_finite()).then_some(mapped)
     }
 }
@@ -479,7 +615,8 @@ impl MoveGestureBinding for ScalarBinding {
         if state.spec.disabled || Self::sample_value(state, sample, window).is_none() {
             return false;
         }
-        let target = state.target.borrow();
+        let target = &state.target;
+        if target.window != window.window_handle() { return false; }
         if super::gesture_surface::has_contact(target.editor.entity_id(), cx) {
             return false;
         }
@@ -493,314 +630,135 @@ impl MoveGestureBinding for ScalarBinding {
     }
 
     fn on_start(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let (target, contact, focus, hitbox_id, spec, bounds_opt, track_geom, double) =
+        let Some(ent) = self.state.upgrade() else { return };
+        let state = ent.read(cx);
+        let double = sample.input == MoveGestureInput::Mouse && state.double_click.replace(false);
+        let focus = state.focus.clone();
+        let spec = &state.spec;
+        let edit = double && spec.double_action == "edit";
+        if edit || ((double || sample.modifiers.alt) && spec.double_action == "reset") {
+            window.focus(&focus, cx);
             ent.update(cx, |state, cx| {
-                let target = state.target.borrow().clone();
-                let double =
-                    sample.input == MoveGestureInput::Mouse && state.double_click.replace(false);
-                state.contact.begin(sample.input);
-                let _ = target
-                    .editor
-                    .update(cx, |editor, _| editor.set_control_contact(&state.contact));
-                (
-                    target,
-                    state.contact.clone(),
-                    state.focus.clone(),
-                    *state.hitbox.borrow(),
-                    state.spec.clone(),
-                    *state.bounds.borrow(),
-                    state.track_geometry.borrow().clone(),
-                    double,
-                )
+                state.retire_pointer(window, cx);
+                state.control = ScalarControl::new(state.spec.props(&state.target.authority), window, cx);
+                let spec = &state.spec;
+                state.control.proto.update(cx, |control, cx| {
+                    if edit {
+                        control.actions(cx).requestEdit()
+                    } else {
+                        control.actions(cx).commitDirect(spec.default_value.clamp(spec.min, spec.max))
+                    }
+                });
             });
-
-        window.focus(&focus, cx);
-
-        if double && spec.double_action == "reset" || sample.modifiers.alt && spec.double_action == "reset" {
-            let def = spec.default_value.clamp(spec.min, spec.max);
-            contact.input.set(None);
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Commit,
-                    value: def,
-                },
-                window,
-                cx,
-            );
             return;
         }
 
-        let (origin_val, immediate_drag) = if let (Some(tg), Some(bounds)) = (track_geom, bounds_opt) {
-            let facts = tg(sample, bounds, spec.value);
-            if !facts.value.is_finite() {
-                contact.input.set(None);
-                return;
-            }
-            if !facts.thumb_hit && spec.track_press == "jump" {
-                (facts.value.clamp(spec.min, spec.max), true)
-            } else {
-                (spec.value, false)
-            }
+        let (candidate, jump) = if let (Some(track), Some(bounds)) = (&state.track_geometry, state.bounds) {
+            let hit = track(sample, bounds, spec.value);
+            (hit.value, !hit.thumb_hit)
         } else {
-            let Some(mapped) = Self::sample_value(ent.read(cx), sample, window) else {
-                contact.input.set(None);
-                return;
-            };
-            if mapped.jump && spec.track_press == "jump" {
-                (mapped.value.clamp(spec.min, spec.max), true)
-            } else {
-                (spec.value, false)
-            }
+            let Some(mapped) = Self::sample_value(state, sample, window) else { return };
+            (mapped.value, mapped.jump)
         };
-
-        let next_phase = if immediate_drag {
-            GesturePhase::Dragging
-        } else {
-            GesturePhase::Armed
-        };
-
-        ent.update(cx, |state, cx| {
-            state.phase.set(next_phase);
-            state.initial_value.set(spec.value);
-            state.drag_origin.set(origin_val);
-            state.live_value.set(origin_val);
-            if sample.input == MoveGestureInput::Mouse {
-                if let Some(hb) = hitbox_id {
-                    *state.capture.borrow_mut() = Some(OwnedPointerCapture::acquire(hb, window, cx));
+        if !candidate.is_finite() { return; }
+        let immediate = jump && spec.track_press == "jump";
+        let origin = if immediate { candidate.clamp(spec.min, spec.max) } else { spec.value };
+        let mapping_origin = if state.track_geometry.is_some() { origin } else { spec.value };
+        window.focus(&focus, cx);
+        let (emitter, published) = ent.update(cx, |state, cx| {
+            // The GPUI window may still have a queued release or Escape from a
+            // previous contact, even on the same keyed element and authority.
+            state.retire_pointer(window, cx);
+            state.control = ScalarControl::new(state.spec.props(&state.target.authority), window, cx);
+            let proto = &state.control.proto;
+            let outcome = proto.update(cx, |control, cx| control.actions(cx).begin(origin, immediate));
+            let mut published = [None, None];
+            match outcome {
+                ActionOutcome::Committed => {
+                    let p = proto.read(cx).projection();
+                    if p.disabled() || !p.active() { return (proto.entity_id(), published); }
+                    // The editor uses these facts synchronously for competing
+                    // gesture admission and for the jump's native preview.
+                    published[0] = Some(Event { kind: EventKind::Start, value: p.initialValue() });
+                    if p.dragging() {
+                        published[1] = Some(Event { kind: EventKind::Preview, value: p.liveValue() });
+                    }
+                    state.control.delivered.extend(published.into_iter().flatten());
                 }
+                ActionOutcome::Queued => {}
+                ActionOutcome::Disposed | ActionOutcome::Failed(_) => return (proto.entity_id(), published),
+            }
+            let contact = Rc::new(Contact::default());
+            contact.generation.set(state.contact.generation.get());
+            contact.window.set(Some(window.window_handle()));
+            *contact.lease.borrow_mut() = state.lease.as_ref().map(Rc::downgrade);
+            contact.begin(sample.input);
+            state.contact = contact;
+            state.control.delivery = Delivery::Pointer;
+            state.mapping_origin = Some(mapping_origin);
+            let _ = state.target.editor.update(cx, |editor, _| editor.set_control_contact(&state.contact));
+            if sample.input == MoveGestureInput::Mouse && let Some(hitbox) = state.hitbox {
+                state.capture = Some(OwnedPointerCapture::acquire(hitbox, window, cx));
             }
             cx.notify();
+            (proto.entity_id(), published)
         });
-
-        emit_to_editor(
-            &target,
-            Event {
-                kind: EventKind::Start,
-                value: spec.value,
-            },
-            window,
-            cx,
-        );
-        if immediate_drag {
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Preview,
-                    value: origin_val,
-                },
-                window,
-                cx,
-            );
+        for event in published.into_iter().flatten() {
+            emit_to_editor(&ent, emitter, event, window, cx);
         }
     }
 
     fn on_move(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let (target, phase, cap_ok, mapped, spec) = ent.update(cx, |state, cx| {
-            if state.contact.input.get() != Some(sample.input) {
-                return (None, GesturePhase::Idle, false, None, state.spec.clone());
+        let Some(ent) = self.state.upgrade() else { return };
+        let state = ent.read(cx);
+        if state.contact.input.get() != Some(sample.input) { return; }
+        let Some(value) = Self::pointer_value(state, sample, window, cx) else {
+            if let Some(lease) = state.lease.clone() {
+                lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
             }
-            let cap_ok = sample.input != MoveGestureInput::Mouse
-                || state
-                    .capture
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|c| c.is_current(window, cx));
-            let mapped = Self::sample_value(state, sample, window);
-            (
-                Some(state.target.borrow().clone()),
-                state.phase.get(),
-                cap_ok,
-                mapped,
-                state.spec.clone(),
-            )
-        });
-        let Some(target) = target else {
             return;
         };
-        if !cap_ok || mapped.is_none() {
-            self.on_cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
-            return;
-        }
-        let mapped = mapped.unwrap();
         let threshold = sample.total_delta.x.hypot(sample.total_delta.y) >= 3.0;
-        let plan = ControlGesturePlanner::plan(
-            phase,
-            GestureEvent::Move,
-            ControlGuards {
-                hit_control: true,
-                threshold_crossed: threshold,
-                ..Default::default()
-            },
-        );
-        let raw = if sample.modifiers.shift {
-            mapped.fine
-        } else {
-            mapped.value
-        };
-        let val = raw.clamp(spec.min, spec.max);
-        ent.update(cx, |state, cx| {
-            state.phase.set(plan.next_phase);
-            if plan.effects.contains(&ControlEffect::Preview) {
-                state.live_value.set(val);
-            }
-            cx.notify();
-        });
-        if plan.effects.contains(&ControlEffect::Preview) {
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Preview,
-                    value: val,
-                },
-                window,
-                cx,
-            );
-        }
+        let proto = state.control.proto.clone();
+        proto.update(cx, |control, cx| control.actions(cx).preview(value, threshold));
     }
 
     fn on_end(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let (target, phase, mapped, spec, initial, capture) = ent.update(cx, |state, _| {
-            if state.contact.input.get() != Some(sample.input) {
-                return (
-                    None,
-                    GesturePhase::Idle,
-                    None,
-                    state.spec.clone(),
-                    0.0,
-                    None,
-                );
-            }
-            state.contact.input.set(None);
-            let mapped = Self::sample_value(state, sample, window);
-            (
-                Some(state.target.borrow().clone()),
-                state.phase.get(),
-                mapped,
-                state.spec.clone(),
-                state.initial_value.get(),
-                state.capture.borrow_mut().take(),
-            )
-        });
-        let Some(target) = target else {
-            return;
-        };
-        if let Some(cap) = capture {
-            cap.release(window, cx);
-        }
-        let Some(mapped) = mapped else {
-            ent.update(cx, |state, cx| {
-                state.phase.set(GesturePhase::Idle);
-                state.live_value.set(initial);
-                cx.notify();
-            });
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Cancel,
-                    value: initial,
-                },
-                window,
-                cx,
-            );
+        let Some(ent) = self.state.upgrade() else { return };
+        let state = ent.read(cx);
+        if state.contact.input.get() != Some(sample.input) { return; }
+        let Some(value) = Self::pointer_value(state, sample, window, cx) else {
+            self.on_cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
             return;
         };
         let threshold = sample.total_delta.x.hypot(sample.total_delta.y) >= 3.0;
-        let next_phase = if phase == GesturePhase::Armed && threshold {
-            GesturePhase::Dragging
-        } else {
-            phase
-        };
-        let plan = ControlGesturePlanner::plan(next_phase, GestureEvent::Up, ControlGuards::default());
-        let val = if sample.modifiers.shift {
-            mapped.fine
-        } else {
-            mapped.value
-        }
-        .clamp(spec.min, spec.max);
         ent.update(cx, |state, cx| {
-            state.phase.set(GesturePhase::Idle);
-            state.live_value.set(val);
-            cx.notify();
+            state.release_pointer(window, cx);
+            // The final projection is idle for commit, edit and tap-cancel.
+            // Only the generated signal distinguishes those outcomes.
+            state.control.proto.update(cx, |control, cx| control.actions(cx).finish(value, threshold));
         });
-        if plan.effects.contains(&ControlEffect::Commit) {
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Commit,
-                    value: val,
-                },
-                window,
-                cx,
-            );
-        } else {
-            if spec.tap_action == "edit" {
-                emit_to_editor(
-                    &target,
-                    Event {
-                        kind: EventKind::Edit,
-                        value: initial,
-                    },
-                    window,
-                    cx,
-                );
-            } else {
-                emit_to_editor(
-                    &target,
-                    Event {
-                        kind: EventKind::Cancel,
-                        value: initial,
-                    },
-                    window,
-                    cx,
-                );
-            }
-        }
     }
 
-    fn on_cancel(&self, _: MoveGestureCancelReason, context: Option<(&mut Window, &mut App)>) {
-        let Some(ent) = self.state.upgrade() else {
-            return;
-        };
-        let Some((window, cx)) = context else {
-            return;
-        };
-        let (target, initial, capture, was_active) = ent.update(cx, |state, cx| {
-            let active = state.contact.input.replace(None).is_some()
-                || state.phase.get() != GesturePhase::Idle;
-            state.phase.set(GesturePhase::Idle);
-            let initial = state.initial_value.get();
-            state.live_value.set(initial);
-            cx.notify();
-            (
-                state.target.borrow().clone(),
-                initial,
-                state.capture.borrow_mut().take(),
-                active,
-            )
+    fn on_cancel(&self, reason: MoveGestureCancelReason, context: Option<(&mut Window, &mut App)>) {
+        let Some((window, cx)) = context else { return };
+        let Some(ent) = self.state.upgrade() else { return };
+        let restored = ent.update(cx, |state, cx| {
+            if !state.contact.is_active() { return None; }
+            state.release_pointer(window, cx);
+            state.control.delivery = Delivery::Canceling;
+            let proto = &state.control.proto;
+            let active = proto.read(cx).projection().active();
+            let outcome = proto.update(cx, |control, cx| control.actions(cx).cancel(format!("{reason:?}")));
+            if !active || outcome != ActionOutcome::Committed { return None; }
+            let p = proto.read(cx).projection();
+            if p.active() || p.liveValue() != p.initialValue() { return None; }
+            let rollback = Event { kind: EventKind::Cancel, value: p.liveValue() };
+            state.control.delivered.push_back(rollback);
+            Some((proto.entity_id(), rollback))
         });
-        if let Some(cap) = capture {
-            cap.release(window, cx);
-        }
-        if was_active {
-            emit_to_editor(
-                &target,
-                Event {
-                    kind: EventKind::Cancel,
-                    value: initial,
-                },
-                window,
-                cx,
-            );
+        if let Some((id, event)) = restored {
+            emit_to_editor(&ent, id, event, window, cx);
         }
     }
 }
@@ -809,6 +767,7 @@ impl MoveGestureBinding for ScalarBinding {
 pub(crate) struct Scalar {
     editor: Entity<Editor>,
     key: SharedString,
+    numeric_target: Option<(NumericId, CommandArg)>,
     spec: Spec,
     geometry: Geometry,
     track_geometry: Option<TrackGeometry>,
@@ -829,6 +788,7 @@ pub(crate) fn scalar(
     Scalar {
         editor,
         key: key.into(),
+        numeric_target: None,
         spec,
         geometry: Rc::new(geometry),
         track_geometry: None,
@@ -840,6 +800,11 @@ pub(crate) fn scalar(
 }
 
 impl Scalar {
+    pub(crate) fn numeric_target(mut self, id: NumericId, arg: CommandArg) -> Self {
+        self.numeric_target = Some((id, arg));
+        self
+    }
+
     pub fn track_begin(
         mut self,
         geometry: impl Fn(&MoveGestureSample, Bounds<Pixels>, f64) -> TrackPress + 'static,
@@ -869,6 +834,7 @@ impl RenderOnce for Scalar {
         let target = Target {
             editor: self.editor.downgrade(),
             authority: authority.clone(),
+            numeric_target: self.numeric_target,
             revision_num: editor.revision().get(),
             window: window.window_handle(),
             callback: self.callback,
@@ -880,6 +846,9 @@ impl RenderOnce for Scalar {
         let key = SharedString::from(format!("ui-scalar-{}", self.key));
 
         let state = window.use_keyed_state(key.clone(), cx, |window, cx| {
+            cx.on_release_in(window, |state: &mut ScalarState, window, cx| {
+                state.retire_pointer(window, cx);
+            }).detach();
             let weak = cx.entity().downgrade();
             let contact = Rc::new(Contact::default());
             contact.window.set(Some(window.window_handle()));
@@ -887,53 +856,66 @@ impl RenderOnce for Scalar {
             *contact.lease.borrow_mut() = Some(Rc::downgrade(&lease));
             ScalarState {
                 focus: cx.focus_handle(),
-                target: RefCell::new(target.clone()),
+                owner: Rc::new(()),
+                target: target.clone(),
                 spec: spec.clone(),
-                geometry: RefCell::new(self.geometry.clone()),
-                track_geometry: RefCell::new(self.track_geometry.clone()),
-                phase: Cell::new(GesturePhase::Idle),
-                live_value: Cell::new(spec.value),
-                initial_value: Cell::new(spec.value),
-                drag_origin: Cell::new(spec.value),
+                control: ScalarControl::new(spec.props(&authority), window, cx),
+                geometry: self.geometry.clone(),
+                track_geometry: self.track_geometry.clone(),
+                mapping_origin: None,
                 double_click: Rc::new(Cell::new(false)),
                 contact,
-                capture: RefCell::new(None),
-                bounds: RefCell::new(None),
-                hitbox: RefCell::new(None),
+                capture: None,
+                bounds: None,
+                hitbox: None,
                 lease: Some(lease),
             }
         });
 
-        let cancel_needed = state.update(cx, |s, _| {
-            let auth_changed = s.target.borrow().authority != authority
-                || s.target.borrow().dialog != target.dialog;
-            *s.target.borrow_mut() = target;
-            *s.geometry.borrow_mut() = self.geometry;
-            *s.track_geometry.borrow_mut() = self.track_geometry;
-            let active = s.phase.get() != GesturePhase::Idle;
-            if !active || (!spec.preview_echo && (s.spec.value - spec.value).abs() > 1e-12) {
-                s.live_value.set(spec.value);
-            }
-            s.spec = spec.clone();
-            (spec.disabled || auth_changed) && active
-        });
-
-        if cancel_needed {
-            if let Some(lease) = state.read(cx).lease.clone() {
-                lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
-            }
+        let old = state.read(cx);
+        let replace = !old.target.same_owner(&target) || old.spec.disabled != spec.disabled;
+        if replace && old.contact.is_active() && let Some(lease) = old.lease.clone() {
+            // Roll back only the outgoing owner's capture and preview.
+            lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
         }
+
+        state.update(cx, |s, cx| {
+            let focused = s.focus.is_focused(window);
+            if replace {
+                s.retire_pointer(window, cx);
+                s.owner = Rc::new(());
+                s.control = ScalarControl::new(spec.props(&authority), window, cx);
+            }
+            let changed = s.spec != spec;
+            let force = !spec.preview_echo && (s.spec.value - spec.value).abs() > 1e-12;
+            s.control.proto.update(cx, |control, cx| {
+                if !replace && changed {
+                    control.set_props(spec.props(&authority), cx);
+                }
+                let p = control.projection();
+                if p.liveValue() != spec.value {
+                    control.actions(cx).syncExternalValue(spec.value, force);
+                }
+                if p.focused() != focused {
+                    control.actions(cx).setFocused(focused);
+                }
+            });
+            s.target = target;
+            s.geometry = self.geometry;
+            s.track_geometry = self.track_geometry;
+            s.spec = spec.clone();
+        });
 
         let (focus, display, lease, double_click, state_weak) = {
             let s = state.read(cx);
-            let focused = s.focus.is_focused(window);
+            let projection = s.control.proto.read(cx).projection();
             (
                 s.focus.clone(),
                 Display {
-                    value: s.live_value.get(),
-                    initial: s.initial_value.get(),
-                    active: s.phase.get() != GesturePhase::Idle,
-                    focus_visible: focused,
+                    value: projection.liveValue(),
+                    initial: projection.initialValue(),
+                    active: projection.active(),
+                    focus_visible: projection.focused(),
                 },
                 s.lease.clone(),
                 s.double_click.clone(),
@@ -947,12 +929,13 @@ impl RenderOnce for Scalar {
 
         let actions = Actions {
             state: state_weak.clone(),
+            owner: state.read(cx).owner.clone(),
         };
         let visual = (self.visual)(display, actions.clone(), window, cx);
         let kb_actions = actions.clone();
         let a11y_inc = actions.clone();
         let a11y_dec = actions.clone();
-        let a11y_set = state_weak.clone();
+        let a11y_set = actions;
         let canvas_state = state_weak;
         #[cfg(test)]
         let test_key = self.key.clone();
@@ -991,21 +974,10 @@ impl RenderOnce for Scalar {
                 let Some(gpui::accesskit::ActionData::NumericValue(v)) = data else {
                     return;
                 };
-                if let Some(ent) = a11y_set.upgrade() {
-                    let (target, spec) = {
-                        let s = ent.read(cx);
-                        (s.target.borrow().clone(), s.spec.clone())
-                    };
-                    if !spec.disabled && v.is_finite() {
-                        emit_to_editor(
-                            &target,
-                            Event {
-                                kind: EventKind::Commit,
-                                value: v.clamp(spec.min, spec.max),
-                            },
-                            window,
-                            cx,
-                        );
+                if let Some(ent) = a11y_set.current(window, cx) {
+                    let spec = &ent.read(cx).spec;
+                    if v.is_finite() {
+                        a11y_set.commit(v.clamp(spec.min, spec.max), window, cx);
                     }
                 }
             })
@@ -1016,8 +988,8 @@ impl RenderOnce for Scalar {
                     move |bounds, hitbox, window, cx| {
                         if let Some(ent) = canvas_state.upgrade() {
                             ent.update(cx, |s, _| {
-                                *s.bounds.borrow_mut() = Some(bounds);
-                                *s.hitbox.borrow_mut() = Some(hitbox.id);
+                                s.bounds = Some(bounds);
+                                s.hitbox = Some(hitbox.id);
                             });
                         }
                         #[cfg(test)]

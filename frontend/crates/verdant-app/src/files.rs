@@ -877,11 +877,14 @@ impl Render for ScoreExportDialog {
         let entity = cx.entity(); let basis = authority.clone();
         let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle:&crate::ui::overlay::OverlayHandle, _focus:&gpui::FocusHandle, _window:&mut Window, _cx:&mut gpui::App| {
             let handle = handle.clone(); let auth = basis.clone(); let entity = entity.clone();
-            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_focus:&gpui::FocusHandle, _engine: Option<crate::ui::scroll::EngineBinding>, window:&mut Window, cx:&mut gpui::App| {
-                entity.update(cx, |view,cx| {
+            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, window, cx| {
+                let scroll = engine.expect("score export viewport binding").handle(cx);
+                let form = entity.update(cx, |view,cx| {
                     view.overlay = Some((handle.clone(), auth.clone()));
                     view.native_content(&handle,&auth,window,cx)
-                })
+                });
+                div().id("score-export-form").size_full().overflow_y_scroll().track_scroll(&scroll)
+                    .child(form).into_any_element()
             });
             crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false).into_any_element()
         });

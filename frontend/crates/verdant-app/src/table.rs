@@ -127,6 +127,7 @@ pub fn note_table(ed: &mut Editor, entity: Entity<Editor>, _window: &mut Window,
     let editor = entity.downgrade();
     let sink = std::rc::Rc::new(move |event: CollectionEvent, window: &mut Window, cx: &mut gpui::App| {
         let _ = editor.update(cx, |ed, cx| {
+            if table_authority(ed) != authority { return; }
             match event {
                 CollectionEvent::Select { index, extend } => ed.table_select(index, extend, cx),
                 CollectionEvent::Activate { index, extend } => {
@@ -278,6 +279,8 @@ fn point_collection(ed: &Editor, entity: Entity<Editor>, note: NoteId) -> Collec
     let editor = entity.downgrade();
     let sink = std::rc::Rc::new(move |event: CollectionEvent, window: &mut Window, cx: &mut gpui::App| {
         let _ = editor.update(cx, |ed, cx| {
+            let current = ed.active_track().and_then(|track| track.notes.get(ed.table_cursor));
+            if current.is_none_or(|row| row.id != note) || point_authority(ed, &note) != authority { return; }
             match event {
                 CollectionEvent::Close => { window.focus(&ed.focus_table, cx); cx.notify(); }
                 CollectionEvent::Select { index, .. } | CollectionEvent::Activate { index, .. } => {

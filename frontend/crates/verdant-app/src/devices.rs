@@ -2341,9 +2341,9 @@ mod compiled_control_tests {
     #[gpui::test]
     fn compiled_control_protocol_selects_drags_commits_and_resets(cx: &mut TestAppContext) {
         let window = open(cx);
+        let start = point(px(12.0), px(12.0));
         window.update(cx, |host, window, cx| {
             host.events.borrow_mut().clear();
-            let start = point(px(12.0), px(12.0));
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
@@ -2357,8 +2357,11 @@ mod compiled_control_tests {
                 button: MouseButton::Left,
                 ..Default::default()
             }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             let evs: Vec<_> = host.events.borrow_mut().drain(..).collect();
-            assert!(evs.iter().any(|e| matches!(e, GraphPointEvent::Selected { .. })));
+            assert!(matches!(evs.first(), Some(GraphPointEvent::Selected { .. })));
             let commit = evs.iter().rev().find_map(|e| match e {
                 GraphPointEvent::ValueCommit { x, y, reset, .. } => Some((*x, *y, *reset)),
                 _ => None,
@@ -2371,10 +2374,15 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
-            host.events.borrow_mut().clear();
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
+            assert!(matches!(host.events.borrow().as_slice(), [
+                GraphPointEvent::Selected { .. }, GraphPointEvent::InteractionCancel { .. }
+            ]));
             assert!(host.events.borrow().iter().all(|e| !matches!(e, GraphPointEvent::ValueCommit { .. })));
 
             // Double-click and Alt+click reset.
@@ -2382,7 +2390,15 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, click_count: 2, ..Default::default()
             }), cx);
-            assert!(host.events.borrow().iter().any(|e| matches!(e, GraphPointEvent::ValueCommit { reset: true, .. })));
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, _, _| {
+            assert!(matches!(host.events.borrow().as_slice(), [
+                GraphPointEvent::Selected { .. }, GraphPointEvent::ValueCommit { reset: true, .. }
+            ]));
             let _ = GraphAxis::X;
         }).unwrap();
     }
@@ -2411,6 +2427,8 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: point(px(100.0), px(12.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+        }).unwrap();
+        window.update(cx, |host, _, _| {
             assert!(host.events.borrow().is_empty(), "a late release cannot commit a cancelled proposal");
         }).unwrap();
     }

@@ -176,7 +176,9 @@ impl gpui::RenderOnce for MixerTracks {
             let Some((source, engine)) = source.borrow().clone() else { return; };
             match event {
                 CollectionEvent::Reveal { index } => {
-                    crate::ui::collection::reveal_item(index, engine, true, window);
+                    if entity.upgrade().is_some_and(|editor| mixer_authority(editor.read(cx)) == basis) {
+                        source.reveal_item(index, window, cx);
+                    }
                 }
                 CollectionEvent::Select { index, .. } | CollectionEvent::Activate { index, .. } => {
                     let _ = entity.update(cx, |ed, cx| {
@@ -186,7 +188,7 @@ impl gpui::RenderOnce for MixerTracks {
                             source.reconcile(cx);
                             return;
                         }
-                        crate::ui::collection::reveal_item(index, engine.clone(), true, window);
+                        source.reveal_item(index, window, cx);
                     });
                 }
                 CollectionEvent::Context { index, position, keyboard } => {
@@ -974,13 +976,17 @@ mod pointer_boundary_tests {
                 } else {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
                 }
+                assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event");
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(100.0), px(30.0)), button: MouseButton::Left, ..Default::default() }), cx);
+            }).unwrap();
+            // All inputs above share one update. GPUI now delivers the queued
+            // preview and cancellation before we inspect the editor transaction.
+            window.update(cx, |host, window, cx| {
                 let ed = host.editor.read(cx);
                 assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
                 let s = snap(host, window, cx);
                 assert_eq!(s.phase, "idle");
                 assert_eq!(s.value, 0.);
-                assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event");
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(100.0), px(30.0)), button: MouseButton::Left, ..Default::default() }), cx);
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
             }).unwrap();
         } } }
@@ -994,6 +1000,9 @@ mod pointer_boundary_tests {
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                     position: point(px(240.0), px(170.0)), button: MouseButton::Left, ..Default::default()
                 }), cx);
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 1, "a stopped bubble cannot discard the valid terminal sample");
                 assert_eq!(snap(host, window, cx).phase, "idle");
                 let ed = host.editor.read(cx);
@@ -1035,11 +1044,14 @@ mod pointer_boundary_tests {
                     assert_eq!(ed.revision().get(), 0, "preview does not write an undo step");
                 }).unwrap();
             }
-            window.update(cx, |host, window, cx| {
+            window.update(cx, |_, window, cx| {
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                     position: point(px(95.0), px(60.0)), button: MouseButton::Left,
                     modifiers: gpui::Modifiers { shift: fine, ..Default::default() }, ..Default::default()
                 }), cx);
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 let ed = host.editor.read(cx);
                 assert_eq!(ed.revision().get(), 1, "one completed drag creates one transaction");
                 let raw = if master { crate::mix::MasterBusSettings::from_project(ed.project()).pan_permille }
@@ -1145,11 +1157,13 @@ mod escape_route_tests {
                     position: start + point(px(22.0), px(0.0)),
                     pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
+                assert!(window.captured_hitbox().is_some());
+                (accepted, start)
+            }).unwrap();
+            cx.update_window(window.into(), |_, window, cx| {
                 let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap();
                 assert_eq!(s.phase, "dragging");
                 assert_ne!(s.value, accepted);
-                assert!(window.captured_hitbox().is_some());
-                (accepted, start)
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             let contact = window.update(cx, |editor, _, _| {
