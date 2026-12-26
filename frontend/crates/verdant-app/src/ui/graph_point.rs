@@ -644,7 +644,6 @@ impl Render for GraphPointEntity {
         let state_dec = self.state.clone();
         let state_axis = self.state.clone();
         let state_set = self.state.clone();
-        let lease_kbd = self.lease.clone();
         let ent_kbd = cx.entity().downgrade();
         let ent_axis = cx.entity().downgrade();
 
@@ -663,8 +662,13 @@ impl Render for GraphPointEntity {
                 let ks = &event.keystroke;
                 let key = ks.key.as_str();
                 if key.eq_ignore_ascii_case("escape") {
-                    lease_kbd.cancel(MoveGestureCancelReason::HostCancel, window, cx);
-                    cx.stop_propagation();
+                    // After release the editor still owns the queued proposal. Let
+                    // Escape reach it unless this point cancelled a live contact.
+                    let contact = state_kbd.borrow().contact.clone();
+                    if contact.cancel_in_window(window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 if ks.modifiers.control || ks.modifiers.platform || ks.modifiers.alt {
