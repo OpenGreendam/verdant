@@ -24,17 +24,9 @@ mod __pui_generated {
         pub pressed: bool,
     }
 
-    fn __pui_changed_0(l: &VerdantPerformanceKeyData0, r: &VerdantPerformanceKeyData0) -> bool {
-        p::diff_f64(l.generation, r.generation) || l.pressed != r.pressed
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantPerformanceKeyData1 {
         pub note: f64,
-    }
-
-    fn __pui_changed_1(l: &VerdantPerformanceKeyData1, r: &VerdantPerformanceKeyData1) -> bool {
-        p::diff_f64(l.note, r.note)
     }
 
     #[derive(Clone, Debug)]

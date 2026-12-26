@@ -26,21 +26,10 @@ mod __pui_generated {
         pub y: f64,
     }
 
-    fn __pui_changed_0(l: &VerdantGestureSurfaceData0, r: &VerdantGestureSurfaceData0) -> bool {
-        p::diff_f64(l.lease, r.lease)
-            || l.pointerKind != r.pointerKind
-            || p::diff_f64(l.x, r.x)
-            || p::diff_f64(l.y, r.y)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantGestureSurfaceData1 {
         pub lease: f64,
         pub pointerKind: String,
-    }
-
-    fn __pui_changed_1(l: &VerdantGestureSurfaceData1, r: &VerdantGestureSurfaceData1) -> bool {
-        p::diff_f64(l.lease, r.lease) || l.pointerKind != r.pointerKind
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -49,17 +38,9 @@ mod __pui_generated {
         pub reason: String,
     }
 
-    fn __pui_changed_2(l: &VerdantGestureSurfaceData2, r: &VerdantGestureSurfaceData2) -> bool {
-        p::diff_f64(l.lease, r.lease) || l.reason != r.reason
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantGestureSurfaceData3 {
         pub command: String,
-    }
-
-    fn __pui_changed_3(l: &VerdantGestureSurfaceData3, r: &VerdantGestureSurfaceData3) -> bool {
-        l.command != r.command
     }
 
     #[derive(Clone, Debug)]

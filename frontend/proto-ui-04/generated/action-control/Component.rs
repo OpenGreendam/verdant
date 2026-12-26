@@ -24,26 +24,14 @@ mod __pui_generated {
         pub selected: bool,
     }
 
-    fn __pui_changed_0(l: &VerdantActionControlData0, r: &VerdantActionControlData0) -> bool {
-        l.origin != r.origin || l.selected != r.selected
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantActionControlData1 {
         pub label: String,
     }
 
-    fn __pui_changed_1(l: &VerdantActionControlData1, r: &VerdantActionControlData1) -> bool {
-        l.label != r.label
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantActionControlData2 {
         pub index: f64,
-    }
-
-    fn __pui_changed_2(l: &VerdantActionControlData2, r: &VerdantActionControlData2) -> bool {
-        p::diff_f64(l.index, r.index)
     }
 
     #[derive(Clone, Debug)]

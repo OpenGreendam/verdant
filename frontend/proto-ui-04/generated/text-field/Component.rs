@@ -24,17 +24,9 @@ mod __pui_generated {
         pub value: String,
     }
 
-    fn __pui_changed_0(l: &VerdantTextFieldData0, r: &VerdantTextFieldData0) -> bool {
-        l.composing != r.composing || l.value != r.value
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantTextFieldData1 {
         pub value: String,
-    }
-
-    fn __pui_changed_1(l: &VerdantTextFieldData1, r: &VerdantTextFieldData1) -> bool {
-        l.value != r.value
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -43,20 +35,12 @@ mod __pui_generated {
         pub value: String,
     }
 
-    fn __pui_changed_2(l: &VerdantTextFieldData2, r: &VerdantTextFieldData2) -> bool {
-        l.forward != r.forward || l.value != r.value
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantTextFieldData3 {
         pub command: bool,
         pub key: String,
         pub shift: bool,
         pub value: String,
-    }
-
-    fn __pui_changed_3(l: &VerdantTextFieldData3, r: &VerdantTextFieldData3) -> bool {
-        l.command != r.command || l.key != r.key || l.shift != r.shift || l.value != r.value
     }
 
     #[derive(Clone, Debug)]

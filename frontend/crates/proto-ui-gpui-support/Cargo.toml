@@ -13,3 +13,5 @@ gpui-blanket-into-element = []
 
 [dependencies]
 gpui = { workspace = true }
+image = { version = "0.25", default-features = false }
+svgtypes = "0.16.1"

@@ -23,21 +23,11 @@ mod __pui_generated {
         pub normalized: f64,
     }
 
-    fn __pui_changed_0(l: &VerdantNormalizedKnobData0, r: &VerdantNormalizedKnobData0) -> bool {
-        p::diff_f64(l.normalized, r.normalized)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantNormalizedKnobData1 {
         pub normalized: f64,
         pub origin: f64,
         pub reset: bool,
-    }
-
-    fn __pui_changed_1(l: &VerdantNormalizedKnobData1, r: &VerdantNormalizedKnobData1) -> bool {
-        p::diff_f64(l.normalized, r.normalized)
-            || p::diff_f64(l.origin, r.origin)
-            || l.reset != r.reset
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -46,17 +36,9 @@ mod __pui_generated {
         pub restore: f64,
     }
 
-    fn __pui_changed_2(l: &VerdantNormalizedKnobData2, r: &VerdantNormalizedKnobData2) -> bool {
-        l.reason != r.reason || p::diff_f64(l.restore, r.restore)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantNormalizedKnobData3 {
         pub label: String,
-    }
-
-    fn __pui_changed_3(l: &VerdantNormalizedKnobData3, r: &VerdantNormalizedKnobData3) -> bool {
-        l.label != r.label
     }
 
     #[derive(Clone, Debug)]

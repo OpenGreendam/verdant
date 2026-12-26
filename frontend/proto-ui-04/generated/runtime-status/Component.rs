@@ -23,10 +23,6 @@ mod __pui_generated {
         pub open: bool,
     }
 
-    fn __pui_changed_0(l: &VerdantRuntimeStatusData0, r: &VerdantRuntimeStatusData0) -> bool {
-        l.open != r.open
-    }
-
     #[derive(Clone, Debug)]
     pub struct VerdantRuntimeStatusProps {
         pub label: String,
@@ -238,10 +234,6 @@ mod __pui_generated {
             }
         }
 
-        fn __pui_fn_1(p1: &str) -> g::ArcCow<'static, [Str]> {
-            Self::__pui_fn_0(p1)
-        }
-
         fn __pui_fn_2(arg_0: &str) -> g::ArcCow<'static, [Str]> {
             if arg_0 == "success" {
                 return {
@@ -284,18 +276,6 @@ mod __pui_generated {
                 g::ArcCow::Borrowed(T)
             }
         }
-
-        fn __pui_fn_3(p1: &str) -> g::ArcCow<'static, [Str]> {
-            Self::__pui_fn_2(p1)
-        }
-
-        fn __pui_fn_7(p1: &str) -> g::ArcCow<'static, [Str]> {
-            Self::__pui_fn_3(p1)
-        }
-
-        fn __pui_fn_9(p1: &str) -> g::ArcCow<'static, [Str]> {
-            Self::__pui_fn_1(p1)
-        }
     }
 
     impl g::Render for VerdantRuntimeStatus {
@@ -310,7 +290,7 @@ mod __pui_generated {
                 .id(("VerdantRuntimeStatus", cx.entity_id()))
                 .role(g::Role::Button);
             node = node.aria_label(text_2.clone());
-            let tokens = Self::__pui_fn_9(self.props.tone.as_str());
+            let tokens = Self::__pui_fn_0(self.props.tone.as_str());
             for t in tokens.iter() {
                 (self.resolve_token)(t.as_str(), node.style());
             }
@@ -331,7 +311,7 @@ mod __pui_generated {
             }));
             node = node.child({
                 let mut node = g::div().flex().flex_row();
-                let tokens = Self::__pui_fn_7(self.props.tone.as_str());
+                let tokens = Self::__pui_fn_2(self.props.tone.as_str());
                 for t in tokens.iter() {
                     (self.resolve_token)(t.as_str(), node.style());
                 }
