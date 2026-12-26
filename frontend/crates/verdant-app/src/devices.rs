@@ -1899,17 +1899,22 @@ mod native_tests {
     #[gpui::test]
     fn graph_escape_after_release_reaches_the_editor_before_commit_delivery(cx: &mut TestAppContext) {
         let window = open(cx, false);
-        window.update(cx, |host, window, cx| down(host, window, cx)).unwrap();
+        let editor = window.update(cx, |host, window, cx| {
+            down(host, window, cx);
+            host.editor.clone()
+        }).unwrap();
         crate::native_test_support::frames(window, cx);
-        let revision = window.update(cx, |host, window, cx| {
-            let revision = host.editor.read(cx).revision();
+        // Key dispatch can update the root. Keep both events in one window
+        // update without borrowing the harness or draining deferred commits.
+        let revision = cx.update_window(window.into(), |_, window, cx| {
+            let revision = editor.read(cx).revision();
             up(window, cx);
-            assert!(!host.editor.read(cx).has_control_contact());
-            assert!(host.editor.read(cx).interaction.device_drag().is_some());
+            assert!(!editor.read(cx).has_control_contact());
+            assert!(editor.read(cx).interaction.device_drag().is_some());
             window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke::parse("escape").unwrap(), is_held: false, prefer_character_input: false,
             }), cx);
-            assert!(host.editor.read(cx).interaction.device_drag().is_none());
+            assert!(editor.read(cx).interaction.device_drag().is_none());
             revision
         }).unwrap();
         window.update(cx, |host, _, cx| {
