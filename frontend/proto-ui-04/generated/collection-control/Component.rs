@@ -24,24 +24,10 @@ mod __pui_generated {
         pub index: f64,
     }
 
-    fn __pui_changed_0(
-        l: &VerdantCollectionControlData0,
-        r: &VerdantCollectionControlData0,
-    ) -> bool {
-        l.extend != r.extend || p::diff_f64(l.index, r.index)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantCollectionControlData1 {
         pub index: f64,
         pub selected: bool,
-    }
-
-    fn __pui_changed_1(
-        l: &VerdantCollectionControlData1,
-        r: &VerdantCollectionControlData1,
-    ) -> bool {
-        p::diff_f64(l.index, r.index) || l.selected != r.selected
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -51,24 +37,10 @@ mod __pui_generated {
         pub index: f64,
     }
 
-    fn __pui_changed_2(
-        l: &VerdantCollectionControlData2,
-        r: &VerdantCollectionControlData2,
-    ) -> bool {
-        p::diff_f64(l.cursor, r.cursor) || l.hasIndex != r.hasIndex || p::diff_f64(l.index, r.index)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantCollectionControlData3 {
         pub index: f64,
         pub keyboard: bool,
-    }
-
-    fn __pui_changed_3(
-        l: &VerdantCollectionControlData3,
-        r: &VerdantCollectionControlData3,
-    ) -> bool {
-        p::diff_f64(l.index, r.index) || l.keyboard != r.keyboard
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -78,35 +50,14 @@ mod __pui_generated {
         pub shift: bool,
     }
 
-    fn __pui_changed_4(
-        l: &VerdantCollectionControlData4,
-        r: &VerdantCollectionControlData4,
-    ) -> bool {
-        l.command != r.command || l.key != r.key || l.shift != r.shift
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantCollectionControlData5 {
         pub authority: String,
     }
 
-    fn __pui_changed_5(
-        l: &VerdantCollectionControlData5,
-        r: &VerdantCollectionControlData5,
-    ) -> bool {
-        l.authority != r.authority
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantCollectionControlData6 {
         pub index: f64,
-    }
-
-    fn __pui_changed_6(
-        l: &VerdantCollectionControlData6,
-        r: &VerdantCollectionControlData6,
-    ) -> bool {
-        p::diff_f64(l.index, r.index)
     }
 
     #[derive(Clone, Debug)]

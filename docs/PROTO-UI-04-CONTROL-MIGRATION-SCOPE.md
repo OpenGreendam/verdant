@@ -1,6 +1,8 @@
 # Proto-UI 0.4 控件迁移范围（`verdant-app/src/ui/` 的 12 个控件模块）
 
 状态：范围评估（2026-12-09）。
+> 2026-12-26 更新：`compiler.pin.json` 已升至 Proto-UI `65ecc10b`，`proto-ui-gpui-support` 同步到该版本（新增 focus / press / pointer / key / accessibility lowering），12 个生成物已重新编译；`runtime-status` 已重新由生成组件挂载。下文 §3–§4 的 `98184f2` 矩阵保留为历史基线。
+
 Compiler 固定身份见 `frontend/proto-ui-04/compiler.pin.json`：`Proto-UI/Proto-UI` @ `98184f2a4a3f3e70cb9d101313a1fbcfe9458c5d`，Node 24.22.3，pnpm 10.32.1，target `gpui`。
 对照文档：`docs/PROTO-UI-04-MIGRATION-SEAM.md` §2.3（`8d7039de` 时的 GPUI lowering 矩阵）与 §3（DAW 缺口）。
 

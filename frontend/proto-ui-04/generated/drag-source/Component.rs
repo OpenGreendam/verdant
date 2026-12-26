@@ -24,17 +24,9 @@ mod __pui_generated {
         pub token: f64,
     }
 
-    fn __pui_changed_0(l: &VerdantDragSourceData0, r: &VerdantDragSourceData0) -> bool {
-        p::diff_f64(l.generation, r.generation) || p::diff_f64(l.token, r.token)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantDragSourceData1 {
         pub token: f64,
-    }
-
-    fn __pui_changed_1(l: &VerdantDragSourceData1, r: &VerdantDragSourceData1) -> bool {
-        p::diff_f64(l.token, r.token)
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -43,17 +35,9 @@ mod __pui_generated {
         pub token: f64,
     }
 
-    fn __pui_changed_2(l: &VerdantDragSourceData2, r: &VerdantDragSourceData2) -> bool {
-        l.reason != r.reason || p::diff_f64(l.token, r.token)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantDragSourceData3 {
         pub label: String,
-    }
-
-    fn __pui_changed_3(l: &VerdantDragSourceData3, r: &VerdantDragSourceData3) -> bool {
-        l.label != r.label
     }
 
     #[derive(Clone, Debug)]

@@ -23,37 +23,16 @@ mod __pui_generated {
         pub value: f64,
     }
 
-    fn __pui_changed_0(
-        l: &VerdantContinuousControlData0,
-        r: &VerdantContinuousControlData0,
-    ) -> bool {
-        p::diff_f64(l.value, r.value)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantContinuousControlData1 {
         pub initial: f64,
         pub value: f64,
     }
 
-    fn __pui_changed_1(
-        l: &VerdantContinuousControlData1,
-        r: &VerdantContinuousControlData1,
-    ) -> bool {
-        p::diff_f64(l.initial, r.initial) || p::diff_f64(l.value, r.value)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantContinuousControlData2 {
         pub reason: String,
         pub value: f64,
-    }
-
-    fn __pui_changed_2(
-        l: &VerdantContinuousControlData2,
-        r: &VerdantContinuousControlData2,
-    ) -> bool {
-        l.reason != r.reason || p::diff_f64(l.value, r.value)
     }
 
     #[derive(Clone, Debug)]

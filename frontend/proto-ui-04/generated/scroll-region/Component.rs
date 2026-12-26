@@ -24,18 +24,10 @@ mod __pui_generated {
         pub offsetY: f64,
     }
 
-    fn __pui_changed_0(l: &VerdantScrollRegionData0, r: &VerdantScrollRegionData0) -> bool {
-        p::diff_f64(l.offsetX, r.offsetX) || p::diff_f64(l.offsetY, r.offsetY)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantScrollRegionData1 {
         pub authority: String,
         pub index: f64,
-    }
-
-    fn __pui_changed_1(l: &VerdantScrollRegionData1, r: &VerdantScrollRegionData1) -> bool {
-        l.authority != r.authority || p::diff_f64(l.index, r.index)
     }
 
     #[derive(Clone, Debug)]

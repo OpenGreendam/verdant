@@ -23,28 +23,16 @@ mod __pui_generated {
         pub authority: String,
     }
 
-    fn __pui_changed_0(l: &VerdantOverlayControlData0, r: &VerdantOverlayControlData0) -> bool {
-        l.authority != r.authority
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantOverlayControlData1 {
         pub choice: f64,
         pub reason: String,
     }
 
-    fn __pui_changed_1(l: &VerdantOverlayControlData1, r: &VerdantOverlayControlData1) -> bool {
-        p::diff_f64(l.choice, r.choice) || l.reason != r.reason
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantOverlayControlData2 {
         pub authority: String,
         pub index: f64,
-    }
-
-    fn __pui_changed_2(l: &VerdantOverlayControlData2, r: &VerdantOverlayControlData2) -> bool {
-        l.authority != r.authority || p::diff_f64(l.index, r.index)
     }
 
     #[derive(Clone, Debug)]

@@ -23,19 +23,11 @@ mod __pui_generated {
         pub authority: String,
     }
 
-    fn __pui_changed_0(l: &VerdantGraphPointData0, r: &VerdantGraphPointData0) -> bool {
-        l.authority != r.authority
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantGraphPointData1 {
         pub authority: String,
         pub x: f64,
         pub y: f64,
-    }
-
-    fn __pui_changed_1(l: &VerdantGraphPointData1, r: &VerdantGraphPointData1) -> bool {
-        l.authority != r.authority || p::diff_f64(l.x, r.x) || p::diff_f64(l.y, r.y)
     }
 
     #[derive(Clone, Debug, PartialEq)]
@@ -46,31 +38,16 @@ mod __pui_generated {
         pub y: f64,
     }
 
-    fn __pui_changed_2(l: &VerdantGraphPointData2, r: &VerdantGraphPointData2) -> bool {
-        l.authority != r.authority
-            || l.reset != r.reset
-            || p::diff_f64(l.x, r.x)
-            || p::diff_f64(l.y, r.y)
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantGraphPointData3 {
         pub authority: String,
         pub reason: String,
     }
 
-    fn __pui_changed_3(l: &VerdantGraphPointData3, r: &VerdantGraphPointData3) -> bool {
-        l.authority != r.authority || l.reason != r.reason
-    }
-
     #[derive(Clone, Debug, PartialEq)]
     pub struct VerdantGraphPointData4 {
         pub authority: String,
         pub axis: String,
-    }
-
-    fn __pui_changed_4(l: &VerdantGraphPointData4, r: &VerdantGraphPointData4) -> bool {
-        l.authority != r.authority || l.axis != r.axis
     }
 
     #[derive(Clone, Debug)]
@@ -355,7 +332,11 @@ mod __pui_generated {
             let field_0 = String::from("idle");
             let field_1 = props.x;
             let field_2 = props.y;
-            let field_3 = Self::__pui_fn_3(props.hasY);
+            let field_3 = if props.hasY {
+                String::from("y")
+            } else {
+                String::from("x")
+            };
             let field_4 = false;
             Self {
                 props,
@@ -760,14 +741,6 @@ mod __pui_generated {
                 self.publication.mark(cx, true, Self::__pui_resume);
             }
             ActionOutcome::Committed
-        }
-
-        fn __pui_fn_3(p4: bool) -> String {
-            if p4 {
-                String::from("y")
-            } else {
-                String::from("x")
-            }
         }
 
         fn __pui_fn_5(f0: &str) -> bool {
