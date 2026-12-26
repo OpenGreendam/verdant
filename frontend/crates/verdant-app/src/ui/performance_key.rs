@@ -5,11 +5,13 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, AnyElement, App, Context, DispatchPhase, ElementId, Entity,
-    FocusHandle, Global, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    MouseUpEvent, ParentElement, Render, RenderOnce, Role, SharedString,
-    StatefulInteractiveElement, Styled, TouchDragEvent, TouchId, TouchPhase, Window, div,
-    prelude::FluentBuilder,
+    AccessibleAction, AnyElement, App, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, Global,
+    HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseExitEvent,
+    MouseUpEvent, ParentElement, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement,
+    Styled, TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div,
+};
+use verdant_performance_key::{
+    VerdantPerformanceKey, VerdantPerformanceKeyProps, VerdantPerformanceKeySignal,
 };
 
 use crate::ui::UiAuthority;
@@ -19,32 +21,31 @@ pub(crate) type KeyCallback = Rc<dyn Fn(bool, &mut App)>;
 
 #[derive(Default)]
 struct ScopeRegistry {
-    keys: HashMap<(String, u8), Vec<Entity<PerformanceKeyHost>>>,
+    keys: HashMap<(String, u8), Vec<WeakEntity<PerformanceKeyHost>>>,
 }
 impl Global for ScopeRegistry {}
 
-fn register_key(scope: &str, note: u8, host: Entity<PerformanceKeyHost>, cx: &mut App) {
-    if cx.try_global::<ScopeRegistry>().is_none() {
-        cx.set_global(ScopeRegistry::default());
-    }
-    let reg = cx.global_mut::<ScopeRegistry>();
-    let bucket = reg.keys.entry((scope.to_owned(), note)).or_default();
-    if !bucket.iter().any(|existing| existing.entity_id() == host.entity_id()) {
-        bucket.push(host);
-    }
-    bucket.retain(|entry| entry.entity_id() != EntityId::default() || true);
-}
-
-fn unregister_key(scope: &str, note: u8, entity_id: EntityId, cx: &mut App) {
-    if cx.has_global::<ScopeRegistry>() {
-        let reg = cx.global_mut::<ScopeRegistry>();
-        if let Some(bucket) = reg.keys.get_mut(&(scope.to_owned(), note)) {
-            bucket.retain(|entry| entry.entity_id() != entity_id);
-            if bucket.is_empty() {
-                reg.keys.remove(&(scope.to_owned(), note));
+// The window's keyed state owns the key. A scope only routes input to live mounts.
+fn register_key(scope: &str, note: u8, cx: &mut Context<PerformanceKeyHost>) {
+    let slot = (scope.to_owned(), note);
+    let id = cx.entity_id();
+    let weak = cx.weak_entity();
+    cx.default_global::<ScopeRegistry>().keys.entry(slot.clone()).or_default().push(weak);
+    cx.on_release(move |host, app| {
+        if app.has_global::<ScopeRegistry>() {
+            let keys = &mut app.global_mut::<ScopeRegistry>().keys;
+            if let Some(peers) = keys.get_mut(&slot) {
+                peers.retain(|peer| peer.entity_id() != id);
+                if peers.is_empty() {
+                    keys.remove(&slot);
+                }
             }
         }
-    }
+        host.retire_control(app);
+        if let Some(release) = host.delivered.take() {
+            release(false, app);
+        }
+    }).detach();
 }
 
 fn key_note(key: &str) -> Option<u8> {
@@ -66,7 +67,7 @@ fn key_note(key: &str) -> Option<u8> {
     }
 }
 
-pub(crate) fn route_key(scope: &str, key: &str, down: bool, window: &mut Window, cx: &mut App) -> bool {
+pub(crate) fn route_key(scope: &str, key: &str, down: bool, _window: &mut Window, cx: &mut App) -> bool {
     let Some(note) = key_note(key) else {
         return false;
     };
@@ -77,13 +78,16 @@ pub(crate) fn route_key(scope: &str, key: &str, down: bool, window: &mut Window,
         .unwrap_or_default();
     let mut handled = false;
     for host in targets {
-        handled |= host.update(cx, |host, cx| host.handle_typing(down, window, cx));
+        if let Some(host) = host.upgrade() && !host.read(cx).disabled {
+            host.update(cx, |key, cx| key.set_contact(Contact::Typing, down, cx));
+            handled = true;
+        }
     }
     handled
 }
 
 pub(crate) fn cancel_scope(scope: &str, _window: &mut Window, cx: &mut App) {
-    let targets: Vec<Entity<PerformanceKeyHost>> = cx
+    let targets: Vec<_> = cx
         .try_global::<ScopeRegistry>()
         .map(|reg| {
             reg.keys
@@ -94,7 +98,7 @@ pub(crate) fn cancel_scope(scope: &str, _window: &mut Window, cx: &mut App) {
         })
         .unwrap_or_default();
     for host in targets {
-        host.update(cx, |host, cx| host.cancel(cx));
+        let _ = host.update(cx, PerformanceKeyHost::cancel);
     }
 }
 
@@ -102,7 +106,7 @@ pub(crate) fn cancel_scope(scope: &str, _window: &mut Window, cx: &mut App) {
 pub(crate) fn pressed(scope: &str, note: u8, _window: &Window, cx: &App) -> bool {
     cx.try_global::<ScopeRegistry>()
         .and_then(|reg| reg.keys.get(&(scope.to_owned(), note)))
-        .is_some_and(|hosts| hosts.iter().any(|h| h.read(cx).pressed))
+        .is_some_and(|hosts| hosts.iter().filter_map(WeakEntity::upgrade).any(|h| h.read(cx).pressed()))
 }
 
 #[derive(IntoElement)]
@@ -145,90 +149,156 @@ impl Key {
     }
 }
 
+enum Contact {
+    Direct,
+    Touch,
+    Typing,
+    Latch,
+}
+
+struct KeyControl {
+    proto: Entity<VerdantPerformanceKey>,
+    _signals: gpui::Subscription,
+}
+
 struct PerformanceKeyHost {
+    id: SharedString,
     scope: String,
     note: u8,
     label: SharedString,
     authority: UiAuthority,
     disabled: bool,
     momentary: bool,
-    pressed: bool,
+    control: Option<KeyControl>,
+    // Capture physical contacts immediately, including releases while the
+    // generated control is still publishing a previous command.
     direct: bool,
-    touch_id: Option<gpui::TouchId>,
+    touch: bool,
     typing: bool,
     latched: bool,
     focus: FocusHandle,
     draw: DrawKey,
     callback: KeyCallback,
-    delivery_gen: Rc<std::cell::Cell<u64>>,
-    delivered: Rc<std::cell::Cell<bool>>,
-    _window_sub: Option<gpui::Subscription>,
-    app: gpui::AsyncApp,
+    requested_generation: f64,
+    delivered: Option<KeyCallback>,
+    _window_sub: gpui::Subscription,
 }
 
 impl PerformanceKeyHost {
-    fn schedule_delivery(&self, next: bool) {
-        let epoch = self.delivery_gen.get().wrapping_add(1);
-        self.delivery_gen.set(epoch);
-        let delivery_gen = self.delivery_gen.clone();
-        let delivered = self.delivered.clone();
-        let callback = self.callback.clone();
-        self.app
-            .spawn(async move |cx| {
-                let _ = cx.update(|cx| {
-                    if delivery_gen.get() != epoch {
-                        return;
-                    }
-                    if next {
-                        delivered.set(true);
-                        callback(true, cx);
-                    } else if delivered.replace(false) {
-                        callback(false, cx);
-                    }
-                });
-            })
-            .detach();
+    fn pressed(&self) -> bool {
+        self.direct || self.touch || self.typing || self.latched
     }
 
-    fn sync_pressed(&mut self) {
-        let next = !self.disabled && (self.direct || self.touch_id.is_some() || self.typing || self.latched);
-        if next != self.pressed {
-            self.pressed = next;
-            self.schedule_delivery(next);
+    fn props(&self) -> VerdantPerformanceKeyProps {
+        VerdantPerformanceKeyProps {
+            scope: self.scope.clone(),
+            note: f64::from(self.note),
+            label: self.label.to_string(),
+            disabled: self.disabled,
+            momentary: self.momentary,
+            authority: self.authority.key(),
         }
+    }
+
+    fn control(&mut self, cx: &mut Context<Self>) -> &Entity<VerdantPerformanceKey> {
+        // Allocate only for a played key. After cancellation even a new press
+        // with the same authority must use a fresh publisher and subscription.
+        if self.control.is_none() {
+            let proto = cx.new(|_| VerdantPerformanceKey::new(self.props()));
+            let signals = cx.subscribe(&proto, Self::on_signal);
+            self.control = Some(KeyControl { proto, _signals: signals });
+        }
+        &self.control.as_ref().unwrap().proto
+    }
+
+    fn retire_control(&mut self, app: &mut App) {
+        if let Some(control) = self.control.take() {
+            control.proto.update(app, |ctrl, cx| {
+                let _ = ctrl.actions(cx).cancel();
+            });
+        }
+        self.requested_generation = 0.0;
+    }
+
+    fn set_contact(&mut self, source: Contact, down: bool, cx: &mut Context<Self>) {
+        let before = self.pressed();
+        let active = match source {
+            Contact::Direct => &mut self.direct,
+            Contact::Touch => &mut self.touch,
+            Contact::Typing => &mut self.typing,
+            Contact::Latch => &mut self.latched,
+        };
+        if *active == down || self.disabled {
+            return;
+        }
+        *active = down;
+        if before != self.pressed() {
+            self.requested_generation += 1.0;
+            cx.notify();
+        }
+        self.control(cx).update(cx, |ctrl, cx| {
+            let mut actions = ctrl.actions(cx);
+            let _ = match source {
+                Contact::Direct => actions.setDirect(down),
+                Contact::Touch => actions.setTouch(down),
+                Contact::Typing => actions.setTyping(down),
+                Contact::Latch => actions.activateToggle(),
+            };
+        });
+    }
+
+    fn on_signal(
+        &mut self,
+        source: Entity<VerdantPerformanceKey>,
+        signal: &VerdantPerformanceKeySignal,
+        cx: &mut Context<Self>,
+    ) {
+        // A momentary press can emit both signals. Only the trigger auditions it.
+        let (down, generation) = match signal {
+            VerdantPerformanceKeySignal::pressedChanged(event) if !self.momentary => {
+                (event.pressed, Some(event.generation))
+            }
+            VerdantPerformanceKeySignal::momentaryTriggered(event)
+                if self.momentary && event.note == f64::from(self.note) => (true, None),
+            _ => return,
+        };
+        let emitter = source.entity_id();
+        let owner = cx.weak_entity();
+        cx.defer(move |app| {
+            let Ok(Some(callback)) = owner.update(app, |key, _| {
+                if key.control.as_ref()?.proto.entity_id() != emitter {
+                    return None;
+                }
+                // Cancel a start released before delivery. Never discard a
+                // sounding note's off when a new down is already queued.
+                if !down {
+                    return key.delivered.take();
+                }
+                if let Some(generation) = generation {
+                    if key.requested_generation != generation || key.delivered.is_some() {
+                        return None;
+                    }
+                    key.delivered = Some(key.callback.clone());
+                }
+                Some(key.callback.clone())
+            }) else { return };
+            callback(down, app);
+        });
     }
 
     fn cancel(&mut self, cx: &mut Context<Self>) {
-        self.direct = false;
-        self.touch_id = None;
-        self.typing = false;
-        self.latched = false;
-        self.sync_pressed();
-        cx.notify();
-    }
-
-    fn handle_typing(&mut self, down: bool, _window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.disabled {
-            return false;
-        }
-        if down {
-            let repeated = self.typing;
-            self.typing = true;
-            self.sync_pressed();
-            if self.momentary && !repeated {
-                let callback = self.callback.clone();
-                self.app
-                    .spawn(async move |cx| {
-                        let _ = cx.update(|cx| callback(true, cx));
-                    })
-                    .detach();
-            }
-        } else {
+        self.retire_control(cx);
+        if self.pressed() {
+            self.direct = false;
+            self.touch = false;
             self.typing = false;
-            self.sync_pressed();
+            self.latched = false;
+            cx.notify();
         }
-        cx.notify();
-        true
+        if let Some(release) = self.delivered.take() {
+            // The parent can be retiring its own keyboard in this update.
+            cx.defer(move |app| release(false, app));
+        }
     }
 
     fn activate_toggle(&mut self, cx: &mut Context<Self>) {
@@ -236,134 +306,100 @@ impl PerformanceKeyHost {
             return;
         }
         if self.momentary {
-            let callback = self.callback.clone();
-            self.app
-                .spawn(async move |cx| {
-                    let _ = cx.update(|cx| callback(true, cx));
-                })
-                .detach();
-            return;
+            self.control(cx).update(cx, |ctrl, cx| {
+                let _ = ctrl.actions(cx).activateToggle();
+            });
+        } else {
+            self.set_contact(Contact::Latch, !self.latched, cx);
         }
-        self.latched = !self.latched;
-        self.sync_pressed();
-        cx.notify();
     }
-}
 
-impl Drop for PerformanceKeyHost {
-    fn drop(&mut self) {
-        self.pressed = false;
-        self.direct = false;
-        self.touch_id = None;
-        self.typing = false;
-        self.latched = false;
-        self.delivery_gen.set(self.delivery_gen.get().wrapping_add(1));
-        let was_delivered = self.delivered.replace(false);
-        let scope = self.scope.clone();
-        let note = self.note;
-        let callback = self.callback.clone();
-        self.app
-            .spawn(async move |cx| {
-                let _ = cx.update(|cx| {
-                    if cx.has_global::<ScopeRegistry>() {
-                        let retained: Vec<_> = cx
-                            .global::<ScopeRegistry>()
-                            .keys
-                            .get(&(scope.clone(), note))
-                            .map(|bucket| bucket.iter().filter(|h| h.read(cx).pressed).cloned().collect())
-                            .unwrap_or_default();
-                        if let Some(bucket) = cx.global_mut::<ScopeRegistry>().keys.get_mut(&(scope.clone(), note)) {
-                            *bucket = retained;
-                        }
-                    }
-                    if was_delivered {
-                        callback(false, cx);
+    fn release_mouse(owner: &WeakEntity<Self>, app: &mut App) {
+        if let Some(key) = owner.upgrade() && key.read(app).direct {
+            key.update(app, |key, cx| key.set_contact(Contact::Direct, false, cx));
+        }
+    }
+
+    // Install capture before the first press so an outside up in the same frame
+    // can release this key. GPUI offers one claimed touch drag per window.
+    fn pointer_events(owner: WeakEntity<Self>, momentary: bool) -> impl IntoElement {
+        canvas(
+            move |bounds, window, _| {
+                (!momentary).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
+            },
+            move |bounds, hit, window, _| {
+                let up = owner.clone();
+                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                        Self::release_mouse(&up, app);
                     }
                 });
-            })
-            .detach();
+                let exit = owner.clone();
+                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, app| {
+                    if phase == DispatchPhase::Capture {
+                        Self::release_mouse(&exit, app);
+                    }
+                });
+                // Leave the piano roll's touch stream to GPUI. Pans become
+                // scroll events and a completed tap synthesizes one down/up.
+                let Some(hit) = hit else { return };
+                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, app| {
+                    match (phase, event.phase) {
+                        (DispatchPhase::Bubble, TouchPhase::Started) => {
+                            if window.default_prevented() || window.captured_hitbox().is_some()
+                                || !bounds.contains(&event.start_position)
+                                || !hit.is_hovered_at(event.start_position, window)
+                            {
+                                return;
+                            }
+                            let Some(key) = owner.upgrade() else { return };
+                            if key.read(app).disabled { return; }
+                            key.update(app, |key, cx| {
+                                window.focus(&key.focus, cx);
+                                key.set_contact(Contact::Touch, true, cx);
+                            });
+                            window.prevent_default();
+                            app.stop_propagation();
+                        }
+                        (DispatchPhase::Capture, TouchPhase::Ended | TouchPhase::Cancelled) => {
+                            if let Some(key) = owner.upgrade() && key.read(app).touch {
+                                key.update(app, |key, cx| key.set_contact(Contact::Touch, false, cx));
+                                app.stop_propagation();
+                            }
+                        }
+                        _ => {}
+                    }
+                });
+            },
+        ).absolute().inset_0().size_full()
     }
 }
 
-use gpui::EntityId;
-
 impl Render for PerformanceKeyHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pressed = self.pressed;
-        let disabled = self.disabled;
-        let momentary = self.momentary;
-        let label = self.label.clone();
-        let child = (self.draw)(pressed);
-        let entity = cx.entity();
-
-        // Capture release outside element bounds so fast pointer drags never stick notes.
-        if self.direct {
-            let rel_entity = entity.clone();
-            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture && ev.button == MouseButton::Left {
-                    rel_entity.update(cx, |this, cx| {
-                        if this.direct {
-                            this.direct = false;
-                            this.sync_pressed();
-                            cx.notify();
-                        }
-                    });
-                }
-            });
-        }
-        if let Some(active_touch) = self.touch_id {
-            let touch_entity = entity.clone();
-            window.on_mouse_event(move |ev: &TouchDragEvent, phase, _, cx| {
-                if phase == DispatchPhase::Capture
-                    && TouchId(0) == active_touch
-                    && matches!(ev.phase, TouchPhase::Ended | TouchPhase::Cancelled)
-                {
-                    touch_entity.update(cx, |this, cx| {
-                        if this.touch_id == Some(active_touch) {
-                            this.touch_id = None;
-                            this.sync_pressed();
-                            cx.notify();
-                        }
-                    });
-                }
-            });
-        }
-
-        div()
-            .id(ElementId::from(SharedString::from(format!(
-                "perf-key-{}-{}",
-                self.scope, self.note
-            ))))
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let pressed = self.pressed();
+        let element = div()
+            .id(self.id.clone())
+            .relative()
             .size_full()
             .track_focus(&self.focus)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(self.label.clone())
             .aria_selected(pressed)
-            .when(!disabled, |el| el.tab_index(0).tab_stop(true))
+            .tab_index(0).tab_stop(!self.disabled)
+            .child((self.draw)(pressed));
+        if self.disabled {
+            return element;
+        }
+        element
+            .child(Self::pointer_events(cx.weak_entity(), self.momentary))
             .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                if this.disabled {
+                if this.disabled || window.default_prevented() {
                     return;
                 }
                 window.focus(&this.focus, cx);
-                this.direct = true;
-                this.sync_pressed();
-                if this.momentary {
-                    let callback = this.callback.clone();
-                    this.app
-                        .spawn(async move |cx| {
-                            let _ = cx.update(|cx| callback(true, cx));
-                        })
-                        .detach();
-                }
-                cx.notify();
+                this.set_contact(Contact::Direct, true, cx);
                 cx.stop_propagation();
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _, _, cx| {
-                if this.direct {
-                    this.direct = false;
-                    this.sync_pressed();
-                    cx.notify();
-                }
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.is_held || this.disabled {
@@ -373,23 +409,17 @@ impl Render for PerformanceKeyHost {
                 if key == " " || key.eq_ignore_ascii_case("space") || key.eq_ignore_ascii_case("enter") {
                     this.activate_toggle(cx);
                     cx.stop_propagation();
-                } else if key.eq_ignore_ascii_case("escape") && this.pressed {
+                } else if key.eq_ignore_ascii_case("escape") && this.pressed() {
                     this.cancel(cx);
                     cx.stop_propagation();
                 }
             }))
             .on_a11y_action(AccessibleAction::Click, {
-                let ent_click = cx.entity().downgrade();
+                let ent_click = cx.weak_entity();
                 move |_, _, cx| {
-                    let _ = ent_click.update(cx, |this, cx| {
-                        if !this.disabled {
-                            this.activate_toggle(cx);
-                        }
-                    });
+                    let _ = ent_click.update(cx, PerformanceKeyHost::activate_toggle);
                 }
             })
-            .when(!momentary, |el| el)
-            .child(child)
     }
 }
 
@@ -397,58 +427,55 @@ impl RenderOnce for Key {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state_key = SharedString::from(format!("ui-perf-key-{}-{}", self.scope, self.note));
         let host = window.use_keyed_state(state_key, cx, |window, cx| {
+            register_key(&self.scope, self.note, cx);
             let focus = cx.focus_handle();
-            let weak = cx.weak_entity();
-            let _window_sub = Some(cx.observe_window_activation(window, move |this: &mut PerformanceKeyHost, window, cx| {
+            let _window_sub = cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
                     this.cancel(cx);
                 }
-            }));
-            let _ = weak;
+            });
             PerformanceKeyHost {
+                id: format!("perf-key-{}-{}", self.scope, self.note).into(),
                 scope: self.scope.clone(),
                 note: self.note,
                 label: self.label.clone().into(),
                 authority: self.authority.clone(),
                 disabled: self.disabled,
                 momentary: self.momentary,
-                pressed: false,
+                control: None,
                 direct: false,
-                touch_id: None,
+                touch: false,
                 typing: false,
                 latched: false,
                 focus,
                 draw: self.draw.clone(),
                 callback: self.callback.clone(),
-                delivery_gen: Rc::new(std::cell::Cell::new(0)),
-                delivered: Rc::new(std::cell::Cell::new(false)),
+                requested_generation: 0.0,
+                delivered: None,
                 _window_sub,
-                app: cx.to_async(),
             }
         });
 
         host.update(cx, |host, cx| {
-            let scope_changed = host.scope != self.scope || host.note != self.note;
-            if scope_changed {
-                let id = cx.entity_id();
-                unregister_key(&host.scope, host.note, id, cx);
-                host.scope = self.scope.clone();
-                host.note = self.note;
+            if host.authority != self.authority || host.momentary != self.momentary
+                || (!host.disabled && self.disabled)
+            {
+                host.cancel(cx);
             }
-            let reset = host.authority != self.authority || self.disabled;
             host.authority = self.authority;
             host.disabled = self.disabled;
             host.momentary = self.momentary;
-            host.label = self.label.into();
+            if host.label.as_ref() != self.label.as_str() {
+                host.label = self.label.into();
+                if let Some(control) = &host.control {
+                    control.proto.update(cx, |ctrl, cx| {
+                        let _ = ctrl.set_props(host.props(), cx);
+                    });
+                }
+            }
             host.draw = self.draw;
             host.callback = self.callback;
-            if reset {
-                host.cancel(cx);
-            } else {
-                cx.notify();
-            }
         });
-        register_key(&self.scope, self.note, host.clone(), cx);
         host
     }
 }

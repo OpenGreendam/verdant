@@ -8,7 +8,7 @@ use gpui::{
     Pixels, Point, RenderOnce, Role, ScrollHandle, SharedString, StyleRefinement,
     UniformListScrollHandle, Window, div, prelude::*,
 };
-use verdant_scroll_region::{VerdantScrollRegion, VerdantScrollRegionProps};
+use verdant_scroll_region::{VerdantScrollRegion, VerdantScrollRegionProps, VerdantScrollRegionSignal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScrollAxis {
@@ -375,7 +375,7 @@ fn scroll_key_inner(
         _ => false,
     };
     if handled {
-        handle.set_offset(off);
+        set_scroll_offset(handle, off, window);
         window.prevent_default();
         cx.stop_propagation();
     }
@@ -464,11 +464,86 @@ impl InteractiveElement for Viewport {
 
 impl StatefulInteractiveElement for Viewport {}
 
+// ScrollHandle stores offsets without invalidating its view. These updates can
+// originate in input or next-frame callbacks, where there is no rendering view.
+pub(super) fn set_scroll_offset(handle: &ScrollHandle, offset: Point<Pixels>, window: &mut Window) {
+    if handle.offset() != offset {
+        handle.set_offset(offset);
+        window.refresh();
+    }
+}
+
+pub(super) fn reveal_measured_item(
+    handle: &ScrollHandle,
+    index: usize,
+    horizontal: bool,
+    window: &mut Window,
+) {
+    let Some(item) = handle.bounds_for_item(index) else { return };
+    let viewport = handle.bounds();
+    let mut offset = handle.offset();
+    if horizontal {
+        let left = item.left() + offset.x;
+        let right = item.right() + offset.x;
+        if left < viewport.left() {
+            offset.x += viewport.left() - left;
+        } else if right > viewport.right() {
+            offset.x -= right - viewport.right();
+        }
+    } else {
+        let top = item.top() + offset.y;
+        let bottom = item.bottom() + offset.y;
+        if top < viewport.top() {
+            offset.y += viewport.top() - top;
+        } else if bottom > viewport.bottom() {
+            offset.y -= bottom - viewport.bottom();
+        }
+    }
+    set_scroll_offset(handle, offset, window);
+}
+
 struct ViewportState {
     handle: ScrollHandle,
     focus: FocusHandle,
-    last_reveal: Option<(usize, SharedString)>,
+    label: SharedString,
+    axes: ScrollAxis,
+    reveal: Option<(usize, SharedString)>,
+    reveal_revision: u64,
     proto: Entity<VerdantScrollRegion>,
+    _signals: gpui::Subscription,
+}
+
+impl ViewportState {
+    fn on_signal(
+        &mut self,
+        emitter: &Entity<VerdantScrollRegion>,
+        signal: &VerdantScrollRegionSignal,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let VerdantScrollRegionSignal::revealRequested(event) = signal else { return };
+        let Some((index, authority)) = &self.reveal else { return };
+        let source = emitter.entity_id();
+        if self.proto.entity_id() != source || *index as f64 != event.index || authority.as_ref() != event.authority.as_str() {
+            return;
+        }
+        // Both changing the request and accepting a newer signal retire older frame callbacks.
+        self.reveal_revision += 1;
+        let revision = self.reveal_revision;
+        let owner = cx.weak_entity();
+        window.on_next_frame(move |window, cx| {
+            let Some(owner) = owner.upgrade() else { return };
+            let state = owner.read(cx);
+            if state.reveal_revision != revision || state.proto.entity_id() != source { return; }
+            let Some((index, authority)) = &state.reveal else { return };
+            let published = state.proto.read(cx).projection();
+            if published.hasReveal() && published.revealIndex() == *index as f64
+                && published.revealAuthority() == authority.as_ref() && published.axis() == state.axes.as_str()
+            {
+                reveal_measured_item(&state.handle, *index, state.axes == ScrollAxis::Horizontal, window);
+            }
+        });
+    }
 }
 
 impl Focusable for ViewportState {
@@ -481,85 +556,52 @@ impl RenderOnce for Viewport {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut shell = self.shell;
         let key_id = shell.interactivity().element_id.clone().expect("viewport id");
-        let init_label = self.label.to_string();
-        let init_axis = self.axes.as_str().to_owned();
-        let state = window.use_keyed_state(key_id, cx, |_, cx| {
+        let state = window.use_keyed_state(key_id, cx, |window, cx| {
             let proto = cx.new(|_| {
                 VerdantScrollRegion::new(VerdantScrollRegionProps {
-                    label: init_label,
-                    axis: init_axis,
+                    label: self.label.to_string(),
+                    axis: self.axes.as_str().to_owned(),
                     tabStop: true,
                 })
             });
+            let signals = cx.subscribe_in(&proto, window, ViewportState::on_signal);
             ViewportState {
                 handle: ScrollHandle::new(),
                 focus: cx.focus_handle(),
-                last_reveal: None,
+                label: self.label.clone(),
+                axes: self.axes,
+                reveal: None,
+                reveal_revision: 0,
                 proto,
+                _signals: signals,
             }
         });
-        let (handle, focus, reveal_req, proto) = state.update(cx, |s, _| {
-            let reveal = if s.last_reveal != self.reveal {
-                s.last_reveal = self.reveal.clone();
-                s.last_reveal.clone()
-            } else {
-                None
-            };
-            (s.handle.clone(), s.focus.clone(), reveal, s.proto.clone())
-        });
-        let axis_str = self.axes.as_str();
-        let changed = {
-            let p = proto.read(cx).projection();
-            p.label() != self.label.as_ref() || p.axis() != axis_str
-        };
-        if changed {
-            let next = VerdantScrollRegionProps {
-                label: self.label.to_string(),
-                axis: axis_str.to_owned(),
-                tabStop: true,
-            };
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.set_props(next, cx);
-            });
-        }
-        if let Some((index, auth)) = &reveal_req {
-            let idx = *index as f64;
-            let auth_s = auth.to_string();
-            proto.update(cx, |ctrl, cx| {
-                let _ = ctrl.actions(cx).requestReveal(idx, auth_s);
-            });
-        }
-        let reveal_idx = reveal_req.map(|(i, _)| i);
-        if let Some(index) = reveal_idx {
-            let h = handle.clone();
-            let horizontal = self.axes == ScrollAxis::Horizontal;
-            window.on_next_frame(move |_, _| {
-                let Some(item) = h.bounds_for_item(index) else {
-                    return;
+        let (handle, focus, proto) = state.update(cx, |s, cx| {
+            let axis_changed = s.axes != self.axes;
+            if axis_changed || s.label != self.label {
+                s.axes = self.axes;
+                s.label = self.label.clone();
+                let props = VerdantScrollRegionProps {
+                    label: s.label.to_string(), axis: s.axes.as_str().to_owned(), tabStop: true,
                 };
-                let vp = h.bounds();
-                let mut off = h.offset();
-                if horizontal {
-                    let left = item.left() + off.x;
-                    let right = item.right() + off.x;
-                    if left < vp.left() {
-                        off.x += vp.left() - left;
-                    } else if right > vp.right() {
-                        off.x -= right - vp.right();
+                s.proto.update(cx, |ctrl, cx| { let _ = ctrl.set_props(props, cx); });
+            }
+            if s.reveal != self.reveal || (axis_changed && s.reveal.is_some()) {
+                let clear = s.reveal.is_some() && (self.reveal.is_none() || axis_changed);
+                s.reveal_revision += 1;
+                s.reveal = self.reveal;
+                s.proto.update(cx, |ctrl, cx| {
+                    let mut actions = ctrl.actions(cx);
+                    if clear {
+                        let _ = actions.clearReveal();
                     }
-                } else {
-                    let top = item.top() + off.y;
-                    let bottom = item.bottom() + off.y;
-                    if top < vp.top() {
-                        off.y += vp.top() - top;
-                    } else if bottom > vp.bottom() {
-                        off.y -= bottom - vp.bottom();
+                    if let Some((index, authority)) = &s.reveal {
+                        let _ = actions.requestReveal(*index as f64, authority.to_string());
                     }
-                }
-                h.set_offset(off);
-            });
-            window.request_animation_frame();
-        }
+                });
+            }
+            (s.handle.clone(), s.focus.clone(), s.proto.clone())
+        });
         let axes = self.axes;
         let kb_handle = handle.clone();
         #[cfg(test)]

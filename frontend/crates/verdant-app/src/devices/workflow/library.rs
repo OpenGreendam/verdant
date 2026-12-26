@@ -53,7 +53,7 @@ struct Library {
     category: Entity<TextField>, author: Entity<TextField>, description: Entity<TextField>,
     rows: Vec<Row>, factory: Vec<Row>, selected: Option<String>, loaded: Option<String>,
     last_applied: Option<Vec<(String, f64)>>, original: Option<Vec<(String, f64)>>,
-    browser: Option<CollectionHandle>, browser_engine: Option<EngineBinding>,
+    browser: Option<CollectionHandle>,
     scroll: Entity<gpui::ScrollHandle>,
     category_filter: String, source_filter: u8, save_open: bool,
     favorites_only: bool, busy: bool, message: String, th: Theme, font: gpui::Font,
@@ -93,7 +93,7 @@ impl Library {
         let selected = factory.first().map(|r| r.id.clone());
         Self { editor, target, generation, device, params, search, name, tags, category, author, description,
             rows:factory.clone(), factory, selected, loaded:None, last_applied:None, original:None,
-            browser:None, browser_engine:None, scroll:cx.new(|_| gpui::ScrollHandle::new()),
+            browser:None, scroll:cx.new(|_| gpui::ScrollHandle::new()),
             category_filter:String::new(), source_filter:0, save_open:false, favorites_only:false,
             busy:false, message:"选择预设查看用途 · ↑↓ 浏览 · Enter 载入试听".into(), th, font }
     }
@@ -370,9 +370,8 @@ impl Library {
                         window.focus(&focus, cx);
                     }
                     CollectionEvent::Reveal { index } => {
-                        if let (Some(source), Some(engine)) = (view.browser.clone(), view.browser_engine.clone()) {
-                            crate::ui::collection::reveal_item(index, engine, false, window);
-                            let _ = source;
+                        if let Some(source) = &view.browser {
+                            source.reveal_item(index, window, cx);
                         }
                     }
                     _ => {}
@@ -398,7 +397,7 @@ impl Library {
 
     fn render_results(&mut self, rows: &[Row], handle: CollectionHandle, authority: UiAuthority,
         engine: EngineBinding, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.browser = Some(handle.clone()); self.browser_engine = Some(engine.clone());
+        self.browser = Some(handle.clone());
         let cursor = handle.cursor(cx);
         let th = self.th; let keys = handle.clone();
         let mut list = div().id("preset-list").size_full().min_w_0().min_h_0().overflow_y_scroll()

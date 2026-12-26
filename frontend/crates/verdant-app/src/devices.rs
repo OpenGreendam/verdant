@@ -90,7 +90,7 @@ pub struct DeviceDrag {
     surface: crate::host_pointer::SurfaceToken,
     basis: DeviceBasis,
     scope: DeviceScope,
-    source: Option<graph_control::Retirement>,
+    source: Rc<crate::ui::graph_point::GraphContact>,
     preview: Vec<(String, f64)>,
 }
 
@@ -231,8 +231,7 @@ impl Editor {
     /// Window notifications cannot cancel a capture acquired by another editor
     /// window. Project changes still use the unconditional cancellation path.
     pub(crate) fn cancel_device_drag_in(&mut self, window: gpui::AnyWindowHandle, cx: &mut Context<Self>) {
-        if self.interaction.device_drag().is_some_and(|drag|
-            drag.source.as_ref().is_some_and(|source| source.window() == window)) {
+        if self.interaction.device_drag().is_some_and(|drag| drag.source.window() == window) {
             self.cancel_device_drag(cx);
         }
     }
@@ -244,8 +243,8 @@ impl Editor {
     /// Device previews never reach the plug-in until release. All cancellation
     /// paths retire the same owned control contact, including failures and detachment.
     pub(crate) fn cancel_device_drag(&mut self, cx: &mut Context<Self>) {
-        let Some(mut drag) = self.interaction.take_device_drag() else { return };
-        if let Some(source) = drag.source.take() { source.cancel(cx); }
+        let Some(drag) = self.interaction.take_device_drag() else { return };
+        drag.source.cancel();
         cx.notify();
     }
 }
@@ -1504,7 +1503,14 @@ mod native_tests {
                 y: Some((desc.id.clone(), Axis::lin(desc.min, desc.max))), color: theme.accent, label: String::new(),
                 hollow: false, selected: false, also: Vec::new(), defaults: vec![(desc.id.clone(), desc.default_value.unwrap())] };
             let block_up = self.block_up.clone();
+            let escape_editor = self.editor.clone();
             div().id("native-device-harness").relative().size_full().track_focus(&focus)
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.key == "escape" && !window.default_prevented() {
+                        assert!(!escape_editor.read(cx).has_control_contact(), "the active handle owns Escape");
+                        escape_editor.update(cx, |ed, cx| ed.cancel_device_drag_in(window.window_handle(), cx));
+                    }
+                })
                 .when(self.show, |view| view.child(div().w(px(WIDTH)).h(px(HEIGHT)).child(graph(
                     self.editor.clone(), self.target.clone(), vec![desc.clone()], "test-graph", "Gain graph", theme,
                     Rc::new(|_, _, _, _| {}), vec![handle], None, self.double.clone()).size_full())))
@@ -1544,7 +1550,10 @@ mod native_tests {
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
             position: start(host), button: MouseButton::Left, ..Default::default()
         }), cx);
-        assert!(host.editor.read(cx).interaction.device_drag().is_some(), "production graph accepted the handle");
+        let drag = host.editor.read(cx).interaction.device_drag().expect("production graph accepted the handle");
+        assert_eq!(drag.phase, GesturePhase::Armed);
+        assert!(drag.preview.is_empty(), "selection has not been delivered inside dispatch");
+        assert_eq!(drag.source.window(), window.window_handle());
         assert!(window.captured_hitbox().is_some());
     }
 
@@ -1869,12 +1878,17 @@ mod native_tests {
     #[gpui::test]
     fn graph_up_routes_before_stopped_bubble_and_commits_its_final_sample(cx: &mut TestAppContext) {
         let window = open(cx, false);
-        window.update(cx, |host, window, cx| {
+        let revision = window.update(cx, |host, window, cx| {
             down(host, window, cx);
             host.block_up.set(true);
             let revision = host.editor.read(cx).revision();
             // No intervening move: only the final up crosses the threshold.
             up(window, cx);
+            assert!(window.captured_hitbox().is_none());
+            assert_eq!(host.editor.read(cx).revision(), revision);
+            revision
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             assert_eq!(gain(host, cx), host.desc.max);
             assert_eq!(host.editor.read(cx).revision().get(), revision.get() + 1);
             assert!(host.editor.read(cx).interaction.device_drag().is_none());
@@ -1883,16 +1897,55 @@ mod native_tests {
     }
 
     #[gpui::test]
+    fn graph_escape_after_release_reaches_the_editor_before_commit_delivery(cx: &mut TestAppContext) {
+        let window = open(cx, false);
+        let editor = window.update(cx, |host, window, cx| {
+            down(host, window, cx);
+            host.editor.clone()
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        // Key dispatch can update the root. Keep both events in one window
+        // update without borrowing the harness or draining deferred commits.
+        let revision = cx.update_window(window.into(), |_, window, cx| {
+            let revision = editor.read(cx).revision();
+            up(window, cx);
+            assert!(!editor.read(cx).has_control_contact());
+            assert!(editor.read(cx).interaction.device_drag().is_some());
+            window.dispatch_event(gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                keystroke: gpui::Keystroke::parse("escape").unwrap(), is_held: false, prefer_character_input: false,
+            }), cx);
+            assert!(editor.read(cx).interaction.device_drag().is_none());
+            revision
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
+            assert_eq!(host.editor.read(cx).revision(), revision);
+            assert_eq!(gain(host, cx), host.desc.value);
+        }).unwrap();
+    }
+
+    #[gpui::test]
     fn graph_window_bounds_cancel_without_mouse_exit_and_reject_late_up(cx: &mut TestAppContext) {
-        for terminal_only in [false, true] {
+        for (terminal_only, published) in [(false, false), (true, false), (false, true), (true, true)] {
             let window = open(cx, false);
-            window.update(cx, |host, window, cx| {
+            let drag = |host: &Harness, window: &mut Window, cx: &mut App| {
                 down(host, window, cx);
                 window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                     position: start(host) + point(px(30.0), px(-10.0)),
                     pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
-                assert_eq!(host.editor.read(cx).interaction.device_drag().unwrap().phase, GesturePhase::Dragging);
+                assert!(host.editor.read(cx).interaction.device_drag().unwrap().preview.is_empty());
+            };
+            if published {
+                window.update(cx, |host, window, cx| drag(host, window, cx)).unwrap();
+            }
+            window.update(cx, |host, window, cx| {
+                if published {
+                    let current = host.editor.read(cx).interaction.device_drag().unwrap();
+                    assert_eq!(current.phase, GesturePhase::Dragging);
+                    assert!(current.preview.iter().any(|(id, value)| id == "gain" && *value > host.desc.value));
+                } else {
+                    drag(host, window, cx);
+                }
                 let outside = if terminal_only { point(px(540.0), px(20.0)) } else { point(px(-20.0), px(60.0)) };
                 // An implicit window grab need not emit MouseExited before up.
                 if terminal_only {
@@ -1904,9 +1957,12 @@ mod native_tests {
                         position: outside, pressed_button: Some(MouseButton::Left), ..Default::default()
                     }), cx);
                 }
-                assert!(host.editor.read(cx).interaction.device_drag().is_none());
+                assert!(!host.editor.read(cx).has_control_contact());
                 assert!(window.captured_hitbox().is_none());
                 if !terminal_only { up(window, cx); }
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
                 assert_eq!(gain(host, cx), host.desc.value);
             }).unwrap();
@@ -1931,16 +1987,19 @@ mod native_tests {
                             position: start(host) + point(px(20.), px(-12.)),
                             pressed_button: Some(MouseButton::Left), ..Default::default()
                         }), cx);
-                        assert!(host.editor.read(cx).interaction.device_drag().is_none());
+                        assert!(!host.editor.read(cx).has_control_contact());
                         if let Some(successor) = successor.as_ref() {
                             assert!(successor.is_current(window, cx), "old cancellation preserves the newer capture");
                         }
                     }
                     up(window, cx);
+                    assert!(!host.editor.read(cx).has_control_contact());
+                    if let Some(successor) = successor { successor.release(window, cx); }
+                }).unwrap();
+                window.update(cx, |host, _, cx| {
                     assert!(host.editor.read(cx).interaction.device_drag().is_none());
                     assert_eq!(host.editor.read(cx).revision().get(), 0);
                     assert_eq!(gain(host, cx), host.desc.value);
-                    if let Some(successor) = successor { successor.release(window, cx); }
                 }).unwrap();
             }
         }
@@ -1948,7 +2007,7 @@ mod native_tests {
 
     #[gpui::test]
     fn production_graph_touch_has_no_mouse_capture_and_obeys_its_window_retirement(cx: &mut TestAppContext) {
-        for cancel in [false, true] {
+        for cancel in ["none", "before release", "after release"] {
             let window = open(cx, false);
             window.update(cx, |host, window, cx| {
                 let origin = start(host);
@@ -1963,15 +2022,25 @@ mod native_tests {
                 up(window, cx);
                 assert!(host.editor.read(cx).interaction.device_drag().is_some(), "mouse release cannot terminate touch");
                 touch(gpui::TouchPhase::Moved, origin + point(px(0.), px(-12.)), window, cx);
-                if cancel {
+                if cancel == "before release" {
                     host.editor.update(cx, |ed, cx| ed.cancel_device_drag_in(window.window_handle(), cx));
                     assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 }
                 touch(gpui::TouchPhase::Ended, origin + point(px(0.), px(-20.)), window, cx);
-                assert!(host.editor.read(cx).interaction.device_drag().is_none());
+                assert!(!host.editor.read(cx).has_control_contact());
+                if cancel == "after release" {
+                    // Release is queued behind begin and preview. The owner is
+                    // still cancellable until the generated commit is delivered.
+                    assert!(host.editor.read(cx).interaction.device_drag().is_some());
+                    host.editor.update(cx, |ed, cx| ed.cancel_device_drag_in(window.window_handle(), cx));
+                }
                 assert!(window.captured_hitbox().is_none());
-                assert_eq!(host.editor.read(cx).revision().get(), if cancel { 0 } else { 1 });
-                if cancel { assert_eq!(gain(host, cx), host.desc.value); }
+                assert_eq!(host.editor.read(cx).revision().get(), 0);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                assert!(host.editor.read(cx).interaction.device_drag().is_none());
+                assert_eq!(host.editor.read(cx).revision().get(), if cancel == "none" { 1 } else { 0 });
+                if cancel != "none" { assert_eq!(gain(host, cx), host.desc.value); }
                 else { assert!(gain(host, cx) > host.desc.value); }
             }).unwrap();
             crate::native_test_support::frames(window, cx);
@@ -1981,7 +2050,7 @@ mod native_tests {
     #[gpui::test]
     fn graph_rejects_a_stale_frame_before_pointer_down(cx: &mut TestAppContext) {
         let window = open(cx, false);
-        window.update(cx, |host, window, cx| {
+        let stale_revision = window.update(cx, |host, window, cx| {
             let position = start(host);
             let track = host.target.track.track_id().unwrap().clone();
             host.editor.update(cx, |editor, _| {
@@ -1998,20 +2067,28 @@ mod native_tests {
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: position + point(px(0.0), px(-6.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert!(window.captured_hitbox().is_none());
+            revision
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             assert_eq!(gain(host, cx), -18.0, "a stale presentation must not overwrite the newer value");
-            assert_eq!(host.editor.read(cx).revision(), revision, "stale press and late up cannot append an edit");
+            assert_eq!(host.editor.read(cx).revision(), stale_revision, "stale press and late up cannot append an edit");
             assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert!(window.captured_hitbox().is_none());
             host.desc = current_params(host.editor.read(cx), &host.target).unwrap().into_iter().find(|desc| desc.id == "gain").unwrap();
             cx.notify();
         }).unwrap();
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
+        let revision = window.update(cx, |host, window, cx| {
             let revision = host.editor.read(cx).revision();
             down(host, window, cx);
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: start(host) + point(px(0.0), px(-6.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert_eq!(host.editor.read(cx).revision(), revision);
+            revision
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
             assert!(gain(host, cx) > -18.0, "the refreshed graph remains editable");
             assert_eq!(host.editor.read(cx).revision().get(), revision.get() + 1);
         }).unwrap();
@@ -2028,12 +2105,16 @@ mod native_tests {
             cx.notify();
         }).unwrap();
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
+        let revision = window.update(cx, |host, window, cx| {
             let revision = host.editor.read(cx).revision();
             down(host, window, cx);
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: start(host) + point(px(0.0), px(-6.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert_eq!(host.editor.read(cx).revision(), revision);
+            revision
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
             let expected = -18.0 + 6.0 * (host.desc.max - host.desc.min) / (f64::from(HEIGHT) - 2.0 - 2.0 * GRAPH_PAD);
             assert!((gain(host, cx) - expected).abs() < 1e-6,
                 "one six-pixel drag must adjust the accepted value, not the animated display: {} vs {expected}", gain(host, cx));
@@ -2045,7 +2126,7 @@ mod native_tests {
     fn graph_stale_track_slot_and_value_cannot_reach_the_store(cx: &mut TestAppContext) {
         for change in ["track", "slot", "value", "generation"] {
             let window = open(cx, false);
-            window.update(cx, |host, window, cx| {
+            let revision = window.update(cx, |host, window, cx| {
                 down(host, window, cx);
                 let track = host.target.track.track_id().unwrap().clone();
                 host.editor.update(cx, |editor, _| {
@@ -2069,13 +2150,13 @@ mod native_tests {
                 });
                 let revision = host.editor.read(cx).revision();
                 up(window, cx);
-                assert_eq!(host.editor.read(cx).revision(), revision, "old {change} drag must not commit");
-                assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
-                if change != "slot" { assert_eq!(gain(host, cx), if change == "value" { -18.0 } else { host.desc.value }); }
+                revision
             }).unwrap();
             crate::native_test_support::frames(window, cx);
             window.update(cx, |host, window, cx| {
+                assert_eq!(host.editor.read(cx).revision(), revision, "old {change} drag must not commit");
+                if change != "slot" { assert_eq!(gain(host, cx), if change == "value" { -18.0 } else { host.desc.value }); }
                 assert!(host.editor.read(cx).interaction.device_drag().is_none());
                 assert!(window.captured_hitbox().is_none());
             }).unwrap();
@@ -2096,6 +2177,9 @@ mod native_tests {
                 position: start(host), button: MouseButton::Left, ..Default::default()
             }), cx);
             up(window, cx);
+            assert!(window.captured_hitbox().is_none());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             assert!(host.editor.read(cx).interaction.device_drag().is_none());
             assert!(window.captured_hitbox().is_none());
             assert_eq!(host.editor.read(cx).revision().get(), 0);
@@ -2126,6 +2210,8 @@ mod native_tests {
                 assert!(host.editor.read(cx).interaction.device_drag().is_none(), "{reason} removed the preview");
                 assert!(window.captured_hitbox().is_none(), "{reason} released native capture");
                 up(window, cx);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
                 assert_eq!(gain(host, cx), host.desc.value);
             }).unwrap();
@@ -2167,6 +2253,9 @@ mod native_tests {
             assert!(host.editor.read(cx).interaction.device_drag().is_some());
             touch(gpui::TouchPhase::Cancelled, touch_start, window, cx);
             up(window, cx);
+            assert_eq!(host.editor.read(cx).revision().get(), 0);
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
             assert_eq!(gain(host, cx), host.desc.max);
             assert_eq!(host.editor.read(cx).revision().get(), 1);
         }).unwrap();
@@ -2202,6 +2291,8 @@ mod native_tests {
         second.update(cx, |host, window, cx| {
             assert!(window.captured_hitbox().is_none());
             up(window, cx);
+        }).unwrap();
+        second.update(cx, |host, _, cx| {
             assert_eq!(host.editor.read(cx).revision().get(), 0);
         }).unwrap();
     }
@@ -2341,9 +2432,9 @@ mod compiled_control_tests {
     #[gpui::test]
     fn compiled_control_protocol_selects_drags_commits_and_resets(cx: &mut TestAppContext) {
         let window = open(cx);
+        let start = point(px(12.0), px(12.0));
         window.update(cx, |host, window, cx| {
             host.events.borrow_mut().clear();
-            let start = point(px(12.0), px(12.0));
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
@@ -2357,8 +2448,13 @@ mod compiled_control_tests {
                 button: MouseButton::Left,
                 ..Default::default()
             }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             let evs: Vec<_> = host.events.borrow_mut().drain(..).collect();
-            assert!(evs.iter().any(|e| matches!(e, GraphPointEvent::Selected { .. })));
+            assert!(matches!(evs.first(), Some(GraphPointEvent::Selected { .. })));
+            assert_eq!(evs.iter().filter(|event| matches!(event, GraphPointEvent::ValuePreview { .. })).count(), 1,
+                "release at the last move must not replay that preview");
             let commit = evs.iter().rev().find_map(|e| match e {
                 GraphPointEvent::ValueCommit { x, y, reset, .. } => Some((*x, *y, *reset)),
                 _ => None,
@@ -2371,10 +2467,15 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
-            host.events.borrow_mut().clear();
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: start, button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
+            assert!(matches!(host.events.borrow().as_slice(), [
+                GraphPointEvent::Selected { .. }, GraphPointEvent::InteractionCancel { .. }
+            ]));
             assert!(host.events.borrow().iter().all(|e| !matches!(e, GraphPointEvent::ValueCommit { .. })));
 
             // Double-click and Alt+click reset.
@@ -2382,7 +2483,15 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                 position: start, button: MouseButton::Left, click_count: 2, ..Default::default()
             }), cx);
-            assert!(host.events.borrow().iter().any(|e| matches!(e, GraphPointEvent::ValueCommit { reset: true, .. })));
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: start, button: MouseButton::Left, ..Default::default()
+            }), cx);
+            assert!(host.events.borrow().is_empty());
+        }).unwrap();
+        window.update(cx, |host, _, _| {
+            assert!(matches!(host.events.borrow().as_slice(), [
+                GraphPointEvent::Selected { .. }, GraphPointEvent::ValueCommit { reset: true, .. }
+            ]));
             let _ = GraphAxis::X;
         }).unwrap();
     }
@@ -2411,6 +2520,8 @@ mod compiled_control_tests {
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: point(px(100.0), px(12.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+        }).unwrap();
+        window.update(cx, |host, _, _| {
             assert!(host.events.borrow().is_empty(), "a late release cannot commit a cancelled proposal");
         }).unwrap();
     }

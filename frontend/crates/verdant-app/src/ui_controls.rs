@@ -753,6 +753,11 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
                     ed.set_numeric(id, event_arg.clone(), event.value, NumericPhase::Commit, cx);
                 }
                 EventKind::Cancel | EventKind::Activate | EventKind::Edit => {
+                    if event.kind == EventKind::Cancel && cx.global::<NumericScrubState>().active.as_ref()
+                        .is_some_and(|(owner, key)| *owner == cx.entity_id() && key != &event_key)
+                    {
+                        return;
+                    }
                     cancel_numeric_scrub(cx.entity_id(), cx);
                     if ed.numeric_preview.as_ref().is_some_and(|(active_id, active_arg, _)| *active_id == id && *active_arg == event_arg) {
                         ed.numeric_preview = None; ed.sync_mixer();
@@ -762,7 +767,7 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
                 }
             }
             cx.notify();
-        }).valid_when(move |ed| match &valid_arg {
+        }).numeric_target(id, arg).valid_when(move |ed| match &valid_arg {
             Arg::Track(track) => ed.project().track(track).is_some(),
             Arg::Note(note) | Arg::NotePhone(note, _) => ed.index.contains(note),
             _ => true,
@@ -1196,10 +1201,10 @@ mod pointer_boundary_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, WindowHandle, point, size};
 
-    struct Harness { editor: Entity<Editor> }
+    struct Harness { editor: Entity<Editor>, id: Num, arg: Arg }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let pill = self.editor.update(cx, |ed, cx| numeric_pill(ed, Num::MasterPan, Arg::None, "boundary-pan", true, cx));
+            let pill = self.editor.update(cx, |ed, cx| numeric_pill(ed, self.id, self.arg.clone(), "boundary-pan", true, cx));
             div().size_full().child(div().w(px(220.0)).child(pill))
                 .child(canvas(|_, _, _| {}, |_, _, window, _| {
                     window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
@@ -1211,6 +1216,8 @@ mod pointer_boundary_tests {
     fn open(cx: &mut TestAppContext) -> WindowHandle<Harness> {
         let window = cx.open_window(size(px(320.0), px(180.0)), |window, cx| Harness {
             editor: cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx)),
+            id: Num::MasterPan,
+            arg: Arg::None,
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
@@ -1225,24 +1232,37 @@ mod pointer_boundary_tests {
     }
     #[gpui::test]
     fn numeric_scrub_outside_move_or_up_restores_preview_without_commit(cx: &mut TestAppContext) {
-        for terminal in [false, true] {
+        for (terminal, batch) in [(false, false), (true, false), (false, true), (true, true)] {
             let window = open(cx);
-            window.update(cx, |host, window, cx| {
+            let preview = |host: &Harness, window: &mut Window, cx: &mut App| {
                 down(host, window, cx);
                 window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                     position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
-                assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 4.0);
+            };
+            // Exercise both a visible preview and cancellation while the
+            // generated preview is still queued behind the original press.
+            if !batch {
+                window.update(cx, |host, window, cx| preview(host, window, cx)).unwrap();
+            }
+            window.update(cx, |host, window, cx| {
+                if batch {
+                    preview(host, window, cx);
+                } else {
+                    assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 4.0);
+                }
                 let outside = point(px(70.0), px(180.0));
                 if terminal {
                     window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
                 } else {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
                 }
-                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
-                assert!(host.editor.read(cx).numeric_preview.is_none());
                 assert!(window.captured_hitbox().is_none());
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(66.0), px(14.0)), button: MouseButton::Left, ..Default::default() }), cx);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                assert!(host.editor.read(cx).numeric_preview.is_none());
                 assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 0.0);
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
             }).unwrap();
@@ -1256,6 +1276,9 @@ mod pointer_boundary_tests {
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+            assert!(window.captured_hitbox().is_none());
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 8.0);
             assert_eq!(host.editor.read(cx).revision().get(), 1);
             assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
@@ -1264,29 +1287,183 @@ mod pointer_boundary_tests {
     }
 
     #[gpui::test]
-    fn numeric_scrub_native_motion_is_classified_by_the_compiled_source(cx: &mut TestAppContext) {
-        let window = open(cx);
+    fn numeric_tap_activates_the_grid_and_double_click_opens_value_edit(cx: &mut TestAppContext) {
+        for double in [false, true] {
+            let window = open(cx);
+            window.update(cx, |host, _, cx| {
+                host.id = Num::SnapGridTicks;
+                cx.notify();
+            }).unwrap();
+            crate::native_test_support::frames(window, cx);
+            window.update(cx, |_, window, cx| {
+                let position = point(px(50.0), px(14.0));
+                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                    position, button: MouseButton::Left, click_count: if double { 2 } else { 1 }, ..Default::default()
+                }), cx);
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                    position, button: MouseButton::Left, ..Default::default()
+                }), cx);
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                let ed = host.editor.read(cx);
+                assert_eq!(ed.interaction.menu().is_some(), !double);
+                assert_eq!(ed.interaction.text_prompt().is_some(), double);
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                assert_eq!(ed.revision().get(), 0);
+            }).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn replacing_the_selected_note_retires_the_same_key_scrub(cx: &mut TestAppContext) {
+        retire_note_scrub(false, false, cx);
+    }
+
+    #[gpui::test]
+    fn select_all_retires_the_preview_even_if_release_precedes_render(cx: &mut TestAppContext) {
+        for release_before_render in [false, true] {
+            retire_note_scrub(true, release_before_render, cx);
+        }
+    }
+
+    fn retire_note_scrub(select_all: bool, release_before_render: bool, cx: &mut TestAppContext) {
+        let mut project = crate::native_test_support::instrument_project();
+        let first = verdant_domain::Note::new(0, 480, 60);
+        let second = verdant_domain::Note::new(480, 480, 67);
+        let (a, b) = (first.id.clone(), second.id.clone());
+        project.tracks[0].notes = vec![first, second];
+        let window = cx.open_window(size(px(320.0), px(180.0)), |window, cx| {
+            let editor = cx.new(|cx| {
+                let mut ed = Editor::for_native_test(project, window, cx);
+                ed.session.selection = [a.clone()].into();
+                ed
+            });
+            Harness { editor, id: Num::NotePitchSemitone, arg: Arg::Note(a) }
+        });
+        window.update(cx, |_, window, _| window.activate_window()).unwrap();
+        crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
+            down(host, window, cx);
+            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
+            }), cx);
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
+            assert!(host.editor.read(cx).numeric_preview.is_some());
+            if select_all {
+                host.editor.update(cx, |ed, cx| ed.run_command(AppCommand::SelectAll, window, cx));
+                assert_eq!(host.editor.read(cx).session.selection.len(), 2);
+                if release_before_render {
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                        position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+                    }), cx);
+                }
+            } else {
+                host.editor.update(cx, |ed, _| ed.session.selection = [b.clone()].into());
+                host.arg = Arg::Note(b);
+            }
+            cx.notify();
+        }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, window, cx| {
+            assert!(window.captured_hitbox().is_none());
+            assert!(host.editor.read(cx).numeric_preview.is_none());
+            assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+            }), cx);
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
+            let ed = host.editor.read(cx);
+            assert_eq!(ed.numeric_value(host.id, host.arg.clone()), if select_all { 60.0 } else { 67.0 });
+            assert_eq!(ed.revision().get(), 0);
+        }).unwrap();
+    }
+
+    #[gpui::test]
+    fn retired_scalar_publications_cannot_end_a_replacement_scrub(cx: &mut TestAppContext) {
+        for cancel in [false, true] {
+            let window = open(cx);
+            let replacement = window.update(cx, |host, window, cx| {
+                down(host, window, cx);
+                let old = host.editor.read(cx).active_control_contact().unwrap();
+                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
+                    position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
+                }), cx);
+                if cancel {
+                    assert!(old.cancel_in_window(window, cx));
+                } else {
+                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                        position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+                    }), cx);
+                }
+                assert!(window.captured_hitbox().is_none());
+                down(host, window, cx);
+                assert!(!old.cancel_in_window(window, cx));
+                host.editor.read(cx).active_control_contact().unwrap()
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
+                assert!(replacement.is_active());
+                assert!(window.captured_hitbox().is_some());
+                assert!(has_numeric_scrub(host.editor.entity_id(), cx));
+                assert!(host.editor.read(cx).numeric_preview.is_none());
+                assert_eq!(host.editor.read(cx).revision().get(), 0);
+                assert!(replacement.cancel_in_window(window, cx));
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                assert_eq!(host.editor.read(cx).revision().get(), 0);
+            }).unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn numeric_scrub_native_motion_is_classified_by_the_compiled_source(cx: &mut TestAppContext) {
+        let arm = |host: &Harness, window: &mut Window, cx: &mut App| {
             down(host, window, cx);
             window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                 position: point(px(52.0), px(16.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
             }), cx);
             assert!(host.editor.read(cx).numeric_preview.is_none(), "diagonal motion below three pixels stays armed");
+        };
+        let drag = |window: &mut Window, cx: &mut App| {
             window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                 position: point(px(54.0), px(22.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
             }), cx);
-            assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), -2.0,
-                "the prototype chooses the dominant downward axis");
-            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                position: point(px(50.0), px(2.0)), button: MouseButton::Left,
-                modifiers: gpui::Modifiers { shift: true, ..Default::default() }, ..Default::default()
-            }), cx);
-            assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 1.5,
-                "the terminal raw motion is sampled using the source's fine step");
-            assert_eq!(host.editor.read(cx).revision().get(), 1);
-            assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
-            assert!(window.captured_hitbox().is_none());
-        }).unwrap();
+        };
+        for batch in [false, true] {
+            let window = open(cx);
+            if !batch {
+                window.update(cx, |host, window, cx| arm(host, window, cx)).unwrap();
+                window.update(cx, |host, window, cx| {
+                    assert!(host.editor.read(cx).numeric_preview.is_none());
+                    drag(window, cx);
+                }).unwrap();
+            }
+            window.update(cx, |host, window, cx| {
+                if batch {
+                    arm(host, window, cx);
+                    drag(window, cx);
+                } else {
+                    assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), -2.0,
+                        "the dominant downward axis supplies the preview");
+                }
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                    position: point(px(50.0), px(2.0)), button: MouseButton::Left,
+                    modifiers: gpui::Modifiers { shift: true, ..Default::default() }, ..Default::default()
+                }), cx);
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
+                assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 1.5,
+                    "the terminal raw motion is sampled using the source's fine step");
+                assert_eq!(host.editor.read(cx).revision().get(), 1);
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                assert!(window.captured_hitbox().is_none());
+            }).unwrap();
+        }
     }
 }
 

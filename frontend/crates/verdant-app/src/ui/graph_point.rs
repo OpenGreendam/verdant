@@ -1,15 +1,17 @@
-//! Double-axis interactive graph handle for EQ bands, compressor/gate
-//! thresholds, and transfer curves replacing `verdant-graph-point`.
+//! Native pointer capture, coordinate mapping and accessible presentation for
+//! the generated `VerdantGraphPoint` interaction protocol.
 
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
-    AccessibleAction, AnyElement, App, Bounds, Context, ElementId,
+    AccessibleAction, AnyElement, App, AppContext as _, Bounds, Context, ElementId, Entity,
     FocusHandle, HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
     MouseDownEvent, ParentElement, Pixels, Render, RenderOnce, Role, SharedString,
     StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder,
 };
+use verdant_graph_point::{VerdantGraphPoint, VerdantGraphPointProps, VerdantGraphPointSignal};
 
+use crate::editor::Editor;
 use crate::ui::{
     MoveGestureBinding, MoveGestureCancelReason, MoveGestureInput, MoveGestureLease,
     MoveGestureSample, UiAuthority,
@@ -19,6 +21,16 @@ use crate::ui::{
 pub(crate) enum GraphAxis {
     X,
     Y,
+}
+
+impl GraphAxis {
+    fn from_wire(axis: &str) -> Option<Self> {
+        match axis {
+            "x" => Some(Self::X),
+            "y" => Some(Self::Y),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,114 +130,208 @@ fn clamp_axis(value: f64, low: f64, high: f64) -> f64 {
     value.clamp(low, high)
 }
 
+impl GraphPointProps {
+    fn proto_props(&self) -> VerdantGraphPointProps {
+        VerdantGraphPointProps {
+            label: self.label.to_string(),
+            x: clamp_axis(self.x, self.min_x, self.max_x),
+            y: clamp_axis(self.y, self.min_y, self.max_y),
+            hasX: self.has_x,
+            hasY: self.has_y,
+            disabled: self.disabled,
+            authority: self.authority.key(),
+        }
+    }
+}
+
+/// The editor owns this reservation from pointer admission until it releases
+/// the drag. A delayed signal cannot reclaim a cancelled reservation.
+pub(crate) struct GraphContact {
+    window: gpui::AnyWindowHandle,
+    contact: std::rc::Weak<super::knob::Contact>,
+    generation: u64,
+}
+
+impl GraphContact {
+    pub(crate) fn window(&self) -> gpui::AnyWindowHandle {
+        self.window
+    }
+
+    pub(crate) fn cancel(&self) {
+        let Some(contact) = self.contact.upgrade().filter(|c| c.is_current(self.generation)) else {
+            return;
+        };
+        if let Some(lease) = contact.lease.borrow().as_ref().and_then(std::rc::Weak::upgrade) {
+            lease.cancel_detached();
+        }
+        contact.input.set(None);
+    }
+}
+
 #[derive(Clone)]
+struct EditorBinding {
+    editor: gpui::WeakEntity<Editor>,
+    reserve: Rc<dyn Fn(Rc<GraphContact>, &mut Editor, &mut Context<Editor>) -> bool>,
+}
+
+struct PointControl {
+    proto: Entity<VerdantGraphPoint>,
+    authority: UiAuthority,
+    wire_authority: String,
+    callback: GraphPointCallback,
+    // Pin the exact gesture callback across re-renders and queued delivery.
+    reservation: Option<std::rc::Weak<GraphContact>>,
+    selected: Option<GraphPointCallback>,
+    _signals: gpui::Subscription,
+    _changes: gpui::Subscription,
+}
+
+impl PointControl {
+    fn new(
+        props: &GraphPointProps,
+        callback: GraphPointCallback,
+        window: &Window,
+        cx: &mut Context<GraphPointEntity>,
+    ) -> Self {
+        let initial = props.proto_props();
+        let wire_authority = initial.authority.clone();
+        let proto = cx.new(|_| VerdantGraphPoint::new(initial));
+        let signals = cx.subscribe_in(&proto, window, GraphPointEntity::on_signal);
+        let changes = cx.observe(&proto, |_, _, cx| cx.notify());
+        Self {
+            proto,
+            authority: props.authority.clone(),
+            wire_authority,
+            callback,
+            reservation: None,
+            selected: None,
+            _signals: signals,
+            _changes: changes,
+        }
+    }
+
+    fn revoked(&self) -> bool {
+        self.reservation.as_ref().is_some_and(|owner| owner.strong_count() == 0)
+    }
+
+    fn event(&self, signal: &VerdantGraphPointSignal) -> Option<GraphPointEvent> {
+        use VerdantGraphPointSignal as Signal;
+        let authority = self.authority.clone();
+        Some(match signal {
+            Signal::selected(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::Selected { authority }
+            }
+            Signal::valuePreview(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::ValuePreview { x: e.x, y: e.y, authority }
+            }
+            Signal::valueCommit(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::ValueCommit { x: e.x, y: e.y, reset: e.reset, authority }
+            }
+            Signal::interactionCancel(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::InteractionCancel { authority }
+            }
+            Signal::contextMenu(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::ContextMenu { authority }
+            }
+            Signal::exactEntry(e) if e.authority == self.wire_authority => {
+                GraphPointEvent::ExactEntry { axis: GraphAxis::from_wire(&e.axis)?, authority }
+            }
+            _ => return None,
+        })
+    }
+}
+
 struct PointState {
     props: GraphPointProps,
-    phase: GraphPointPhase,
-    preview_x: f64,
-    preview_y: f64,
-    axis: GraphAxis,
+    control: PointControl,
+    detached: bool,
     double_click: bool,
-    active_input: Option<MoveGestureInput>,
+    last_preview: Option<(f64, f64)>,
     hitbox: Option<gpui::HitboxId>,
-    capture: Rc<RefCell<Option<crate::host_pointer::OwnedPointerCapture>>>,
-    callback: Option<GraphPointCallback>,
-    editor: Option<gpui::WeakEntity<crate::editor::Editor>>,
+    capture: Option<crate::host_pointer::OwnedPointerCapture>,
+    editor: Option<EditorBinding>,
     contact: Rc<super::knob::Contact>,
 }
 
 impl PointState {
-    fn new(props: GraphPointProps) -> Self {
-        let axis = if !props.has_y { GraphAxis::X } else { GraphAxis::Y };
-        let preview_x = clamp_axis(props.x, props.min_x, props.max_x);
-        let preview_y = clamp_axis(props.y, props.min_y, props.max_y);
+    fn new(props: GraphPointProps, control: PointControl) -> Self {
         Self {
             props,
-            phase: GraphPointPhase::Idle,
-            preview_x,
-            preview_y,
-            axis,
+            control,
+            detached: false,
             double_click: false,
-            active_input: None,
+            last_preview: None,
             hitbox: None,
-            capture: Rc::new(RefCell::new(None)),
-            callback: None,
+            capture: None,
             editor: None,
             contact: Rc::new(super::knob::Contact::default()),
         }
     }
 
-    fn projection(&self, focused: bool) -> GraphPointProjection {
+    fn axis(&self, cx: &App) -> GraphAxis {
+        GraphAxis::from_wire(self.control.proto.read(cx).projection().axis())
+            .expect("generated graph axis")
+    }
+
+    fn projection(&self, focused: bool, cx: &mut App) -> GraphPointProjection {
+        let projection = self.control.proto.read(cx).projection();
+        if projection.focused() != focused {
+            self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).setFocused(focused));
+        }
         GraphPointProjection {
-            phase: self.phase,
-            x: self.preview_x,
-            y: self.preview_y,
-            axis: self.axis,
+            phase: match projection.phase() {
+                "idle" => GraphPointPhase::Idle,
+                "pressed" => GraphPointPhase::Pressed,
+                "dragging" => GraphPointPhase::Dragging,
+                _ => unreachable!("generated graph phase"),
+            },
+            x: projection.previewX(),
+            y: projection.previewY(),
+            axis: GraphAxis::from_wire(projection.axis()).expect("generated graph axis"),
             focused,
             focus_visible: focused,
-            disabled: self.props.disabled,
+            disabled: self.detached || self.props.disabled || projection.disabled(),
         }
     }
 
-    fn emit(&self, event: GraphPointEvent, window: &mut Window, cx: &mut App) {
-        if let Some(cb) = &self.callback {
-            cb(event, window, cx);
-        }
-    }
-
-    fn cancel(&mut self, window: Option<(&mut Window, &mut App)>) {
-        let was_active = self.phase != GraphPointPhase::Idle;
-        self.phase = GraphPointPhase::Idle;
-        self.active_input = None;
+    fn release(&mut self, window: &mut Window, cx: &mut App) {
         self.contact.input.set(None);
-        self.preview_x = clamp_axis(self.props.x, self.props.min_x, self.props.max_x);
-        self.preview_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
-        let capture = self.capture.borrow_mut().take();
-        if let Some((w, cx)) = window {
-            if let Some(cap) = capture {
-                cap.release(w, cx);
-            }
-            if was_active {
-                self.emit(
-                    GraphPointEvent::InteractionCancel {
-                        authority: self.props.authority.clone(),
-                    },
-                    w,
-                    cx,
-                );
-            }
+        if let Some(capture) = self.capture.take() {
+            capture.release(window, cx);
         }
+    }
+
+    fn cancel(&mut self, reason: MoveGestureCancelReason, window: Option<(&mut Window, &mut App)>) {
+        if !self.contact.is_active() {
+            return;
+        }
+        let Some((window, cx)) = window else {
+            // A detached lease has no App for dispatch. Discard its publisher
+            // on the next mount, even if it reuses the same authority.
+            self.detached = true;
+            self.control.selected = None;
+            self.control.reservation = None;
+            self.contact.input.set(None);
+            self.capture = None;
+            return;
+        };
+        self.release(window, cx);
+        self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).cancel(format!("{reason:?}")));
     }
 
     fn propose(&mut self, next_x: f64, next_y: f64, reset: bool, window: &mut Window, cx: &mut App) -> bool {
-        if self.props.disabled {
+        if self.detached || self.props.disabled {
             return false;
         }
         let px = clamp_axis(next_x, self.props.min_x, self.props.max_x);
         let py = clamp_axis(next_y, self.props.min_y, self.props.max_y);
-        self.phase = GraphPointPhase::Idle;
-        self.active_input = None;
-        self.contact.input.set(None);
-        if let Some(cap) = self.capture.borrow_mut().take() {
-            cap.release(window, cx);
-        }
-        self.preview_x = clamp_axis(self.props.x, self.props.min_x, self.props.max_x);
-        self.preview_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
-        self.emit(
-            GraphPointEvent::ValueCommit {
-                x: px,
-                y: py,
-                reset,
-                authority: self.props.authority.clone(),
-            },
-            window,
-            cx,
-        );
+        self.release(window, cx);
+        self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).propose(px, py, reset));
         true
     }
 
     fn adjust(&mut self, which: GraphAxis, amount: f64, endpoint: i8, window: &mut Window, cx: &mut App) -> bool {
-        if self.props.disabled
+        if self.detached || self.props.disabled
             || match which {
                 GraphAxis::X => !self.props.has_x,
                 GraphAxis::Y => !self.props.has_y,
@@ -233,8 +339,9 @@ impl PointState {
         {
             return false;
         }
-        self.cancel(Some((window, cx)));
-        self.axis = which;
+        self.cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
+        let axis = match which { GraphAxis::X => "x", GraphAxis::Y => "y" };
+        self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).setAxis(axis.to_owned()));
         let accepted_x = clamp_axis(self.props.x, self.props.min_x, self.props.max_x);
         let accepted_y = clamp_axis(self.props.y, self.props.min_y, self.props.max_y);
         let (next_x, next_y) = match which {
@@ -262,14 +369,16 @@ impl PointState {
         self.propose(next_x, next_y, false, window, cx)
     }
 
-    fn switch_axis(&mut self) {
-        if self.props.disabled || !self.props.has_x || !self.props.has_y {
-            return;
+    fn switch_axis(&self, cx: &mut App) {
+        if !self.detached {
+            self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).switchAxis());
         }
-        self.axis = match self.axis {
-            GraphAxis::X => GraphAxis::Y,
-            GraphAxis::Y => GraphAxis::X,
-        };
+    }
+
+    fn context_menu(&self, cx: &mut App) {
+        if !self.detached {
+            self.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).requestContextMenu());
+        }
     }
 }
 
@@ -283,7 +392,12 @@ impl MoveGestureBinding for GraphPointBinding {
     fn should_start(&self, _sample: &MoveGestureSample, _window: &mut Window, cx: &mut App) -> bool {
         let (disabled, idle, editor, contact) = {
             let state = self.state.borrow();
-            (state.props.disabled, state.phase == GraphPointPhase::Idle, state.editor.clone(), state.contact.clone())
+            (
+                state.detached || state.props.disabled,
+                !state.contact.is_active() && state.control.reservation.is_none(),
+                state.editor.as_ref().map(|binding| binding.editor.clone()),
+                state.contact.clone(),
+            )
         };
         if disabled || !idle || !(self.guard.borrow())(cx) {
             return false;
@@ -302,74 +416,78 @@ impl MoveGestureBinding for GraphPointBinding {
 
     fn on_start(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
         window.focus(&self.focus, cx);
-        let (editor, contact, reset, x, y, authority, hitbox) = {
-            let mut state = self.state.borrow_mut();
-            if state.props.disabled {
-                return;
-            }
-            let authority = state.props.authority.clone();
-            let reset = sample.modifiers.alt || state.double_click;
-            state.double_click = false;
-            let x = state.props.x;
-            let y = state.props.y;
-            let editor = state.editor.clone();
-            let contact = state.contact.clone();
-            if !reset {
-                contact.begin(sample.input);
-                contact.window.set(Some(window.window_handle()));
-                state.phase = GraphPointPhase::Pressed;
-                state.active_input = Some(sample.input);
-            }
-            (editor, contact, reset, x, y, authority, state.hitbox)
-        };
-        if !reset {
-            if let Some(ed_ent) = editor.and_then(|w| w.upgrade()) {
-                let _ = ed_ent.update(cx, |ed, _| ed.set_control_contact(&contact));
-            }
-        }
-        self.state.borrow().emit(GraphPointEvent::Selected { authority }, window, cx);
-        if reset {
-            self.state.borrow_mut().propose(x, y, true, window, cx);
+        let mut state = self.state.borrow_mut();
+        if state.detached || state.props.disabled {
             return;
         }
-        if sample.input == MoveGestureInput::Mouse {
-            if let Some(hitbox) = hitbox {
-                *self.state.borrow().capture.borrow_mut() = Some(crate::host_pointer::OwnedPointerCapture::acquire(
+        let reset = sample.modifiers.alt || state.double_click;
+        state.double_click = false;
+        if !reset {
+            state.last_preview = None;
+            let generation = state.contact.begin(sample.input);
+            state.contact.window.set(Some(window.window_handle()));
+            if let Some(binding) = &state.editor {
+                let source = Rc::new(GraphContact {
+                    window: window.window_handle(),
+                    contact: Rc::downgrade(&state.contact),
+                    generation,
+                });
+                let reservation = Rc::downgrade(&source);
+                let registered = binding.editor.update(cx, |ed, cx| {
+                    if !(binding.reserve)(source, ed, cx) {
+                        return false;
+                    }
+                    ed.set_control_contact(&state.contact);
+                    true
+                });
+                if !matches!(registered, Ok(true)) {
+                    state.contact.input.set(None);
+                    return;
+                }
+                state.control.reservation = Some(reservation);
+                state.control.selected = Some(state.control.callback.clone());
+            }
+            if sample.input == MoveGestureInput::Mouse && let Some(hitbox) = state.hitbox {
+                state.capture = Some(crate::host_pointer::OwnedPointerCapture::acquire(
                     hitbox, window, cx,
                 ));
             }
         }
+        // begin(true) publishes both selection and the sole reset commit.
+        state.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).begin(reset));
     }
 
     fn on_move(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
-        let (disabled, phase, capture_ok) = {
-            let state = self.state.borrow();
-            let cap_ok = sample.input != MoveGestureInput::Mouse
-                || state
-                    .capture
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|c| c.is_current(window, cx));
-            (state.props.disabled, state.phase, cap_ok)
-        };
-        if disabled || phase == GraphPointPhase::Idle {
-            return;
-        }
-        if !capture_ok {
-            self.state.borrow_mut().cancel(Some((window, cx)));
-            return;
-        }
+        self.sample(sample, false, window, cx);
+    }
+
+    fn on_end(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
+        self.sample(sample, true, window, cx);
+    }
+
+    fn on_cancel(&self, reason: MoveGestureCancelReason, window: Option<(&mut Window, &mut App)>) {
+        self.state.borrow_mut().cancel(reason, window);
+    }
+}
+
+impl GraphPointBinding {
+    fn sample(&self, sample: &MoveGestureSample, terminal: bool, window: &mut Window, cx: &mut App) {
         let mut state = self.state.borrow_mut();
+        if state.contact.input.get() != Some(sample.input) {
+            return;
+        }
         let dx = sample.total_delta.x;
         let dy = sample.total_delta.y;
-        if !dx.is_finite() || !dy.is_finite() {
-            state.cancel(Some((window, cx)));
+        if !dx.is_finite() || !dy.is_finite()
+            || (sample.input == MoveGestureInput::Mouse
+                && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx)))
+        {
+            state.cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
             return;
         }
-        if state.phase == GraphPointPhase::Pressed && dx * dx + dy * dy < 9.0 {
-            return;
-        }
-        state.phase = GraphPointPhase::Dragging;
+        // Input can run ahead of signal delivery. Compare against the last
+        // submitted coordinates, including clamping and fine-mode scaling.
+        let crossed = state.last_preview.is_some() || dx * dx + dy * dy >= 9.0;
         let scale = if sample.modifiers.shift { 0.1 } else { 1.0 };
         let tx = state.props.travel_x.max(1.0);
         let ty = state.props.travel_y.max(1.0);
@@ -391,45 +509,104 @@ impl MoveGestureBinding for GraphPointBinding {
         } else {
             state.props.y
         };
-        state.preview_x = next_x;
-        state.preview_y = next_y;
-        let authority = state.props.authority.clone();
-        state.emit(
-            GraphPointEvent::ValuePreview {
-                x: next_x,
-                y: next_y,
-                authority,
-            },
-            window,
-            cx,
-        );
-    }
-
-    fn on_end(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
-        self.on_move(sample, window, cx);
-        let mut state = self.state.borrow_mut();
-        if state.phase == GraphPointPhase::Dragging {
-            let x = state.preview_x;
-            let y = state.preview_y;
-            state.propose(x, y, false, window, cx);
-        } else {
-            state.cancel(Some((window, cx)));
+        if !terminal || (crossed && state.last_preview != Some((next_x, next_y))) {
+            state.control.proto.update(cx, |ctrl, cx| {
+                ctrl.actions(cx).preview(next_x, next_y, crossed)
+            });
+            if crossed {
+                state.last_preview = Some((next_x, next_y));
+            }
         }
-    }
-
-    fn on_cancel(&self, _reason: MoveGestureCancelReason, window: Option<(&mut Window, &mut App)>) {
-        self.state.borrow_mut().cancel(window);
+        if terminal {
+            if crossed {
+                state.propose(next_x, next_y, false, window, cx);
+            } else {
+                state.cancel(MoveGestureCancelReason::ButtonReleased, Some((window, cx)));
+            }
+        }
     }
 }
 
 pub(crate) struct GraphPointEntity {
     state: Rc<RefCell<PointState>>,
+    retiring: Vec<PointControl>,
     guard: Rc<RefCell<Rc<dyn Fn(&App) -> bool>>>,
     lease: Rc<MoveGestureLease>,
     focus: FocusHandle,
     _blur_sub: gpui::Subscription,
     draw: GraphPointDraw,
     key_id: SharedString,
+}
+
+impl GraphPointEntity {
+    fn on_signal(
+        &mut self,
+        emitter: &Entity<VerdantGraphPoint>,
+        signal: &VerdantGraphPointSignal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(index) = self.retiring.iter().position(|old| old.proto.entity_id() == emitter.entity_id()) {
+            // A queued release from a revoked publisher has lost write authority.
+            // Both terminal signals can only dismiss its original native preview.
+            let Some(GraphPointEvent::InteractionCancel { authority }
+                | GraphPointEvent::ValueCommit { authority, .. }) = self.retiring[index].event(signal)
+            else { return };
+            let old = self.retiring.swap_remove(index);
+            if old.revoked() {
+                return;
+            }
+            let callback = old.selected.unwrap_or(old.callback);
+            callback(GraphPointEvent::InteractionCancel { authority }, window, cx);
+            return;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.detached || state.props.disabled || state.control.proto.entity_id() != emitter.entity_id() {
+            return;
+        }
+        let Some(mut event) = state.control.event(signal) else { return };
+        let revoked = state.control.revoked();
+        if matches!(event, GraphPointEvent::InteractionCancel { .. } | GraphPointEvent::ValueCommit { .. }) {
+            state.control.reservation = None;
+            if revoked {
+                state.control.selected = None;
+            }
+        }
+        if revoked {
+            return;
+        }
+        let displaced = state.editor.as_ref().is_some_and(|binding| {
+            binding.editor.upgrade().is_none_or(|editor| {
+                editor.read(cx).active_control_contact().is_some_and(|c| !Rc::ptr_eq(&c, &state.contact))
+            })
+        });
+        let control = &mut state.control;
+        let callback = match &event {
+            GraphPointEvent::InteractionCancel { .. } => {
+                let Some(owner) = control.selected.take() else { return };
+                owner
+            }
+            GraphPointEvent::ValueCommit { authority, .. } if displaced => {
+                let Some(owner) = control.selected.take() else { return };
+                event = GraphPointEvent::InteractionCancel { authority: authority.clone() };
+                owner
+            }
+            _ if displaced => return,
+            GraphPointEvent::Selected { .. } => {
+                control.selected.get_or_insert_with(|| control.callback.clone()).clone()
+            }
+            GraphPointEvent::ValuePreview { .. } => {
+                let Some(owner) = &control.selected else { return };
+                owner.clone()
+            }
+            GraphPointEvent::ValueCommit { .. } => {
+                control.selected.take().unwrap_or_else(|| control.callback.clone())
+            }
+            _ => control.callback.clone(),
+        };
+        drop(state);
+        callback(event, window, cx);
+    }
 }
 
 impl Drop for GraphPointEntity {
@@ -441,10 +618,10 @@ impl Drop for GraphPointEntity {
 impl Render for GraphPointEntity {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
-        let proj = self.state.borrow().projection(focused);
+        let proj = self.state.borrow().projection(focused, cx);
         let (label, active_val, min_val, max_val) = {
             let state = self.state.borrow();
-            let axis_label = match state.axis {
+            let axis_label = match proj.axis {
                 GraphAxis::X => state.props.x_label.as_ref(),
                 GraphAxis::Y => state.props.y_label.as_ref(),
             };
@@ -452,7 +629,7 @@ impl Render for GraphPointEntity {
                 "{}，{}归一化值；方向键调整，空格切换坐标轴",
                 state.props.label, axis_label
             ));
-            let (val, min, max) = match state.axis {
+            let (val, min, max) = match proj.axis {
                 GraphAxis::X => (proj.x, state.props.min_x, state.props.max_x),
                 GraphAxis::Y => (proj.y, state.props.min_y, state.props.max_y),
             };
@@ -467,7 +644,6 @@ impl Render for GraphPointEntity {
         let state_dec = self.state.clone();
         let state_axis = self.state.clone();
         let state_set = self.state.clone();
-        let lease_kbd = self.lease.clone();
         let ent_kbd = cx.entity().downgrade();
         let ent_axis = cx.entity().downgrade();
 
@@ -486,9 +662,13 @@ impl Render for GraphPointEntity {
                 let ks = &event.keystroke;
                 let key = ks.key.as_str();
                 if key.eq_ignore_ascii_case("escape") {
-                    lease_kbd.cancel(MoveGestureCancelReason::HostCancel, window, cx);
-                    state_kbd.borrow_mut().cancel(Some((window, cx)));
-                    cx.stop_propagation();
+                    // After release the editor still owns the queued proposal. Let
+                    // Escape reach it unless this point cancelled a live contact.
+                    let contact = state_kbd.borrow().contact.clone();
+                    if contact.cancel_in_window(window, cx) {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 if ks.modifiers.control || ks.modifiers.platform || ks.modifiers.alt {
@@ -497,9 +677,11 @@ impl Render for GraphPointEntity {
                 let amount = if ks.modifiers.shift { 0.001 } else { 0.01 };
                 let accepted = {
                     let mut st = state_kbd.borrow_mut();
+                    if st.detached || st.props.disabled {
+                        return;
+                    }
                     let has_x = st.props.has_x;
                     let has_y = st.props.has_y;
-                    let active_axis = st.axis;
                     if key.eq_ignore_ascii_case("left") {
                         st.adjust(if has_x { GraphAxis::X } else { GraphAxis::Y }, -amount, 0, window, cx)
                     } else if key.eq_ignore_ascii_case("right") {
@@ -509,35 +691,30 @@ impl Render for GraphPointEntity {
                     } else if key.eq_ignore_ascii_case("down") {
                         st.adjust(if has_y { GraphAxis::Y } else { GraphAxis::X }, -amount, 0, window, cx)
                     } else if key.eq_ignore_ascii_case("home") {
-                        st.adjust(active_axis, 0.0, -1, window, cx)
+                        let axis = st.axis(cx);
+                        st.adjust(axis, 0.0, -1, window, cx)
                     } else if key.eq_ignore_ascii_case("end") {
-                        st.adjust(active_axis, 0.0, 1, window, cx)
+                        let axis = st.axis(cx);
+                        st.adjust(axis, 0.0, 1, window, cx)
                     } else if key.eq_ignore_ascii_case("pageup") {
-                        st.adjust(active_axis, amount * 10.0, 0, window, cx)
+                        let axis = st.axis(cx);
+                        st.adjust(axis, amount * 10.0, 0, window, cx)
                     } else if key.eq_ignore_ascii_case("pagedown") {
-                        st.adjust(active_axis, -amount * 10.0, 0, window, cx)
+                        let axis = st.axis(cx);
+                        st.adjust(axis, -amount * 10.0, 0, window, cx)
                     } else if key == " " || key.eq_ignore_ascii_case("space") {
-                        st.switch_axis();
+                        st.switch_axis(cx);
                         true
                     } else if key.eq_ignore_ascii_case("contextmenu")
                         || (key.eq_ignore_ascii_case("f10") && ks.modifiers.shift)
                     {
-                        let auth = st.props.authority.clone();
-                        st.emit(GraphPointEvent::ContextMenu { authority: auth }, window, cx);
+                        st.context_menu(cx);
                         true
                     } else if key.eq_ignore_ascii_case("backspace") {
                         let (x, y) = (st.props.x, st.props.y);
                         st.propose(x, y, true, window, cx)
                     } else if key.eq_ignore_ascii_case("enter") {
-                        let auth = st.props.authority.clone();
-                        st.emit(
-                            GraphPointEvent::ExactEntry {
-                                axis: active_axis,
-                                authority: auth,
-                            },
-                            window,
-                            cx,
-                        );
+                        st.control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).requestExactEntry());
                         true
                     } else {
                         false
@@ -549,23 +726,23 @@ impl Render for GraphPointEntity {
                 }
             })
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
-                state_axis.borrow_mut().switch_axis();
+                state_axis.borrow().switch_axis(cx);
                 let _ = ent_axis.update(cx, |_, cx| cx.notify());
             })
             .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
                 let mut st = state_inc.borrow_mut();
-                let ax = st.axis;
+                let ax = st.axis(cx);
                 st.adjust(ax, 0.01, 0, window, cx);
             })
             .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
                 let mut st = state_dec.borrow_mut();
-                let ax = st.axis;
+                let ax = st.axis(cx);
                 st.adjust(ax, -0.01, 0, window, cx);
             })
             .on_a11y_action(AccessibleAction::SetValue, move |payload, window, cx| {
                 if let Some(gpui::accesskit::ActionData::NumericValue(next)) = payload {
                     let mut st = state_set.borrow_mut();
-                    let ax = st.axis;
+                    let ax = st.axis(cx);
                     let cur = match ax {
                         GraphAxis::X => st.props.x,
                         GraphAxis::Y => st.props.y,
@@ -591,14 +768,8 @@ impl Render for GraphPointEntity {
                             }
                             if phase.bubble() && ev.button == MouseButton::Right {
                                 let st = st_down.borrow();
-                                if !st.props.disabled {
-                                    st.emit(
-                                        GraphPointEvent::ContextMenu {
-                                            authority: st.props.authority.clone(),
-                                        },
-                                        window,
-                                        cx,
-                                    );
+                                if !st.detached && !st.props.disabled {
+                                    st.context_menu(cx);
                                     cx.stop_propagation();
                                 }
                             }
@@ -620,7 +791,7 @@ pub(crate) struct GraphPoint {
     guard: Rc<dyn Fn(&App) -> bool>,
     draw: GraphPointDraw,
     on_event: GraphPointCallback,
-    editor: Option<gpui::WeakEntity<crate::editor::Editor>>,
+    editor: Option<EditorBinding>,
 }
 
 pub(crate) fn graph_point(
@@ -641,8 +812,12 @@ pub(crate) fn graph_point(
 }
 
 impl GraphPoint {
-    pub(crate) fn editor(mut self, editor: gpui::WeakEntity<crate::editor::Editor>) -> Self {
-        self.editor = Some(editor);
+    pub(crate) fn editor(
+        mut self,
+        editor: gpui::WeakEntity<Editor>,
+        reserve: impl Fn(Rc<GraphContact>, &mut Editor, &mut Context<Editor>) -> bool + 'static,
+    ) -> Self {
+        self.editor = Some(EditorBinding { editor, reserve: Rc::new(reserve) });
         self
     }
 }
@@ -652,8 +827,8 @@ impl RenderOnce for GraphPoint {
         let state_key = SharedString::from(format!("ui-graph-point-{}", self.key_id));
         let host = window.use_keyed_state(state_key, cx, |window, cx| {
             let focus = cx.focus_handle();
-            let mut initial = PointState::new(self.props.clone());
-            initial.callback = Some(self.on_event.clone());
+            let control = PointControl::new(&self.props, self.on_event.clone(), window, cx);
+            let mut initial = PointState::new(self.props.clone(), control);
             initial.editor = self.editor.clone();
             let contact = initial.contact.clone();
             let state = Rc::new(RefCell::new(initial));
@@ -670,6 +845,7 @@ impl RenderOnce for GraphPoint {
             });
             GraphPointEntity {
                 state,
+                retiring: Vec::new(),
                 guard,
                 lease,
                 focus,
@@ -680,31 +856,44 @@ impl RenderOnce for GraphPoint {
         });
 
         host.update(cx, |host, cx| {
+            let (replace, cancel) = {
+                let st = host.state.borrow();
+                let replace = st.detached || st.props.authority != self.props.authority
+                    || st.props.disabled != self.props.disabled
+                    || st.props.has_x != self.props.has_x || st.props.has_y != self.props.has_y;
+                (replace, replace && st.contact.is_active())
+            };
+            if cancel {
+                host.lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
+            }
             let mut st = host.state.borrow_mut();
-            let cancel = st.phase != GraphPointPhase::Idle
-                && (st.props.authority != self.props.authority || self.props.disabled);
+            if replace {
+                let control = PointControl::new(&self.props, self.on_event, window, cx);
+                if self.props.has_x && self.props.has_y && st.axis(cx) == GraphAxis::X {
+                    control.proto.update(cx, |ctrl, cx| ctrl.actions(cx).setAxis("x".into()));
+                }
+                let old = std::mem::replace(&mut st.control, control);
+                if cancel || old.selected.is_some() {
+                    host.retiring.push(old);
+                }
+                st.detached = false;
+            } else {
+                st.control.callback = self.on_event;
+                if st.props != self.props {
+                    let props = self.props.proto_props();
+                    let (x, y) = (props.x, props.y);
+                    st.control.proto.update(cx, |ctrl, cx| {
+                        ctrl.set_props(props, cx);
+                        ctrl.actions(cx).syncIdle(x, y);
+                    });
+                }
+            }
             st.props = self.props;
-            st.callback = Some(self.on_event);
             st.editor = self.editor;
             st.contact.window.set(Some(window.window_handle()));
-            if st.phase == GraphPointPhase::Idle {
-                st.preview_x = clamp_axis(st.props.x, st.props.min_x, st.props.max_x);
-                st.preview_y = clamp_axis(st.props.y, st.props.min_y, st.props.max_y);
-            }
             drop(st);
             *host.guard.borrow_mut() = self.guard;
             host.draw = self.draw;
-            if cancel {
-                let lease = host.lease.clone();
-                let st_cancel = host.state.clone();
-                let wh = window.window_handle();
-                cx.defer(move |cx| {
-                    let _ = wh.update(cx, |_, window, cx| {
-                        lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
-                        st_cancel.borrow_mut().cancel(Some((window, cx)));
-                    });
-                });
-            }
             cx.notify();
         });
         host

@@ -11,7 +11,7 @@ use gpui::{App, Entity, EntityId, WeakEntity};
 use crate::editor::ActiveInteraction;
 use crate::ui::gesture_surface::{Input as SurfaceInput, surface};
 use crate::ui::graph_point::{
-    GraphAxis, GraphPointEvent, GraphPointProjection, GraphPointProps,
+    GraphAxis, GraphContact, GraphPointEvent, GraphPointProjection, GraphPointProps,
     graph_point,
 };
 use crate::ui::UiAuthority;
@@ -62,8 +62,40 @@ impl PointTarget {
 
     fn owns(&self, drag: &DeviceDrag) -> bool {
         drag.key == self.target.key
+            && drag.track == self.target.track
+            && drag.slot == self.target.slot
+            && drag.scope == self.scope
             && drag.control == self.point.control
             && drag.surface.same(&self.surface)
+            && Some(&drag.basis) == self.basis.as_ref()
+    }
+
+    fn reserve(&self, source: Rc<GraphContact>, ed: &mut Editor, cx: &mut gpui::Context<Editor>) -> bool {
+        if ed.interaction.device_drag().is_some() || !self.current(ed, cx) {
+            return false;
+        }
+        let Some(basis) = self.basis.clone() else { return false };
+        // Only reserve the physical contact. The selected signal initializes
+        // the preview and selects the band after GPUI drains its event queue.
+        ed.interaction = ActiveInteraction::DeviceDrag(DeviceDrag {
+            track: self.target.track.clone(),
+            slot: self.target.slot,
+            key: self.target.key,
+            control: self.point.control.clone(),
+            phase: GesturePhase::Armed,
+            surface: self.surface.clone(),
+            basis,
+            scope: self.scope,
+            preview: Vec::new(),
+            source,
+        });
+        true
+    }
+
+    fn clear_preview(&self, ed: &mut Editor, cx: &mut gpui::Context<Editor>) {
+        if ed.interaction.device_drag().is_some_and(|drag| self.owns(drag)) {
+            ed.cancel_device_drag(cx);
+        }
     }
 
     fn values(&self, x: f64, y: f64) -> Option<Vec<(String, f64)>> {
@@ -81,38 +113,6 @@ impl PointTarget {
         }
         values.extend(self.point.also.iter().cloned());
         values.iter().all(|(_, value)| value.is_finite()).then_some(values)
-    }
-}
-
-fn clear_preview(target: &PointTarget, cx: &mut App) {
-    let _ = target.editor.update(cx, |ed, cx| {
-        if !ed.interaction.device_drag().is_some_and(|drag| target.owns(drag)) {
-            return;
-        }
-        let _ = ed.interaction.take_device_drag();
-        cx.notify();
-    });
-}
-
-#[derive(Clone)]
-pub(super) struct Retirement {
-    window: gpui::AnyWindowHandle,
-    contact: Option<std::rc::Weak<crate::ui::knob::Contact>>,
-}
-
-impl Retirement {
-    pub(super) fn window(&self) -> gpui::AnyWindowHandle {
-        self.window
-    }
-
-    pub(super) fn cancel(&self, _cx: &mut App) {
-        let Some(contact) = self.contact.as_ref().and_then(std::rc::Weak::upgrade) else {
-            return;
-        };
-        if let Some(lease) = contact.lease.borrow().as_ref().and_then(std::rc::Weak::upgrade) {
-            lease.cancel_detached();
-        }
-        contact.input.set(None);
     }
 }
 
@@ -217,41 +217,20 @@ impl RenderOnce for Point {
 
         let event_target = self.target.clone();
         let expected_auth = props.authority.clone();
-        let win_handle = window.window_handle();
         let on_event = move |event: GraphPointEvent, window: &mut Window, cx: &mut App| {
             let target = &event_target;
             match event {
                 GraphPointEvent::Selected { authority } if authority == expected_auth => {
                     let _ = target.editor.update(cx, |ed, cx| {
                         if !target.current(ed, cx) {
-                            let _ = ed.interaction.take_device_drag();
-                            cx.notify();
+                            target.clear_preview(ed, cx);
                             return;
                         }
                         if let Control::Band(index) = target.point.control {
                             select_band(ed, target.target.key, index);
                         }
-                        let initial = target
-                            .values(target.point.at.0, target.point.at.1)
-                            .unwrap_or_default();
-                        if let Some(basis) = target.basis.clone() {
-                            ed.interaction = ActiveInteraction::DeviceDrag(DeviceDrag {
-                                track: target.target.track.clone(),
-                                slot: target.target.slot,
-                                key: target.target.key,
-                                control: target.point.control.clone(),
-                                phase: GesturePhase::Armed,
-                                surface: target.surface.clone(),
-                                basis,
-                                scope: target.scope,
-                                preview: initial,
-                                source: Some(Retirement {
-                                    window: win_handle,
-                                    contact: ed
-                                        .active_control_contact()
-                                        .map(|c| std::rc::Rc::downgrade(&c)),
-                                }),
-                            });
+                        if let Some(drag) = ed.interaction.device_drag_mut().filter(|drag| target.owns(drag)) {
+                            drag.preview = target.values(target.point.at.0, target.point.at.1).unwrap_or_default();
                         }
                         cx.notify();
                     });
@@ -261,6 +240,10 @@ impl RenderOnce for Point {
                         return;
                     };
                     let _ = target.editor.update(cx, |ed, cx| {
+                        if !target.current(ed, cx) {
+                            target.clear_preview(ed, cx);
+                            return;
+                        }
                         if let Some(drag) = ed
                             .interaction
                             .device_drag_mut()
@@ -283,15 +266,11 @@ impl RenderOnce for Point {
                     } else {
                         target.values(x, y)
                     };
-                    let Some(values) = values else {
-                        return;
-                    };
                     let _ = target.editor.update(cx, |ed, cx| {
-                        if !target.current(ed, cx) {
-                            let _ = ed.interaction.take_device_drag();
-                            cx.notify();
+                        let Some(values) = values.filter(|_| target.current(ed, cx)) else {
+                            target.clear_preview(ed, cx);
                             return;
-                        }
+                        };
                         let _ = ed.interaction.take_device_drag();
                         if let Control::Band(index) = target.point.control {
                             select_band(ed, target.target.key, index);
@@ -301,7 +280,7 @@ impl RenderOnce for Point {
                     });
                 }
                 GraphPointEvent::InteractionCancel { authority } if authority == expected_auth => {
-                    clear_preview(target, cx);
+                    let _ = target.editor.update(cx, |ed, cx| target.clear_preview(ed, cx));
                 }
                 GraphPointEvent::ContextMenu { authority } if authority == expected_auth => {
                     let Some(menu) = target.menu.clone() else {
@@ -353,7 +332,7 @@ impl RenderOnce for Point {
         };
 
         graph_point(key_id, props, guard, draw, on_event)
-            .editor(self.target.editor.clone())
+            .editor(self.target.editor.clone(), move |source, ed, cx| self.target.reserve(source, ed, cx))
     }
 }
 
