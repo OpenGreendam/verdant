@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "c2bcf40de30fd78c795f55eca81d1c6ed0d1617e"
+    "revision": "f0d270b5e685f158584fba2650cf18ac1fd57508"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -25,6 +25,21 @@
       "name": "AdwDial",
       "generated": "proto-ui-04/generated/adw-dial/Component.rs"
     },
+    "adw-dot": {
+      "source": "proto-ui-04/src/adw-dot.proto.ts",
+      "name": "AdwDot",
+      "generated": "proto-ui-04/generated/adw-dot/Component.rs"
+    },
+    "adw-indicator": {
+      "source": "proto-ui-04/src/adw-indicator.proto.ts",
+      "name": "AdwIndicator",
+      "generated": "proto-ui-04/generated/adw-indicator/Component.rs"
+    },
+    "adw-popover": {
+      "source": "proto-ui-04/src/adw-popover.proto.ts",
+      "name": "AdwPopover",
+      "generated": "proto-ui-04/generated/adw-popover/Component.rs"
+    },
     "adw-row": {
       "source": "proto-ui-04/src/adw-row.proto.ts",
       "name": "AdwRow",
@@ -34,6 +49,11 @@
       "source": "proto-ui-04/src/adw-scale.proto.ts",
       "name": "AdwScale",
       "generated": "proto-ui-04/generated/adw-scale/Component.rs"
+    },
+    "adw-sheet": {
+      "source": "proto-ui-04/src/adw-sheet.proto.ts",
+      "name": "AdwSheet",
+      "generated": "proto-ui-04/generated/adw-sheet/Component.rs"
     },
     "adw-surface": {
       "source": "proto-ui-04/src/adw-surface.proto.ts",
@@ -45,11 +65,6 @@
       "name": "AdwToggle",
       "generated": "proto-ui-04/generated/adw-toggle/Component.rs"
     },
-    "runtime-status": {
-      "source": "proto-ui-04/src/runtime-status.proto.ts",
-      "name": "VerdantRuntimeStatus",
-      "generated": "proto-ui-04/generated/runtime-status/Component.rs"
-    },
     "collection-control": {
       "source": "proto-ui-04/src/collection-control.proto.ts",
       "name": "VerdantCollectionControl",
@@ -59,6 +74,11 @@
       "source": "proto-ui-04/src/continuous-control.proto.ts",
       "name": "VerdantContinuousControl",
       "generated": "proto-ui-04/generated/continuous-control/Component.rs"
+    },
+    "drag-region": {
+      "source": "proto-ui-04/src/drag-region.proto.ts",
+      "name": "VerdantDragRegion",
+      "generated": "proto-ui-04/generated/drag-region/Component.rs"
     },
     "drag-source": {
       "source": "proto-ui-04/src/drag-source.proto.ts",
@@ -89,6 +109,11 @@
       "source": "proto-ui-04/src/performance-key.proto.ts",
       "name": "VerdantPerformanceKey",
       "generated": "proto-ui-04/generated/performance-key/Component.rs"
+    },
+    "runtime-status": {
+      "source": "proto-ui-04/src/runtime-status.proto.ts",
+      "name": "VerdantRuntimeStatus",
+      "generated": "proto-ui-04/generated/runtime-status/Component.rs"
     },
     "scroll-region": {
       "source": "proto-ui-04/src/scroll-region.proto.ts",

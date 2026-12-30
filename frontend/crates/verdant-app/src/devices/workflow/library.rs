@@ -60,19 +60,19 @@ impl Library {
     fn create(editor: WeakEntity<Editor>, target: Target, generation: u64, device: String,
         params: Vec<ParamDesc>, factory: Vec<Row>, th: Theme, font: gpui::Font,
         window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = TextField::with_options("搜索名称、类别、作者、标签与用途", "", th,
+        let search = TextField::with_options("搜索名称、类别、作者、标签与用途", "",
             TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
-        let name = TextField::new("预设名称", "我的预设", th, window, cx);
-        let tags = TextField::new("标签，用逗号分隔", "", th, window, cx);
-        let category = TextField::new("类别", "", th, window, cx);
-        let author = TextField::new("作者", "", th, window, cx);
-        let description = TextField::new("用途与说明", "", th, window, cx);
+        let name = TextField::new("预设名称", "我的预设", window, cx);
+        let tags = TextField::new("标签，用逗号分隔", "", window, cx);
+        let category = TextField::new("类别", "", window, cx);
+        let author = TextField::new("作者", "", window, cx);
+        let description = TextField::new("用途与说明", "", window, cx);
         for field in [&search, &name, &tags, &category, &author, &description] { cx.observe(field, |_, _, cx| cx.notify()).detach(); }
         cx.subscribe_in(&search, window, |view: &mut Library, _, event, window, cx| {
             match event {
                 TextEvent::Navigation { key, value, shift, command } => {
                     let field = view.search.read(cx);
-                    if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.save_open { return; }
+                    if field.value(cx) != *value || field.is_composing(cx) || !field.has_focus(cx) || view.save_open { return; }
                     if let Some(source) = view.browser.clone() {
                         let authority = UiAuthority::new("preset-results", view.generation, view.result_revision(cx));
                         let key = key.clone();
@@ -180,14 +180,14 @@ impl Library {
         let ed = editor.read(cx);
         if ed.document_generation != self.generation || ed.plugin_busy.contains(&self.target.key) { self.message = "请等待当前参数提交完成".into(); cx.notify(); return; }
         let Some(params) = current_params(ed, &self.target) else { self.message = "插件已改变，请重新打开预设库".into(); cx.notify(); return };
-        let mut preset = match PresetFile::new(&self.device, self.name.read(cx).value(), self.tags.read(cx).value(), &params) {
+        let mut preset = match PresetFile::new(&self.device, &self.name.read(cx).value(cx), &self.tags.read(cx).value(cx), &params) {
             Ok(p) => p, Err(e) => { self.message = e; cx.notify(); return; }
         };
         let selected = self.rows.iter().find(|row| Some(&row.id) == self.selected.as_ref());
         if overwrite && selected.is_none_or(|row| row.path.is_none()) { self.message = "内置预设只读，请另存为用户预设".into(); cx.notify(); return; }
-        preset.category = self.category.read(cx).value().trim().into();
-        preset.author = self.author.read(cx).value().trim().into();
-        preset.description = self.description.read(cx).value().trim().into();
+        preset.category = self.category.read(cx).value(cx).trim().into();
+        preset.author = self.author.read(cx).value(cx).trim().into();
+        preset.description = self.description.read(cx).value(cx).trim().into();
         preset.origin_factory_id = selected.and_then(|row| row.factory_id.clone().or_else(|| row.preset.origin_factory_id.clone()));
         if let Err(error) = preset.validate(&self.device, &params) { self.message = error; cx.notify(); return; }
         if overwrite { preset.favorite = selected.is_some_and(|row| row.preset.favorite); }
@@ -325,19 +325,19 @@ fn same_values(params: &[ParamDesc], expected: &[(String, f64)]) -> bool {
 }
 impl Library {
     fn result_revision(&self, cx: &App) -> String {
-        let query = self.search.read(cx).value();
+        let query = self.search.read(cx).value(cx);
         // Identity and filter facts bind every deferred callback to the same
         // ordered result set. Selection itself remains source-owned.
-        serde_json::to_string(&(self.generation, &self.device, self.save_open, query,
+        serde_json::to_string(&(self.generation, &self.device, self.save_open, &query,
             &self.category_filter, self.source_filter, self.favorites_only,
-            self.rows.iter().filter(|row| self.visible(row, query)).map(|row| &row.id).collect::<Vec<_>>()))
+            self.rows.iter().filter(|row| self.visible(row, &query)).map(|row| &row.id).collect::<Vec<_>>()))
             .expect("preset result identity is JSON data")
     }
 
     fn results(&self, overlay: OverlayHandle, overlay_auth: UiAuthority,
         cx: &Context<Self>) -> crate::ui::collection::Collection {
-        let query = self.search.read(cx).value();
-        let rows: Rc<Vec<Row>> = Rc::new(self.rows.iter().filter(|row| self.visible(row, query)).cloned().collect());
+        let query = self.search.read(cx).value(cx);
+        let rows: Rc<Vec<Row>> = Rc::new(self.rows.iter().filter(|row| self.visible(row, &query)).cloned().collect());
         let cursor = rows.iter().position(|row| Some(&row.id) == self.selected.as_ref()).unwrap_or(0);
         let revision = self.result_revision(cx);
         let authority = UiAuthority::new("preset-results", self.generation, revision);
@@ -364,8 +364,7 @@ impl Library {
                     }
                     CollectionEvent::Close => overlay.choose(0, &overlay_auth, window, cx),
                     CollectionEvent::Command { key, .. } if key.as_ref() == "focus-filter" => {
-                        let focus = view.search.read(cx).focus.clone();
-                        window.focus(&focus, cx);
+                        view.search.update(cx, |field, cx| field.focus(window, cx));
                     }
                     CollectionEvent::Reveal { index } => {
                         if let Some(source) = &view.browser {
@@ -434,7 +433,7 @@ impl Library {
 
     fn render_content(&mut self, overlay: OverlayHandle, overlay_auth: UiAuthority,
         _: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let th = self.th; let query = self.search.read(cx).value().to_owned();
+        let th = self.th; let query = self.search.read(cx).value(cx);
         let mut categories: std::collections::BTreeSet<String> = self.rows.iter().map(|r| r.preset.category.clone()).filter(|c| !c.is_empty()).collect();
         let mut category_list = viewport("preset-categories", "预设类别", ScrollAxis::Vertical).w(px(140.)).flex_none().min_h_0().flex().flex_col().gap(px(3.));
         categories.insert(String::new());
@@ -476,11 +475,11 @@ impl Library {
             .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 let Some(lib) = key_library.upgrade() else { return };
                 let Some((composing, from_filter, authority, source)) = lib.read_with(cx, |view, cx| {
-                    if view.search.read(cx).focus.is_focused(window) { return None; }
+                    if view.search.read(cx).has_focus(cx) { return None; }
                     let source = view.browser.clone()?;
                     let composing = [&view.search, &view.name, &view.tags, &view.category, &view.author, &view.description]
-                        .iter().any(|field| field.read(cx).is_composing());
-                    let from_filter = view.search.read(cx).focus.is_focused(window);
+                        .iter().any(|field| field.read(cx).is_composing(cx));
+                    let from_filter = view.search.read(cx).has_focus(cx);
                     let authority = UiAuthority::new("preset-results", view.generation, view.result_revision(cx));
                     Some((composing, from_filter, authority, source))
                 }) else { return };
@@ -579,7 +578,8 @@ mod tests {
             let shown = library.clone();
             crate::windows::embed(editor.downgrade(), InnerOptions::new("presets", "预设库", 900., 710.), cx, move |frame, window, cx| {
                 shown.update(cx, |library, _| library.frame = frame);
-                window.focus(&shown.read(cx).search.read(cx).focus.clone(), cx);
+                let search = shown.read(cx).search.clone();
+                search.update(cx, |field, cx| field.focus(window, cx));
                 shown
             });
             Harness { editor, library }
@@ -598,11 +598,11 @@ mod tests {
         }).unwrap();
         cx.simulate_input(window.into(), "Preset "); crate::native_test_support::frames(window, cx);
         cx.simulate_keystrokes(window.into(), "down"); crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
+        window.update(cx, |host, _, cx| {
             let library = host.library.read(cx);
-            assert_eq!(library.search.read(cx).value(), "Preset ", "space remains a text edit");
+            assert_eq!(library.search.read(cx).value(cx), "Preset ", "space remains a text edit");
             assert_eq!(library.selected.as_deref(), Some("preset-1"));
-            assert!(library.search.read(cx).focus.is_focused(window), "search navigation does not steal native text focus");
+            assert!(library.search.read(cx).has_focus(cx), "search navigation does not steal native text focus");
             assert_eq!(host.editor.read(cx).revision().get(), 0);
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "home enter"); crate::native_test_support::frames(window, cx);
@@ -629,7 +629,7 @@ mod tests {
             assert_eq!(host.editor.read(cx).revision().get(), 1);
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "ctrl-f"); crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| assert!(host.library.read(cx).search.read(cx).focus.is_focused(window))).unwrap();
+        window.update(cx, |host, _, cx| assert!(host.library.read(cx).search.read(cx).has_focus(cx))).unwrap();
     }
 
     #[gpui::test]
@@ -646,7 +646,7 @@ mod tests {
         window.update(cx, |host, window, cx| {
             source.choose(1, false, &old_auth, window, cx);
             let library = host.library.read(cx);
-            assert_eq!(library.search.read(cx).value(), "Preset 079");
+            assert_eq!(library.search.read(cx).value(cx), "Preset 079");
             assert!(library.loaded.is_none());
             assert_eq!(host.editor.read(cx).revision().get(), 0);
         }).unwrap();

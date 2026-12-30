@@ -20,9 +20,10 @@ Verdant 源码采用 AGPL-3.0-or-later。下列依赖、资料和研究引用保
 ## 界面字体：Inter 与 Noto Sans CJK SC
 
 `frontend/crates/verdant-app/assets/fonts/` 下的字体编译进应用，确保各平台的中英文界面都用清晰的矢量字形：
-**Inter 4.0**（Copyright 2016-2023 The Inter Project Authors，GNOME 的 Adwaita Sans 基于此字体），取自 Ubuntu `fonts-inter` 4.0+ds-1，未改动；
-**Noto Sans CJK SC**（© 2014-2021 Adobe，保留字体名 “Source”），取自 Ubuntu `fonts-noto-cjk` 1:20230817+repack1-3，
-用 fontTools 子集化为拉丁、标点、GB2312、Big5 一级与 JIS X 0208 字符。两者均依据 SIL Open Font License 1.1 提供，
+**Inter 4.0**（Copyright 2016-2023 The Inter Project Authors），取自 Ubuntu `fonts-inter` 4.0+ds-1，未改动；
+**Verdant Sans SC**，由 **IBM Plex Sans SC**（Copyright 2018 IBM Corp.，保留字体名 “Plex”）1.1.0 修改而来，因此改名；
+**Verdant Sans SC Rest**，由 **Noto Sans CJK SC**（© 2014-2021 Adobe，保留字体名 “Source”）修改而来，只补上一款缺少的字符。
+后两款由 [`tools/fonts/build-cjk.py`](tools/fonts/build-cjk.py) 裁剪并改写行高度量。三者均依据 SIL Open Font License 1.1 提供，
 条款与来源说明见 [`LICENSE-OFL.txt`](frontend/crates/verdant-app/assets/fonts/LICENSE-OFL.txt)，并随发布包一同分发。
 
 ## 《河蟹你全家》内建短句谱例

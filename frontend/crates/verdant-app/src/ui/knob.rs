@@ -1,6 +1,6 @@
 //! Native GPUI rotary knob with Adwaita arc painting, Shift fine-step,
 //! Alt/double-click reset, keyboard stepping, AccessKit Slider semantics,
-//! a monotonic `MoveGestureLease`, and the generated normalized knob.
+//! the compiled drag region, and the generated normalized knob.
 
 use std::{
     cell::{Cell, RefCell},
@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{
     AccessibleAction, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle, Focusable, HitboxBehavior,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce, Role, SharedString, WeakEntity, Window, canvas, div,
+    IntoElement, KeyDownEvent, Pixels, RenderOnce, Role, SharedString, WeakEntity, Window, canvas, div,
     prelude::*,
 };
 use proto_ui_gpui_support::ActionOutcome;
@@ -233,7 +233,6 @@ struct KnobState {
     disabled: bool,
     pointer: Option<PointerKnob>,
     direct: Option<KnobControl>,
-    double_click: Rc<Cell<bool>>,
     contact: Rc<Contact>,
     capture: Option<OwnedPointerCapture>,
     bounds: Option<Bounds<Pixels>>,
@@ -410,11 +409,14 @@ impl KnobBinding {
         let owned = state.contact.window.get() == Some(window.window_handle())
             && state.target.editor.upgrade().and_then(|editor| editor.read(cx).active_control_contact())
                 .is_some_and(|active| Rc::ptr_eq(&active, &state.contact));
-        if !owned || (input == MoveGestureInput::Mouse && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx))) {
+        // The lease clears its active input before dispatching on_end.
+        let ending = state.lease.as_ref().is_some_and(|lease| !lease.is_active());
+        let captured = state.capture.as_ref()
+            .is_some_and(|c| if ending { c.ends_here(window, cx) } else { c.is_current(window, cx) });
+        if !owned || (input == MoveGestureInput::Mouse && !captured) {
             if let Some(lease) = state.lease.clone().filter(|lease| lease.is_active()) {
                 lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
             } else {
-                // The lease clears its active input before dispatching on_end.
                 self.on_cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
             }
             return None;
@@ -460,8 +462,7 @@ impl MoveGestureBinding for KnobBinding {
         };
         let Some((focus, generation, hitbox, reset)) = entity.update(cx, |state, cx| {
             let control = state.control(cx)?;
-            let double = sample.input == MoveGestureInput::Mouse && state.double_click.replace(false);
-            let reset = sample.modifiers.alt || double;
+            let reset = sample.modifiers.alt || sample.double;
             let input = match sample.input {
                 MoveGestureInput::Mouse => "mouse",
                 MoveGestureInput::Touch => "touch",
@@ -677,7 +678,6 @@ impl RenderOnce for Knob {
                 disabled,
                 pointer: None,
                 direct: None,
-                double_click: Rc::new(Cell::new(false)),
                 contact: Rc::new(Contact::default()),
                 capture: None,
                 bounds: None,
@@ -714,12 +714,11 @@ impl RenderOnce for Knob {
             }
         }
 
-        let (focus, display_norm, double_click, lease, state_weak) = {
+        let (focus, display_norm, lease, state_weak) = {
             let s = state.read(cx);
             (
                 s.focus.clone().tab_stop(!disabled).tab_index(0),
                 s.display_norm(cx),
-                s.double_click.clone(),
                 s.lease.clone(),
                 state.downgrade(),
             )
@@ -821,7 +820,7 @@ impl RenderOnce for Knob {
             .child(div().relative().size(gpui::rems(size / 16.0)).child(super::adw::Dial { size, at: display_norm, zero, focused }).child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, cx| {
+                    move |bounds, hitbox, _window, cx| {
                         if let Some(ent) = dial_state.upgrade() {
                             ent.update(cx, |s, _| {
                                 s.bounds = Some(bounds);
@@ -835,22 +834,12 @@ impl RenderOnce for Knob {
                             }
                             cx.global_mut::<TestKnobBounds>()
                                 .0
-                                .insert((window.window_handle().window_id(), test_label.to_string()), bounds);
+                                .insert((_window.window_handle().window_id(), test_label.to_string()), bounds);
                         }
-                        if let Some(lease) = &lease {
-                            lease.install(bounds, &hitbox, window);
-                        }
-                        let dc = double_click.clone();
-                        let hb = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-                            if phase.capture() && event.button == MouseButton::Left && hb.is_hovered(window) {
-                                dc.set(event.click_count >= 2);
-                            }
-                        });
                     },
                 )
                 .absolute().inset_0().size_full(),
-            ))
+            ).children(lease.map(|lease| lease.region(disabled))))
             .child(div().text_xs().text_color(th.text_secondary).child(self.label))
             .child(
                 super::adw::bare(
@@ -891,50 +880,54 @@ mod tests {
     #[gpui::test]
     fn escape_before_mouse_up_rejects_the_preview_and_spares_the_next_drag(cx: &mut TestAppContext) {
         use crate::native_test_support::{frames, instrument_project};
-        use gpui::{MouseMoveEvent, MouseUpEvent, PlatformInput, point, size};
+        use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, point, size};
 
         let host = cx.open_window(size(px(240.0), px(180.0)), |window, cx| {
             DeviceKnob(cx.new(|cx| Editor::for_native_test(instrument_project(), window, cx)))
         });
         host.update(cx, |_, window, _| window.activate_window()).unwrap();
         frames(host, cx);
-        let release = |position, window: &mut Window, cx: &mut App| {
-            window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent {
-                position, button: MouseButton::Left, ..Default::default()
-            }), cx);
+        let (before, start) = host.update(cx, |host, window, cx| {
+            (host.0.read(cx).revision().get(), test_knob_bounds(window, "Gain", cx).unwrap().center())
+        }).unwrap();
+        let end = start + point(px(0.0), px(18.0));
+        let send = |event: PlatformInput, cx: &mut TestAppContext| {
+            cx.update_window(host.into(), |_, window, cx| { window.dispatch_event(event, cx); }).unwrap();
         };
-        let (next, end, before) = host.update(cx, |host, window, cx| {
-            let before = host.0.read(cx).revision().get();
-            let start = test_knob_bounds(window, "Gain", cx).unwrap().center();
-            let end = start + point(px(0.0), px(18.0));
-            let drag = |window: &mut Window, cx: &mut App| {
-                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent {
-                    position: start, button: MouseButton::Left, ..Default::default()
-                }), cx);
-                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent {
-                    position: end, pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                host.0.read(cx).active_control_contact().expect("knob owns a drag")
-            };
-            let old = drag(window, cx);
+        let drag = |cx: &mut TestAppContext| {
+            send(PlatformInput::MouseDown(MouseDownEvent {
+                position: start, button: MouseButton::Left, click_count: 1, ..Default::default()
+            }), cx);
+            send(PlatformInput::MouseMove(MouseMoveEvent {
+                position: end, pressed_button: Some(MouseButton::Left), ..Default::default()
+            }), cx);
+            host.update(cx, |host, _, cx| host.0.read(cx).active_control_contact().expect("knob owns a drag")).unwrap()
+        };
+        let release = |cx: &mut TestAppContext| send(PlatformInput::MouseUp(MouseUpEvent {
+            position: end, button: MouseButton::Left, click_count: 1, ..Default::default()
+        }), cx);
+
+        let old = drag(cx);
+        // Escape and the release arrive together, before the window delivers the deferred cancellation.
+        host.update(cx, |host, window, cx| {
             host.0.update(cx, |editor, cx| editor.run_command(crate::commands::AppCommand::Escape, window, cx));
             assert!(!host.0.read(cx).has_control_contact());
-            assert!(old.is_active(), "the window has not delivered the deferred cancellation yet");
-            release(end, window, cx);
-            assert!(!old.is_active());
-            assert_eq!(host.0.read(cx).revision().get(), before);
-            (drag(window, cx), end, before)
+            assert!(old.is_active());
+            window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent {
+                position: end, button: MouseButton::Left, click_count: 1, ..Default::default()
+            }), cx);
         }).unwrap();
+        assert!(!old.is_active());
+        let revision = |cx: &mut TestAppContext| host.update(cx, |host, _, cx| host.0.read(cx).revision().get()).unwrap();
+        assert_eq!(revision(cx), before);
 
+        let next = drag(cx);
         cx.run_until_parked();
-        host.update(cx, |host, window, cx| {
-            assert!(next.is_active(), "the old Escape must not cancel the replacement");
-            assert_eq!(host.0.read(cx).revision().get(), before);
-            release(end, window, cx);
-            assert_eq!(host.0.read(cx).revision().get(), before + 1);
-        }).unwrap();
+        assert!(next.is_active(), "the old Escape must not cancel the replacement");
+        assert_eq!(revision(cx), before);
+        release(cx);
         cx.run_until_parked();
-        host.update(cx, |host, _, cx| assert_eq!(host.0.read(cx).revision().get(), before + 1)).unwrap();
+        assert_eq!(revision(cx), before + 1);
     }
 
     #[test]

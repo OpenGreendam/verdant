@@ -316,7 +316,7 @@ impl Editor {
                     div().flex_none().h(px(HEADER)).flex().items_center().px(px(6.))
                         .child(div().w(px(34.)))
                         .child(frame.drag_handle(div()).flex_1().min_w_0().h_full().flex().items_center().justify_center()
-                            .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::BOLD).child(inner.options.title.clone())))
+                            .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(inner.options.title.clone())))
                         .child(crate::ui::adw::icon_button(("inner-close", id), "window-close", "关闭")
                             .on_click(move |_, window, cx| close.close(window, cx)))))
                 .child(div().relative().flex_1().min_h_0().child(content)))

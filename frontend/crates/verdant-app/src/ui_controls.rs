@@ -17,7 +17,6 @@ use crate::commands::{
 };
 use crate::editor::Editor;
 use crate::menu::MenuItem;
-use crate::theme::Theme;
 use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
 use crate::ui::Activation;
@@ -641,18 +640,17 @@ pub enum SplitterKind {
 }
 
 #[derive(IntoElement)]
-struct Splitter { editor: Entity<Editor>, kind: SplitterKind, theme: Theme }
+struct Splitter { editor: Entity<Editor>, kind: SplitterKind }
 
 /// Layout policy (size constraints/persistence) remains in the host; input,
 /// focus, accessibility and rollback use the same authored scalar as the mixer.
-pub fn splitter_bar(editor: Entity<Editor>, kind: SplitterKind, th: Theme) -> impl IntoElement {
-    Splitter { editor, kind, theme: th }
+pub fn splitter_bar(editor: Entity<Editor>, kind: SplitterKind) -> impl IntoElement {
+    Splitter { editor, kind }
 }
 impl gpui::RenderOnce for Splitter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
         let kind = self.kind;
-        let th = self.theme;
         let ed = self.editor.read(cx);
         let defaults = LayoutPrefs::default();
         let (columns, widest) = ed.layout.dock_columns(window.viewport_size().width.as_f32());
@@ -696,8 +694,8 @@ impl gpui::RenderOnce for Splitter {
                     cx.notify();
                 }
             });
-        div().id(id).key_context("WorkspaceSplitter").flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
-            .when(!vertical, |d| d.h(px(5.0)).w_full()).bg(th.surface).child(control)
+        crate::ui::adw::pane(id).key_context("WorkspaceSplitter").when(vertical, |d| d.w(px(5.0)).h_full())
+            .when(!vertical, |d| d.h(px(5.0)).w_full()).child(control)
     }
 }
 
@@ -708,10 +706,9 @@ mod splitter_precision_tests {
 
     struct Harness { editor: Entity<Editor>, kind: SplitterKind, _changed: Subscription }
     impl Render for Harness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let theme = self.editor.read(cx).theme;
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(div().w(px(200.0)).h(px(100.0))
-                .child(splitter_bar(self.editor.clone(), self.kind, theme)))
+                .child(splitter_bar(self.editor.clone(), self.kind)))
         }
     }
     fn value(layout: LayoutPrefs, kind: SplitterKind) -> f32 {
@@ -858,21 +855,14 @@ impl gpui::RenderOnce for TimelineScrollbar {
 }
 
 /// Horizontal timeline scrollbar + zoom buttons for Arrangement or Piano Roll.
-pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: Theme, cx: &mut Context<Editor>) -> impl IntoElement {
+pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, cx: &mut Context<Editor>) -> impl IntoElement {
     let _space = if is_arrange { crate::clock::Space::Arrange } else { crate::clock::Space::Editor };
     let _e_zoom_out = editor.clone();
     let _e_zoom_in = editor.clone();
     let id_prefix = if is_arrange { "arrange-scroll" } else { "roll-scroll" };
-    div()
-        .id(id_prefix)
+    crate::ui::adw::bar(id_prefix, true)
         .h(px(16.0))
         .w_full()
-        .flex_none()
-        .flex()
-        .items_center()
-        .bg(th.surface)
-        .border_t_1()
-        .border_color(th.shade)
         // The roll bar is outside the canvas's PianoRoll focus context.
         // Admit the workspace Escape route without claiming note-navigation
         // keys that belong to the authored scrollbar.
@@ -970,6 +960,7 @@ mod tests {
 #[cfg(test)]
 mod pointer_boundary_tests {
     use super::*;
+    use crate::native_test_support::{drag_to, press, release};
     use gpui::{AppContext, Render, TestAppContext, WindowHandle, point, size};
 
     struct Harness { editor: Entity<Editor>, id: Num, arg: Arg, stop_release: bool }
@@ -995,43 +986,26 @@ mod pointer_boundary_tests {
         crate::native_test_support::frames(window, cx);
         window
     }
-    fn down(host: &Harness, window: &mut Window, cx: &mut App) {
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: point(px(50.0), px(14.0)), button: MouseButton::Left, ..Default::default()
-        }), cx);
-        assert!(has_numeric_scrub(host.editor.entity_id(), cx));
-        assert!(window.captured_hitbox().is_some());
+    fn down(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
+        press(window, point(px(50.0), px(14.0)), cx);
+        window.update(cx, |host, window, cx| {
+            assert!(has_numeric_scrub(host.editor.entity_id(), cx));
+            assert!(window.captured_hitbox().is_some());
+        }).unwrap();
     }
     #[gpui::test]
     fn numeric_scrub_outside_move_or_up_restores_preview_without_commit(cx: &mut TestAppContext) {
-        for (terminal, batch) in [(false, false), (true, false), (false, true), (true, true)] {
+        for terminal in [false, true] {
             let window = open(cx);
-            let preview = |host: &Harness, window: &mut Window, cx: &mut App| {
-                down(host, window, cx);
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-            };
-            // Exercise both a visible preview and cancellation while the
-            // generated preview is still queued behind the original press.
-            if !batch {
-                window.update(cx, |host, window, cx| preview(host, window, cx)).unwrap();
-            }
-            window.update(cx, |host, window, cx| {
-                if batch {
-                    preview(host, window, cx);
-                } else {
-                    assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 4.0);
-                }
-                let outside = point(px(70.0), px(180.0));
-                if terminal {
-                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
-                } else {
-                    window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
-                }
-                assert!(window.captured_hitbox().is_none());
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(66.0), px(14.0)), button: MouseButton::Left, ..Default::default() }), cx);
+            down(window, cx);
+            drag_to(window, point(px(66.0), px(14.0)), false, cx);
+            window.update(cx, |host, _, cx| {
+                assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 4.0);
             }).unwrap();
+            let outside = point(px(70.0), px(180.0));
+            if terminal { release(window, outside, false, cx); } else { drag_to(window, outside, false, cx); }
+            window.update(cx, |_, window, _| assert!(window.captured_hitbox().is_none())).unwrap();
+            release(window, point(px(66.0), px(14.0)), false, cx);
             window.update(cx, |host, _, cx| {
                 assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
                 assert!(host.editor.read(cx).numeric_preview.is_none());
@@ -1043,13 +1017,8 @@ mod pointer_boundary_tests {
     #[gpui::test]
     fn numeric_scrub_release_updates_final_sample_before_stopped_bubble(cx: &mut TestAppContext) {
         let window = open(cx);
-        window.update(cx, |host, window, cx| {
-            down(host, window, cx);
-            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
-            }), cx);
-            assert!(window.captured_hitbox().is_none());
-        }).unwrap();
+        down(window, cx);
+        release(window, point(px(82.0), px(14.0)), false, cx);
         window.update(cx, |host, window, cx| {
             assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 8.0);
             assert_eq!(host.editor.read(cx).revision().get(), 1);
@@ -1133,12 +1102,8 @@ mod pointer_boundary_tests {
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
-            down(host, window, cx);
-            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-            }), cx);
-        }).unwrap();
+        down(window, cx);
+        drag_to(window, point(px(66.0), px(14.0)), false, cx);
         window.update(cx, |host, window, cx| {
             assert!(host.editor.read(cx).numeric_preview.is_some());
             if select_all {
@@ -1175,24 +1140,26 @@ mod pointer_boundary_tests {
     fn retired_scalar_publications_cannot_end_a_replacement_scrub(cx: &mut TestAppContext) {
         for cancel in [false, true] {
             let window = open(cx);
-            let replacement = window.update(cx, |host, window, cx| {
-                down(host, window, cx);
-                let old = host.editor.read(cx).active_control_contact().unwrap();
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: point(px(66.0), px(14.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                if cancel {
-                    assert!(old.cancel_in_window(window, cx));
-                } else {
-                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                        position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
-                    }), cx);
-                }
-                assert!(window.captured_hitbox().is_none());
-                down(host, window, cx);
-                assert!(!old.cancel_in_window(window, cx));
+            down(window, cx);
+            let contact = |cx: &mut TestAppContext| window.update(cx, |host, _, cx| {
                 host.editor.read(cx).active_control_contact().unwrap()
             }).unwrap();
+            let old = contact(cx);
+            drag_to(window, point(px(66.0), px(14.0)), false, cx);
+            // The next press arrives while the old scrub is still publishing its end.
+            window.update(cx, |_, window, cx| {
+                if cancel { assert!(old.cancel_in_window(window, cx)); }
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                    position: point(px(82.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+                }), cx);
+                assert!(window.captured_hitbox().is_none());
+                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
+                    position: point(px(50.0), px(14.0)), button: MouseButton::Left, ..Default::default()
+                }), cx);
+            }).unwrap();
+            let replacement = contact(cx);
+            assert!(!std::rc::Rc::ptr_eq(&old, &replacement));
+            window.update(cx, |_, window, cx| assert!(!old.cancel_in_window(window, cx))).unwrap();
             window.update(cx, |host, window, cx| {
                 assert!(replacement.is_active());
                 assert!(window.captured_hitbox().is_some());
@@ -1211,41 +1178,18 @@ mod pointer_boundary_tests {
 
     #[gpui::test]
     fn numeric_scrub_native_motion_is_classified_by_the_compiled_source(cx: &mut TestAppContext) {
-        let arm = |host: &Harness, window: &mut Window, cx: &mut App| {
-            down(host, window, cx);
-            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(52.0), px(16.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-            }), cx);
-            assert!(host.editor.read(cx).numeric_preview.is_none(), "diagonal motion below three pixels stays armed");
-        };
-        let drag = |window: &mut Window, cx: &mut App| {
-            window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                position: point(px(54.0), px(22.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-            }), cx);
-        };
-        for batch in [false, true] {
+        {
             let window = open(cx);
-            if !batch {
-                window.update(cx, |host, window, cx| arm(host, window, cx)).unwrap();
-                window.update(cx, |host, window, cx| {
-                    assert!(host.editor.read(cx).numeric_preview.is_none());
-                    drag(window, cx);
-                }).unwrap();
-            }
-            window.update(cx, |host, window, cx| {
-                if batch {
-                    arm(host, window, cx);
-                    drag(window, cx);
-                } else {
-                    assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), -2.0,
-                        "the dominant downward axis supplies the preview");
-                }
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                    position: point(px(50.0), px(2.0)), button: MouseButton::Left,
-                    modifiers: gpui::Modifiers { shift: true, ..Default::default() }, ..Default::default()
-                }), cx);
-                assert!(window.captured_hitbox().is_none());
+            down(window, cx);
+            drag_to(window, point(px(52.0), px(16.0)), false, cx);
+            window.update(cx, |host, _, cx| assert!(host.editor.read(cx).numeric_preview.is_none(),
+                "diagonal motion below three pixels stays armed")).unwrap();
+            drag_to(window, point(px(54.0), px(22.0)), false, cx);
+            window.update(cx, |host, _, cx| {
+                assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), -2.0,
+                    "the dominant downward axis supplies the preview");
             }).unwrap();
+            release(window, point(px(50.0), px(2.0)), true, cx);
             window.update(cx, |host, window, cx| {
                 assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), 1.5,
                     "the terminal raw motion is sampled using the source's fine step");

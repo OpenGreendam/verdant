@@ -146,18 +146,6 @@ mod __pui_generated {
                         ],
                     ),
                     (
-                        __pui_cse_0 == "field",
-                        &[
-                            "w-full",
-                            "h-control",
-                            "px-field",
-                            "bg-field",
-                            "text-foreground",
-                            "rounded-control",
-                            "text-body",
-                        ],
-                    ),
-                    (
                         __pui_cse_0 == "toast",
                         &[
                             "bg-toast",
@@ -329,10 +317,113 @@ mod __pui_generated {
                             "text-body",
                         ],
                     ),
+                    (
+                        __pui_cse_0 == "pane",
+                        &["size-full", "bg-surface", "text-foreground"],
+                    ),
+                    (
+                        __pui_cse_0 == "bar",
+                        &["size-full", "bg-surface", "edge-bottom"],
+                    ),
+                    (
+                        __pui_cse_0 == "bar-end",
+                        &["size-full", "bg-surface", "edge-top"],
+                    ),
+                    (
+                        __pui_cse_0 == "header",
+                        &["size-full", "bg-header", "edge-bottom"],
+                    ),
+                    (
+                        __pui_cse_0 == "header-end",
+                        &["size-full", "bg-header", "edge-top"],
+                    ),
+                    (
+                        __pui_cse_0 == "lane",
+                        &["size-full", "bg-surface", "edge-right", "text-label"],
+                    ),
+                    (
+                        __pui_cse_0 == "lane-plot",
+                        &["size-full", "bg-plot", "edge-bottom", "edge-right"],
+                    ),
+                    (
+                        __pui_cse_0 == "corner",
+                        &["size-full", "bg-surface", "edge-bottom", "edge-right"],
+                    ),
+                    (
+                        __pui_cse_0 == "corner-end",
+                        &["size-full", "bg-surface", "edge-top", "edge-right"],
+                    ),
+                    (
+                        __pui_cse_0 == "banner",
+                        &["w-full", "bg-control", "text-foreground", "text-body"],
+                    ),
+                    (
+                        __pui_cse_0 == "pill",
+                        &[
+                            "px-pill",
+                            "py-badge",
+                            "bg-accent-soft",
+                            "text-accent",
+                            "rounded-full",
+                            "text-label",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "popup",
+                        &[
+                            "w-full",
+                            "bg-popover",
+                            "text-foreground",
+                            "edge-all",
+                            "rounded-control",
+                            "shadow-popover",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "entry",
+                        &[
+                            "size-full",
+                            "bg-popover",
+                            "text-foreground",
+                            "edge-accent",
+                            "rounded-control",
+                            "shadow-popover",
+                        ],
+                    ),
+                    (__pui_cse_0 == "line", &["w-full", "h-line", "bg-line"]),
+                    (
+                        __pui_cse_0 == "line-upright",
+                        &["h-full", "w-line", "bg-line"],
+                    ),
+                    (
+                        __pui_cse_0 == "graph",
+                        &["size-full", "bg-view", "edge-all", "rounded-graph", "clip"],
+                    ),
+                    (__pui_cse_0 == "ring", &["size-full", "rounded-full"]),
+                    (__pui_cse_0 == "tick", &["size-full", "bg-tick"]),
+                    (__pui_cse_0 == "key-lit", &["size-full", "bg-key-lit"]),
+                    (
+                        __pui_cse_0 == "thumb",
+                        &["size-full", "bg-thumb", "rounded-full"],
+                    ),
+                    (
+                        __pui_cse_0 == "mark",
+                        &["size-full", "bg-mark", "rounded-full"],
+                    ),
+                    (
+                        __pui_cse_0 == "grip",
+                        &["size-full", "bg-bar", "rounded-full"],
+                    ),
                 ],
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
+            if (__pui_cse_0 == "pane" || __pui_cse_0 == "lane") && self.props.current {
+                (self.resolve_token)("bg-surface-selected", node.style());
+            }
+            if __pui_cse_0 == "entry" && self.props.invalid {
+                (self.resolve_token)("edge-warning", node.style());
+            }
             if __pui_cse_0 == "window" && self.props.current {
                 (self.resolve_token)("shadow-window-front", node.style());
             }
@@ -352,10 +443,16 @@ mod __pui_generated {
             if __pui_cse_0 == "switch" && self.props.current {
                 (self.resolve_token)("bg-accent", node.style());
             }
+            if __pui_cse_0 == "ring" && self.props.current {
+                (self.resolve_token)("edge-ring", node.style());
+            }
+            if __pui_cse_0 == "tick" && self.props.current {
+                (self.resolve_token)("bg-tick-current", node.style());
+            }
             if self.props.focused {
                 (self.resolve_token)("ring-field", node.style());
             }
-            if self.props.invalid && __pui_cse_0 != "badge" {
+            if self.props.invalid && __pui_cse_0 != "badge" && __pui_cse_0 != "entry" {
                 (self.resolve_token)("ring-invalid", node.style());
             }
             if self.props.disabled {

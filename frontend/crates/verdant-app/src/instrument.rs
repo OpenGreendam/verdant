@@ -195,7 +195,7 @@ pub fn instrument_card(ed: &mut Editor, editor: &Entity<Editor>, track: &TrackId
             .w(px(360.0)).child(div().p(px(14.0)).flex().flex_col().gap(px(10.0))
             .child(div().flex().items_center().gap(px(10.0)).h(px(32.0))
                 .child(gpui::svg().path(crate::assets::icon("instrument")).size(px(18.0)).text_color(th.accent))
-                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(name))
+                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
                 .child(chooser))
             .child(div().text_sm().text_color(th.text_secondary).child(format!("{format} 乐器插件 · 音符在后台离线渲染，改动后自动更新"))))
             .into_any_element());
@@ -211,7 +211,7 @@ pub fn instrument_card(ed: &mut Editor, editor: &Entity<Editor>, track: &TrackId
         .w(px(640.0)).child(div().flex().flex_col().gap(px(10.0)).p(px(14.0))
         .child(div().flex().items_center().gap(px(10.0)).h(px(32.0))
             .child(gpui::svg().path(crate::assets::icon("instrument")).size(px(18.0)).text_color(th.accent))
-            .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(name))
+            .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
             .child(crate::ui::adw::button("instrument-open", "打开界面")
                 .on_click(cx.listener(move |ed, _, _, cx| ed.open_builtin_instrument_editor(&open_track, cx))))
             .child(presets).child(chooser))

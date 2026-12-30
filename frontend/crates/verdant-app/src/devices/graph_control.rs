@@ -200,15 +200,8 @@ impl RenderOnce for Point {
                     && !crate::ui::gesture_surface::has_contact(entity.entity_id(), cx)
             })
         };
-        let th = self.theme;
         let draw = move |proj: &GraphPointProjection| {
-            div()
-                .size_full()
-                .rounded_full()
-                .when(proj.focus_visible, |el| {
-                    el.border_2().border_color(th.accent)
-                })
-                .into_any_element()
+            crate::ui::adw::ring("point-ring", proj.focus_visible).into_any_element()
         };
 
         let event_target = self.target.clone();
@@ -344,18 +337,12 @@ pub(super) fn graph(
     handles: Vec<Handle>,
     menu: Option<HandleMenu>,
     double: Option<DoubleClick>,
-) -> gpui::Stateful<gpui::Div> {
+) -> crate::ui::adw::Surface {
     let name = name.to_string();
     let label = label.to_string();
     let draw_editor = editor.clone();
     let source_key = format!("device-graph-{}-{name}", target.key.0);
-    div()
-        .id(SharedString::from(format!("{name}-{}", target.slot)))
-        .rounded(gpui::rems(10.0 / 16.0))
-        .bg(th.view)
-        .border_1()
-        .border_color(th.shade)
-        .overflow_hidden()
+    crate::ui::adw::graph(SharedString::from(format!("{name}-{}", target.slot)))
         .child(surface(
             editor,
             source_key,
@@ -498,6 +485,7 @@ fn paint_surface(
                 h: f64::from(bounds.size.height),
             };
             plot_cell.set(plot);
+            let text_scale = f32::from(window.rem_size()) / 16.0;
             let mut texts = Texts::new();
             painter(window, plot, &params, &mut texts);
             let points: Rc<Vec<(f64, f64)>> = Rc::new(
@@ -584,13 +572,12 @@ fn paint_surface(
                     };
                     texts.push((
                         h.label.clone(),
-                        p(x - 3.2 * h.label.chars().count() as f64, y - 7.5, plot.o),
+                        p(x - 3.2 * h.label.chars().count() as f64, crate::paint::text_top(y, 10.0 * text_scale), plot.o),
                         10.0,
                         ink,
                     ));
                 }
             }
-            let text_scale = f32::from(window.rem_size()) / 16.0;
             for text in &mut texts {
                 text.2 *= text_scale;
             }

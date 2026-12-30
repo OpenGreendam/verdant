@@ -2217,6 +2217,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-adw-dot"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-indicator"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-popover"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-adw-row"
 version = "0.1.0"
 dependencies = [
@@ -2226,6 +2250,14 @@ dependencies = [
 
 [[package]]
 name = "generated-gpui-adw-scale"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-sheet"
 version = "0.1.0"
 dependencies = [
  "gpui",
@@ -2258,6 +2290,14 @@ dependencies = [
 
 [[package]]
 name = "generated-gpui-verdant-continuous-control"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-verdant-drag-region"
 version = "0.1.0"
 dependencies = [
  "gpui",
@@ -6963,12 +7003,17 @@ dependencies = [
  "generated-gpui-adw-button",
  "generated-gpui-adw-caption",
  "generated-gpui-adw-dial",
+ "generated-gpui-adw-dot",
+ "generated-gpui-adw-indicator",
+ "generated-gpui-adw-popover",
  "generated-gpui-adw-row",
  "generated-gpui-adw-scale",
+ "generated-gpui-adw-sheet",
  "generated-gpui-adw-surface",
  "generated-gpui-adw-toggle",
  "generated-gpui-verdant-collection-control",
  "generated-gpui-verdant-continuous-control",
+ "generated-gpui-verdant-drag-region",
  "generated-gpui-verdant-drag-source",
  "generated-gpui-verdant-graph-point",
  "generated-gpui-verdant-normalized-knob",

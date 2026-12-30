@@ -35,8 +35,8 @@ pub(crate) fn open(editor: Entity<Editor>, cx: &mut App) {
     let weak = editor.downgrade(); let observed = editor.clone();
     crate::windows::embed(editor.downgrade(), InnerOptions::new("instances", "工程插件实例", 800., 600.).min(440., 300.), cx, move |frame, window, cx| {
         cx.new(|cx| {
-            let search = TextField::new("按轨道、总线或插件名称搜索实例", "", th, window, cx);
-            let focus = search.read(cx).focus.clone(); window.focus(&focus, cx);
+            let search = TextField::new("按轨道、总线或插件名称搜索实例", "", window, cx);
+            search.update(cx, |field, cx| field.focus(window, cx));
             cx.observe(&search, |_, _, cx| cx.notify()).detach();
             cx.observe(&observed, |_, _, cx| cx.notify()).detach();
             Instances { editor: weak, frame, generation, search, th }
@@ -50,7 +50,7 @@ impl Render for Instances {
         let ed = editor.read(cx);
         if ed.document_generation != self.generation { self.frame.close(window, cx); return div().into_any_element() }
         let th = self.th;
-        let query = self.search.read(cx).value().to_lowercase();
+        let query = self.search.read(cx).value(cx).to_lowercase();
         let mut rows = crate::ui::scroll::viewport("instance-list", "工程插件实例", crate::ui::scroll::ScrollAxis::Vertical).role(Role::List).flex_1().min_h_0().flex().flex_col().gap(px(8.));
         let mut count = 0;
         for item in instances(ed).into_iter().filter(|i| {

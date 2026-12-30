@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, TestAppContext, WindowHandle, point, size};
+use gpui::{FocusHandle, Focusable, MouseButton, MouseDownEvent, MouseExitEvent, MouseUpEvent, TestAppContext, WindowHandle, point, size};
 use std::cell::{Cell, RefCell};
 
 struct Harness {
@@ -127,54 +127,31 @@ fn graph_keyboard_and_axis_switch_share_controlled_axes(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn graph_native_pointer_uses_terminal_sample_and_detach_rejects_late_release(cx: &mut TestAppContext) {
+    use crate::native_test_support::{drag_to, press, release};
     let window = open(cx);
     let start = point(px(40.), px(40.));
-    window.update(cx, |host, window, cx| {
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: start, button: MouseButton::Left, ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-            position: start + point(px(10.), px(-10.)),
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-            position: start + point(px(20.), px(-30.)),
-            button: MouseButton::Left,
-            ..Default::default()
-        }), cx);
-        // GPUI drains emitted signals after the outermost update.
-        assert!(host.events.borrow().is_empty());
-    }).unwrap();
-    window.update(cx, |host, window, cx| {
-        assert!(matches!(host.events.borrow().first(), Some(GraphPointEvent::Selected { .. })));
-        assert!(host.events.borrow().iter().any(|e| matches!(e, GraphPointEvent::ValuePreview { x, .. } if (*x - 0.6).abs() < 1e-9)));
-        let commit = host.events.borrow().iter().rev().find_map(|e| match e {
+    press(window, start, cx);
+    drag_to(window, start + point(px(10.), px(-10.)), false, cx);
+    release(window, start + point(px(20.), px(-30.)), false, cx);
+    window.update(cx, |host, _, _| {
+        let mut events = host.events.borrow_mut();
+        assert!(matches!(events.first(), Some(GraphPointEvent::Selected { .. })));
+        assert!(events.iter().any(|e| matches!(e, GraphPointEvent::ValuePreview { x, .. } if (*x - 0.6).abs() < 1e-9)));
+        let commit = events.iter().rev().find_map(|e| match e {
             GraphPointEvent::ValueCommit { x, y, .. } => Some((*x, *y)),
             _ => None,
         }).expect("mouse up commits terminal sample");
         near(commit.0, 0.7);
         near(commit.1, 0.8);
+        events.clear();
+    }).unwrap();
 
-        host.events.borrow_mut().clear();
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: start, button: MouseButton::Left, ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-            position: start + point(px(10.), px(-10.)),
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-        }), cx);
-        host.show = false;
-        cx.notify();
-    }).unwrap();
+    press(window, start, cx);
+    drag_to(window, start + point(px(10.), px(-10.)), false, cx);
+    window.update(cx, |host, _, cx| { host.show = false; cx.notify(); }).unwrap();
     crate::native_test_support::frames(window, cx);
-    window.update(cx, |host, window, cx| {
-        host.events.borrow_mut().clear();
-        window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-            position: point(px(60.), px(10.)), button: MouseButton::Left, ..Default::default()
-        }), cx);
-    }).unwrap();
+    window.update(cx, |host, _, _| host.events.borrow_mut().clear()).unwrap();
+    release(window, point(px(60.), px(10.)), false, cx);
     window.update(cx, |host, _, _| {
         assert!(host.events.borrow().iter().all(|e| !matches!(e, GraphPointEvent::ValueCommit { .. })));
     }).unwrap();
@@ -183,16 +160,10 @@ fn graph_native_pointer_uses_terminal_sample_and_detach_rejects_late_release(cx:
 #[gpui::test]
 fn graph_authority_change_cancels_the_retired_revision(cx: &mut TestAppContext) {
     let window = open(cx);
-    window.update(cx, |host, window, cx| {
-        let start = point(px(40.), px(40.));
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: start, button: MouseButton::Left, ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-            position: start + point(px(20.), px(-30.)),
-            pressed_button: Some(MouseButton::Left),
-            ..Default::default()
-        }), cx);
+    let start = point(px(40.), px(40.));
+    crate::native_test_support::press(window, start, cx);
+    crate::native_test_support::drag_to(window, start + point(px(20.), px(-30.)), false, cx);
+    window.update(cx, |host, _, cx| {
         host.events.borrow_mut().clear();
         host.x = 0.2;
         host.y = 0.3;

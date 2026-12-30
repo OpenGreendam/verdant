@@ -15,23 +15,25 @@ pub(crate) mod graph_point;
 pub(crate) mod knob;
 pub(crate) mod overlay;
 pub(crate) mod performance_key;
+pub(crate) mod popover;
 pub(crate) mod runtime_status;
 pub(crate) mod scalar;
 pub(crate) mod scroll;
+pub(crate) mod sheet;
 #[cfg(test)]
 pub(crate) mod test_press;
 pub(crate) mod text_field;
 
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use gpui::{
-    App, Bounds, DispatchPhase, Hitbox,
-    Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, TouchDragEvent, TouchId, TouchPhase, Window,
+    App, Bounds, Entity, IntoElement, Modifiers, MouseButton, Pixels, Point, RenderOnce, SharedString, Window,
+    div, prelude::*,
 };
+use verdant_drag_region::{VerdantDragRegion, VerdantDragRegionData0, VerdantDragRegionProps, VerdantDragRegionSignal};
 
 use crate::editor::Editor;
 
@@ -154,6 +156,8 @@ pub(crate) struct MoveGestureSample {
     pub position: Point<f64>,
     pub total_delta: Point<f64>,
     pub modifiers: Modifiers,
+    /// The second press in a row at this place.
+    pub double: bool,
 }
 
 pub(crate) trait MoveGestureBinding: 'static {
@@ -167,10 +171,8 @@ pub(crate) trait MoveGestureBinding: 'static {
 #[derive(Default)]
 struct MoveGestureState {
     active_input: Option<MoveGestureInput>,
-    touch_id: Option<TouchId>,
-    start_window_pos: Point<f64>,
-    origin_bounds: Bounds<Pixels>,
-    generation: u64,
+    /// Something over the region took the last press of the mouse.
+    taken: bool,
     retired: bool,
 }
 
@@ -196,8 +198,6 @@ impl MoveGestureLease {
         let was_active = {
             let mut state = self.state.borrow_mut();
             let active = state.active_input.take().is_some();
-            state.touch_id = None;
-            state.generation = state.generation.wrapping_add(1);
             active
         };
         if was_active {
@@ -210,8 +210,6 @@ impl MoveGestureLease {
             let mut state = self.state.borrow_mut();
             state.retired = true;
             let active = state.active_input.take().is_some();
-            state.touch_id = None;
-            state.generation = state.generation.wrapping_add(1);
             active
         };
         if was_active {
@@ -223,8 +221,6 @@ impl MoveGestureLease {
         let was_active = {
             let mut state = self.state.borrow_mut();
             let active = state.active_input.take().is_some();
-            state.touch_id = None;
-            state.generation = state.generation.wrapping_add(1);
             active
         };
         if was_active {
@@ -232,309 +228,108 @@ impl MoveGestureLease {
         }
     }
 
-    fn local_sample(
-        &self,
-        input: MoveGestureInput,
-        window_pos: Point<Pixels>,
-        bounds: Bounds<Pixels>,
-        modifiers: Modifiers,
-        start: Point<f64>,
-    ) -> MoveGestureSample {
-        let wx = f64::from(window_pos.x);
-        let wy = f64::from(window_pos.y);
-        MoveGestureSample {
+    /// What the region says, for the control that owns it.
+    fn follow(&self, sample: &VerdantDragRegionData0, window: &mut Window, cx: &mut App) {
+        let input = if sample.pointerType == "touch" { MoveGestureInput::Touch } else { MoveGestureInput::Mouse };
+        let facts = MoveGestureSample {
             input,
-            position: Point::new(wx - f64::from(bounds.origin.x), wy - f64::from(bounds.origin.y)),
-            total_delta: Point::new(wx - start.x, wy - start.y),
-            modifiers,
+            position: Point::new(sample.x, sample.y),
+            total_delta: Point::new(sample.distanceX, sample.distanceY),
+            modifiers: Modifiers {
+                alt: sample.altKey,
+                control: sample.ctrlKey,
+                platform: sample.metaKey,
+                shift: sample.shiftKey,
+                ..Default::default()
+            },
+            double: sample.pressCount >= 2.0,
+        };
+        if sample.phase == "start" {
+            {
+                let state = self.state.borrow();
+                let taken = input == MoveGestureInput::Mouse && state.taken;
+                if state.retired || state.active_input.is_some() || taken { return; }
+            }
+            if self.binding.should_start(&facts, window, cx) {
+                self.state.borrow_mut().active_input = Some(input);
+                self.binding.on_start(&facts, window, cx);
+            }
+            return;
+        }
+        // The control can end the contact before the hand does.
+        {
+            let state = self.state.borrow();
+            if state.retired || state.active_input != Some(input) { return; }
+        }
+        let at = window.mouse_position();
+        if sample.phase == "cancel" {
+            let reason = match sample.reason.as_str() {
+                "blur" => MoveGestureCancelReason::FocusLost,
+                "pointercancel" if input == MoveGestureInput::Touch => MoveGestureCancelReason::TouchCancelled,
+                "pointercancel" => MoveGestureCancelReason::ButtonReleased,
+                _ => MoveGestureCancelReason::HostCancel,
+            };
+            self.cancel(reason, window, cx);
+        } else if input == MoveGestureInput::Mouse
+            && !crate::host_pointer::contains_window_point(window, (f64::from(at.x), f64::from(at.y)))
+        {
+            self.cancel(MoveGestureCancelReason::PointerExited, window, cx);
+        } else if sample.phase == "end" {
+            self.state.borrow_mut().active_input = None;
+            self.binding.on_end(&facts, window, cx);
+        } else {
+            self.binding.on_move(&facts, window, cx);
         }
     }
 
-    /// Install mouse + touch listeners on the current frame's `hitbox` and `bounds`.
-    pub(crate) fn install(
-        self: &Rc<Self>,
-        bounds: Bounds<Pixels>,
-        hitbox: &Hitbox,
-        window: &mut Window,
-    ) {
-        self.state.borrow_mut().origin_bounds = bounds;
+    /// The compiled region by which a hand moves the control. It covers the box that it is put in.
+    pub(crate) fn region(self: &Rc<Self>, disabled: bool) -> DragArea {
+        DragArea { lease: self.clone(), disabled }
+    }
+}
 
-        // Mouse Down (Bubble)
-        {
-            let lease = Rc::clone(self);
-            let hit = hitbox.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
-                    return;
-                }
-                if !hit.is_hovered(window) || window.default_prevented() || window.captured_hitbox().is_some() {
-                    return;
-                }
-                {
-                    let state = lease.state.borrow();
-                    if state.retired || state.active_input.is_some() {
-                        return;
-                    }
-                }
-                let start = Point::new(f64::from(event.position.x), f64::from(event.position.y));
-                let sample = lease.local_sample(
-                    MoveGestureInput::Mouse,
-                    event.position,
-                    bounds,
-                    event.modifiers,
-                    start,
-                );
-                if !lease.binding.should_start(&sample, window, cx) {
-                    return;
-                }
-                {
-                    let mut state = lease.state.borrow_mut();
-                    state.active_input = Some(MoveGestureInput::Mouse);
-                    state.start_window_pos = start;
-                    state.origin_bounds = bounds;
-                    state.generation = state.generation.wrapping_add(1);
-                }
+#[derive(IntoElement)]
+pub(crate) struct DragArea {
+    lease: Rc<MoveGestureLease>,
+    disabled: bool,
+}
+
+struct DragAreaState {
+    region: Entity<VerdantDragRegion>,
+    /// Weak, because GPUI drops the listener of a subscription while its list is borrowed. A control
+    /// that ended there would drop its own subscriptions into that same list.
+    lease: Rc<RefCell<Weak<MoveGestureLease>>>,
+    _samples: gpui::Subscription,
+}
+
+impl RenderOnce for DragArea {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let props = VerdantDragRegionProps { disabled: self.disabled };
+        let key = ("drag-area", Rc::as_ptr(&self.lease) as usize);
+        let area = window.use_keyed_state(key, cx, |window, cx| {
+            let region = cx.new(|_| VerdantDragRegion::new(props.clone(), adw::resolve));
+            let lease = Rc::new(RefCell::new(Rc::downgrade(&self.lease)));
+            let current = lease.clone();
+            let samples = window.subscribe(&region, cx, move |_, signal: &VerdantDragRegionSignal, window, cx| {
+                let VerdantDragRegionSignal::sampled(sample) = signal;
+                let lease = current.borrow().upgrade();
+                if let Some(lease) = lease { lease.follow(sample, window, cx); }
+            });
+            DragAreaState { region, lease, _samples: samples }
+        });
+        let area = area.read(cx);
+        *area.lease.borrow_mut() = Rc::downgrade(&self.lease);
+        let region = area.region.clone();
+        region.update(cx, |region, cx| region.set_props(props, cx));
+        let lease = self.lease;
+        div().absolute().inset_0().child(region)
+            // This runs after the region has heard the press and before its sample arrives. A button
+            // that lies over the region has the press already; everything below goes without it.
+            .when(!self.disabled, |area| area.on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                lease.state.borrow_mut().taken = window.default_prevented();
                 window.prevent_default();
                 cx.stop_propagation();
-                lease.binding.on_start(&sample, window, cx);
-            });
-        }
-
-        // Mouse Move (Capture)
-        {
-            let lease = Rc::clone(self);
-            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let (active, start, current_bounds) = {
-                    let state = lease.state.borrow();
-                    if state.retired || state.active_input != Some(MoveGestureInput::Mouse) {
-                        return;
-                    }
-                    (true, state.start_window_pos, state.origin_bounds)
-                };
-                if !active {
-                    return;
-                }
-                if event.pressed_button != Some(MouseButton::Left)
-                    || !crate::host_pointer::contains_window_point(
-                        window,
-                        (f64::from(event.position.x), f64::from(event.position.y)),
-                    )
-                {
-                    let reason = if event.pressed_button != Some(MouseButton::Left) {
-                        MoveGestureCancelReason::ButtonReleased
-                    } else {
-                        MoveGestureCancelReason::PointerExited
-                    };
-                    lease.cancel(reason, window, cx);
-                    return;
-                }
-                let sample = lease.local_sample(
-                    MoveGestureInput::Mouse,
-                    event.position,
-                    current_bounds,
-                    event.modifiers,
-                    start,
-                );
-                lease.binding.on_move(&sample, window, cx);
-            });
-        }
-
-        // Mouse Up (Capture)
-        {
-            let lease = Rc::clone(self);
-            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                    return;
-                }
-                if !crate::host_pointer::contains_window_point(
-                    window,
-                    (f64::from(event.position.x), f64::from(event.position.y)),
-                ) {
-                    lease.cancel(MoveGestureCancelReason::PointerExited, window, cx);
-                    return;
-                }
-                let (start, current_bounds) = {
-                    let mut state = lease.state.borrow_mut();
-                    if state.retired || state.active_input != Some(MoveGestureInput::Mouse) {
-                        return;
-                    }
-                    state.active_input = None;
-                    state.generation = state.generation.wrapping_add(1);
-                    (state.start_window_pos, state.origin_bounds)
-                };
-                let sample = lease.local_sample(
-                    MoveGestureInput::Mouse,
-                    event.position,
-                    current_bounds,
-                    event.modifiers,
-                    start,
-                );
-                lease.binding.on_end(&sample, window, cx);
-            });
-        }
-
-        // Mouse Exit (Capture)
-        {
-            let lease = Rc::clone(self);
-            window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
-                if phase != DispatchPhase::Capture {
-                    return;
-                }
-                let is_mouse = {
-                    let state = lease.state.borrow();
-                    !state.retired && state.active_input == Some(MoveGestureInput::Mouse)
-                };
-                if is_mouse {
-                    lease.cancel(MoveGestureCancelReason::PointerExited, window, cx);
-                }
-            });
-        }
-
-        // Touch arena (raw TouchEvent)
-        {
-            let lease = Rc::clone(self);
-            let hit = hitbox.clone();
-            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-                let expected = if event.phase == TouchPhase::Started {
-                    DispatchPhase::Bubble
-                } else {
-                    DispatchPhase::Capture
-                };
-                if phase != expected {
-                    return;
-                }
-                let touch_id = TouchId(0);
-                match event.phase {
-                    TouchPhase::Started => {
-                        if !hit.is_hovered_at(event.position, window) || window.default_prevented() {
-                            return;
-                        }
-                        {
-                            let state = lease.state.borrow();
-                            if state.retired || state.active_input.is_some() {
-                                return;
-                            }
-                        }
-                        let start = Point::new(f64::from(event.position.x), f64::from(event.position.y));
-                        let sample = lease.local_sample(
-                            MoveGestureInput::Touch,
-                            event.position,
-                            bounds,
-                            Modifiers::default(),
-                            start,
-                        );
-                        if !lease.binding.should_start(&sample, window, cx) {
-                            return;
-                        }
-                        {
-                            let mut state = lease.state.borrow_mut();
-                            state.active_input = Some(MoveGestureInput::Touch);
-                            state.touch_id = Some(touch_id);
-                            state.start_window_pos = start;
-                            state.origin_bounds = bounds;
-                            state.generation = state.generation.wrapping_add(1);
-                        }
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        lease.binding.on_start(&sample, window, cx);
-                    }
-                    TouchPhase::Moved => {
-                        if !crate::host_pointer::contains_window_point(
-                            window,
-                            (f64::from(event.position.x), f64::from(event.position.y)),
-                        ) {
-                            let active = {
-                                let state = lease.state.borrow();
-                                !state.retired
-                                    && state.active_input == Some(MoveGestureInput::Touch)
-                                    && state.touch_id == Some(touch_id)
-                            };
-                            if active {
-                                cx.stop_propagation();
-                                lease.cancel(MoveGestureCancelReason::TouchCancelled, window, cx);
-                            }
-                            return;
-                        }
-                        let (start, current_bounds) = {
-                            let state = lease.state.borrow();
-                            if state.retired
-                                || state.active_input != Some(MoveGestureInput::Touch)
-                                || state.touch_id != Some(touch_id)
-                            {
-                                return;
-                            }
-                            (state.start_window_pos, state.origin_bounds)
-                        };
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        let sample = lease.local_sample(
-                            MoveGestureInput::Touch,
-                            event.position,
-                            current_bounds,
-                            Modifiers::default(),
-                            start,
-                        );
-                        lease.binding.on_move(&sample, window, cx);
-                    }
-                    TouchPhase::Ended => {
-                        if !crate::host_pointer::contains_window_point(
-                            window,
-                            (f64::from(event.position.x), f64::from(event.position.y)),
-                        ) {
-                            let active = {
-                                let state = lease.state.borrow();
-                                !state.retired
-                                    && state.active_input == Some(MoveGestureInput::Touch)
-                                    && state.touch_id == Some(touch_id)
-                            };
-                            if active {
-                                cx.stop_propagation();
-                                lease.cancel(MoveGestureCancelReason::TouchCancelled, window, cx);
-                            }
-                            return;
-                        }
-                        let (start, current_bounds) = {
-                            let mut state = lease.state.borrow_mut();
-                            if state.retired
-                                || state.active_input != Some(MoveGestureInput::Touch)
-                                || state.touch_id != Some(touch_id)
-                            {
-                                return;
-                            }
-                            state.active_input = None;
-                            state.touch_id = None;
-                            state.generation = state.generation.wrapping_add(1);
-                            (state.start_window_pos, state.origin_bounds)
-                        };
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        let sample = lease.local_sample(
-                            MoveGestureInput::Touch,
-                            event.position,
-                            current_bounds,
-                            Modifiers::default(),
-                            start,
-                        );
-                        lease.binding.on_end(&sample, window, cx);
-                    }
-                    TouchPhase::Cancelled => {
-                        let matches = {
-                            let state = lease.state.borrow();
-                            !state.retired
-                                && state.active_input == Some(MoveGestureInput::Touch)
-                                && state.touch_id == Some(touch_id)
-                        };
-                        if matches {
-                            cx.stop_propagation();
-                            lease.cancel(MoveGestureCancelReason::TouchCancelled, window, cx);
-                        }
-                    }
-                }
-            });
-        }
+            }))
     }
 }
 

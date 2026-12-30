@@ -1,6 +1,7 @@
 //! Structured graphical modal dialogs and inline audio-clip inspector controls,
 //! with exact numeric prompts alongside the visual controls.
 
+use crate::ui::adw::Edged as _;
 use gpui::{
     Context, Div, Entity, FontWeight, IntoElement, Role,
     SharedString, Window, div, prelude::*, px,
@@ -469,9 +470,8 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
             .gap(px(6.0))
             .px(px(12.0))
             .py(px(12.0))
-            .border_b_1()
-            .border_color(th.shade)
-            .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text_secondary).child("音频片段 (伴奏 / 参考音)"))
+            .edge("clip-line", crate::ui::adw::Edge::Bottom)
+            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(th.text_secondary).child("音频片段 (伴奏 / 参考音)"))
             .child(div().text_xs().truncate().text_color(th.text).child(format!("♫ {file_name}")))
             .child(
                 div()
@@ -680,7 +680,7 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: Overl
                             div().flex_none().h(px(crate::windows::HEADER)).px(px(6.0)).flex().items_center().gap(px(8.0))
                                 .child(div().w(px(88.0)).flex().child(crate::ui::adw::button("modal-cancel", "取消").tooltip("Esc")
                                     .on_click(move |_, w, cx| cancel.choose(0, &cancel_auth, w, cx))))
-                                .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(FontWeight::BOLD).child(title))
+                                .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
                                 .child(div().w(px(88.0)).flex().justify_end().child(crate::ui::adw::button("modal-confirm", "应用").suggested().tooltip("Enter")
                                     .on_click(move |_, w, cx| handle.choose(1, &authority, w, cx)))),
                         )
@@ -704,7 +704,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
         .flex_col()
         .gap(px(10.0))
         .child(div().text_xs().text_color(th.text_secondary).child("选择主音（Root）与调式预设，或单独开关 12 个半音音级。卷帘与琴键将高亮音阶内音高。"))
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("主音 (Root)"))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("主音 (Root)"))
         .child(
             div().flex().child(crate::ui::adw::linked("scale-roots").children((0u8..12).map(|r| {
                 crate::ui::adw::segment(SharedString::from(format!("scale-root-{r}")), NOTE_ROOT_NAMES[r as usize], root == r)
@@ -716,7 +716,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                     }))
             }))),
         )
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("调式预设"))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("调式预设"))
         .child(
             div()
                 .flex()
@@ -744,7 +744,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                     ))
                 })),
         )
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("音级自定义开关"))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("音级自定义开关"))
         .child(
             div().flex().flex_wrap().gap(px(4.0)).children((0u8..12).map(|deg| {
                 let on = intervals.contains(&deg);
@@ -785,7 +785,7 @@ fn render_segment_body(
         .flex_col()
         .gap(px(10.0))
         .child(div().text_xs().text_color(th.text_secondary).child("为同一轨道的指定区间分配独立读音器（如主歌日语假名、副歌普通话字典），无需手填 tick 与 ID。"))
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("目标轨道"))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("目标轨道"))
         .child(
             div().flex().flex_wrap().gap(px(5.0)).children(ed.project().tracks.iter().enumerate().map(|(i, tr)| {
                 crate::ui::adw::button(SharedString::from(format!("seg-track-{i}")), format!("{} · {}", i + 1, tr.name)).compact().selected(track_index == i)
@@ -802,7 +802,7 @@ fn render_segment_body(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("区间范围"))
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("区间范围"))
                 .child(
                     div()
                         .flex()
@@ -883,7 +883,7 @@ fn render_segment_body(
                     },
                 )),
         )
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("区间读音器"))
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).child("区间读音器"))
         .child(
             div().flex().flex_col().gap(px(5.0)).children(verdant_backend::phonemizer::capabilities().iter().map(|cap| {
                 let id_str = cap.id.to_string();

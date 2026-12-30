@@ -6,6 +6,7 @@
 //! Home/End and PageUp/PageDown for larger jumps, Up/Down for one undoable
 //! value step, and Escape/Enter to return to notes. Tab at either end also
 //! returns to notes; re-entry restores the same PointId, not its old index.
+use crate::ui::adw::Edged as _;
 use std::collections::HashMap;
 
 use gpui::{AccessibleAction, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Role, SharedString, Window, div, prelude::*, px, uniform_list};
@@ -179,13 +180,13 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
     let point_count = ed.table_focus.order.len();
     let points = entity;
     let key_handle = handle.clone();
-    div().id(SharedString::from(format!("note-table-{track}")))
+    crate::ui::adw::pane(SharedString::from(format!("note-table-{track}")))
         .aria_description("上下键选择，Shift 扩展选择，Home/End 跳转，Ctrl 方向键移动音符，Enter 编辑歌词。Tab 进入当前音符控制点，Shift Tab 返回轨道区。")
         .key_context("NoteTable")
-        .size_full().flex().flex_col().bg(ed.theme.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
+        .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
         .on_key_down(move |event, window, cx| crate::ui::collection::key(&key_handle, event, window, cx))
         .child(div().flex_none().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_xs()
-            .text_color(ed.theme.text_secondary).border_b_1().border_color(ed.theme.shade)
+            .text_color(ed.theme.text_secondary).edge("note-table-head-line", crate::ui::adw::Edge::Bottom)
             .child(div().flex_1().min_w_0().child(format!("歌词 · {count} 个音符")))
             .child(div().flex_1().min_w_0().child("读音"))
             .child(div().flex_none().w(px(PITCH_W)).child("音高"))
@@ -196,7 +197,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
         }).track_scroll(&ed.table_scroll).on_scroll(move |_,window,cx| engine.notify_input(window,cx)).flex_1().min_h_0())
         .when(point_count > 0, |table| table
             .child(div().flex_none().h(px(30.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
-                .border_t_1().border_color(ed.theme.shade).child(format!("所选音符的曲线 · {point_count} 点")))
+                .edge("note-table-curve-line", crate::ui::adw::Edge::Top).child(format!("所选音符的曲线 · {point_count} 点")))
             .child(div().h(px(140.0)).min_h_0().children(point_note.map(|note| point_collection(ed, points, note))))).into_any_element()
 }
 
@@ -213,7 +214,7 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
     let increment = collection.clone(); let increment_auth = authority.clone();
     let decrement = collection.clone(); let decrement_auth = authority.clone();
     let select = collection.clone(); let select_auth = authority.clone();
-    let reading = verdant_domain::pronunciation_display(&note.pronunciation);
+    let reading = verdant_domain::sung_reading(&note.pronunciation);
     let label = format!("音符 {}，{}，起点 {} tick，长度 {} tick，歌词 {}，读音 {}{}", id, name, note.start_tick, note.duration_tick,
         note.lyric, reading, if ed.error_notes.contains(&id) { "，渲染预检错误" } else { "" });
     Some(crate::ui::adw::row(SharedString::from(format!("note-{id}")), crate::ui::adw::List::Table, label)
@@ -328,14 +329,14 @@ fn point_row(ed: &mut Editor, note: &NoteId, index: usize, collection: &Collecti
     let editor = cx.entity(); let focus_editor = editor.clone();
     let action_note = note.clone(); let focus_note = note.clone(); let action_identity = identity.clone();
     let valid_note = note.clone(); let valid_point = point.clone(); let track = ed.session.track.clone();
-    let key_collection = collection.clone(); let key_auth = authority.clone(); let th = ed.theme;
+    let key_collection = collection.clone(); let key_auth = authority.clone();
     Some(scalar::scalar(editor, key.clone(), spec,
         move |sample, _, initial| Sample { value: initial + sample.total_delta.x * step,
             fine: initial + sample.total_delta.x * fine_step, jump: false },
         move |display, actions, _, _| {
             let collection = key_collection.clone(); let auth = key_auth.clone();
-            div().id(key.clone()).key_context("NoteTablePoint").h(px(32.)).px(px(12.)).flex().items_center().text_sm()
-                .bg(if display.focus_visible { crate::theme::mix(th.surface, th.accent, 0.18) } else { th.surface })
+            crate::ui::adw::pane(key.clone()).key_context("NoteTablePoint").h(px(32.)).w_full().text_sm()
+                .current(display.focus_visible).inset(0., 12., 0., 12.).line(0.)
                 .child(if param == Param::Portamento { format!("POR · 按音符起点生效 · {:.0} {unit}", display.value) }
                     else { format!("{} · {tick} tick · {:.1} {unit}", param.short(), display.value) })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {

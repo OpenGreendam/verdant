@@ -530,7 +530,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             } else {
                 body
             };
-            let editing = ed.interaction.lyric().is_some_and(|l| l.note_id == n.id);
+            let editing = ed.interaction.lyric()
+                .is_some_and(|l| l.note_id == n.id && l.target == verdant_session::LyricTarget::Words);
             window.paint_quad(quad(
                 // A gap, not an outline, parts a note from the next one.
                 b(r.x, r.y + 1.0, (r.w - 1.0).max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
@@ -554,16 +555,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 let ty = r.y + (r.h - f64::from(fs) * 1.25) / 2.0;
                 let inset = if n.is_muted() { 14.0 } else { 6.0 };
                 let room = r.w - inset - 3.0;
-                let mut label = if n.lyric.is_empty() { "·".to_string() } else { n.lyric.clone() };
-                let mut width = label_width(&label, fs);
-                let reading = verdant_domain::pronunciation_display(&n.pronunciation);
-                // The phoneme lane already spells the note out.
-                if !ed.layout.show_phoneme_lane && !reading.is_empty() && reading != n.lyric {
-                    let full = format!("{label} {reading}");
-                    let full_width = label_width(&full, fs);
-                    // A reading that would run into the next note is left out.
-                    if full_width <= room { (label, width) = (full, full_width); }
-                }
+                let label = if n.lyric.is_empty() { "·".to_string() } else { n.lyric.clone() };
+                let width = label_width(&label, fs);
                 if width <= room + 2.0 {
                     lyrics.insert(&n.id, (r.x, r.x + inset + width + 3.0));
                     texts.push((label, gpui::point(o.x + px((r.x + inset) as f32), o.y + px(ty as f32)), fs, if n.is_muted() { th.text_secondary } else { th.on_note(body) }));
@@ -1257,6 +1250,7 @@ fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: 
                     MenuItem::action("批量填写歌词…", AppCommand::BatchLyrics(false)).with_hint("Ctrl+L"),
                     MenuItem::action("逐字填写歌词…", AppCommand::BatchLyrics(true)),
                     MenuItem::action("设为同音节延音 (+)", AppCommand::ContinueSyllable).enabled(count >= 2),
+                    MenuItem::action("按歌词转换音素", AppCommand::ConvertPhonemes).with_hint("Ctrl+R"),
                 ]),
                 MenuItem::action("颤音包络与滑音曲率…", AppCommand::VibratoShape),
                 MenuItem::action("从选中音符创建音符组", AppCommand::CreatePart).with_hint("Ctrl+G"),
@@ -1612,7 +1606,6 @@ impl gpui::RenderOnce for PianoKeyboard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let ed = self.editor.read(cx);
         let vp = ed.session.viewport;
-        let th = ed.theme;
         let authority = UiAuthority::for_editor(ed);
         let scope = format!("reference-keyboard-{:?}", self.editor.entity_id());
         let drawing = self.editor.clone();
@@ -1630,7 +1623,7 @@ impl gpui::RenderOnce for PianoKeyboard {
                     note_name(midi),
                     authority.clone(),
                     false,
-                    move |pressed| gpui::div().size_full().bg(if pressed { with_alpha(th.accent, 0.6) } else { gpui::transparent_black().into() }).into_any_element(),
+                    move |pressed| gpui::div().size_full().when(pressed, |d| d.child(crate::ui::adw::key_light())).into_any_element(),
                     move |pressed, cx| { if pressed { let _ = editor.update(cx, |ed, cx| { ed.audition_pitch(midi); cx.notify(); }); } },
                 ).momentary();
                 root = root.child(gpui::div().absolute().left(px(0.)).top(px(y as f32)).w(gpui::relative(width as f32)).h(px(height as f32)).child(key));
@@ -1670,7 +1663,7 @@ fn native_keyboard_paint(editor: Entity<Editor>, input: gesture_surface::Input) 
                                 let fs = (vp.row_height as f32 * 0.6).clamp(8.0, 11.0);
                                 let name = note_name(midi);
                                 let x = w - 6.0 - label_width(&name, fs);
-                                let y = vp.pitch_to_y(f64::from(midi) + 1.0) + (vp.row_height - f64::from(fs) * 1.25) / 2.0;
+                                let y = crate::paint::text_top(vp.pitch_to_y(f64::from(midi) + 1.0) + vp.row_height / 2.0, fs);
                                 texts.push((name, gpui::point(o.x + px(x as f32), o.y + px(y as f32)), fs, with_alpha(crate::theme::black(), 0.7)));
                             }
                         }

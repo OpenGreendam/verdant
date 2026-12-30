@@ -43,6 +43,35 @@ pub fn pronunciation_display(pronunciation: &Pronunciation) -> String {
     } else { pronunciation.pinyin.clone() }
 }
 
+/// The reading as a singer needs it. The note gives the pitch, so the tone of a syllable says
+/// nothing here; it stays in the project for the model.
+pub fn sung_reading(pronunciation: &Pronunciation) -> String {
+    let text = pronunciation_display(pronunciation);
+    if pronunciation.alphabet.is_some() { text } else { without_tone(&text).to_string() }
+}
+
+pub fn without_tone(pinyin: &str) -> &str {
+    pinyin.trim_end_matches(|c: char| c.is_ascii_digit())
+}
+
+/// The readings that sound different when sung, the usual one first.
+pub fn sung_readings(text: &str) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
+    for reading in hanzi_primary_reading(text).into_iter().chain(hanzi_readings(text)) {
+        if !result.iter().any(|known| without_tone(known) == without_tone(&reading)) {
+            result.push(reading);
+        }
+    }
+    result
+}
+
+/// The full reading for a syllable written without its tone, if the dictionary knows it.
+pub fn with_dictionary_tone(lyric: &str, pinyin: &str) -> String {
+    if pinyin.ends_with(|c: char| c.is_ascii_digit()) { return pinyin.to_string(); }
+    let plain = pinyin.replace('ü', "v");
+    sung_readings(lyric).into_iter().find(|reading| without_tone(reading) == plain).unwrap_or_else(|| pinyin.to_string())
+}
+
 /// All distinct dictionary readings, with a trailing tone number (neutral = 5).
 /// Unknown characters and inputs other than exactly one Unicode scalar return
 /// no readings. No phrase segmentation or default polyphone choice is made.
@@ -143,6 +172,16 @@ mod tests {
         assert!(replaced.phonemes.is_empty());
         let bytes = serde_json::to_vec(&reading).unwrap();
         assert_eq!(serde_json::from_slice::<Pronunciation>(&bytes).unwrap(), reading);
+    }
+
+    #[test]
+    fn a_tone_is_neither_shown_nor_a_choice() {
+        assert_eq!(hanzi_readings("好").len(), 2);
+        assert_eq!(sung_readings("好"), ["hao3"]);
+        assert_eq!(sung_readings("了").iter().map(|r| without_tone(r)).collect::<Vec<_>>(), ["le", "liao"]);
+        assert_eq!(with_dictionary_tone("好", "hao"), "hao3");
+        assert_eq!(with_dictionary_tone("好", "hao4"), "hao4");
+        assert_eq!(with_dictionary_tone("好", "ma"), "ma");
     }
 
     #[test]

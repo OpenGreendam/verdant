@@ -16,7 +16,6 @@ use verdant_domain::automation::{
 };
 use verdant_domain::{Command, CommandBatch, Revision, TrackId};
 
-use crate::arrange::HEADER_W;
 use crate::commands::AppCommand;
 use crate::editor::Editor;
 use crate::menu::MenuItem;
@@ -199,6 +198,7 @@ pub fn automation_header(
     cx: &mut Context<Editor>,
 ) -> impl IntoElement {
     let th = ed.theme;
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let doc = AutomationDocument::from_project(ed.project()).unwrap_or_default();
     let lane = doc.lane(&target);
     let enabled = lane.is_none_or(|l| l.enabled);
@@ -209,27 +209,18 @@ pub fn automation_header(
     let id_key = owner_track.as_ref().map(|t| t.to_string()).unwrap_or_else(|| "master".into());
     let (pick_owner, toggle_target, clear_target) = (owner_track.clone(), target.clone(), target.clone());
 
-    div()
-        .id(SharedString::from(format!("auto-header-{id_key}")))
-        .w(px(HEADER_W))
+    crate::ui::adw::plot_lane(SharedString::from(format!("auto-header-{id_key}")))
+        .w(px(ed.track_header_width()))
         .h(px(AUTO_LANE_H as f32))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(4.0))
-        .px(px(10.0))
-        .bg(th.lcd)
-        .border_b_1()
-        .border_r_1()
-        .border_color(th.shade)
+        .inset(6., if phone { 6. } else { 10. }, 6., if phone { 6. } else { 10. })
+        .spread()
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    crate::ui::adw::button(SharedString::from(format!("auto-target-{id_key}")), format!("自动化 · {label}"))
+                    crate::ui::adw::button(SharedString::from(format!("auto-target-{id_key}")), if phone { label.to_string() } else { format!("自动化 · {label}") })
                         .compact()
                         .fill()
                         .drops()
@@ -247,11 +238,11 @@ pub fn automation_header(
                 .justify_between()
                 .gap(px(4.0))
                 .text_xs()
-                .child(
+                .when(!phone, |d| d.child(
                     div()
                         .text_color(if enabled { th.accent } else { th.text_tertiary })
                         .child(format_automation_value(&target, live_val)),
-                )
+                ))
                 .child(
                     div()
                         .flex()

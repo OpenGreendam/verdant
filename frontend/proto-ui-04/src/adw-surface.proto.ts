@@ -4,7 +4,6 @@ const VARIANTS = [
   'scrim',
   'dialog',
   'alert',
-  'field',
   'toast',
   'menu',
   'spin',
@@ -22,14 +21,37 @@ const VARIANTS = [
   'key-white',
   'key-black',
   'hint',
+  'pane',
+  'bar',
+  'bar-end',
+  'header',
+  'header-end',
+  'lane',
+  'lane-plot',
+  'corner',
+  'corner-end',
+  'banner',
+  'pill',
+  'popup',
+  'entry',
+  'line',
+  'line-upright',
+  'graph',
+  'ring',
+  'thumb',
+  'mark',
+  'grip',
+  'tick',
+  'key-lit',
 ] as const;
 
 /**
  * An area that holds other content, in the style of libadwaita.
  *
  * It has no meaning of its own: what it holds, such as a text input, names itself. `focused` and
- * `invalid` say what that content is doing, and `current` marks
- * the switch or the check that is on, the piano key that sounds and the window in front.
+ * `invalid` say what that content is doing, and `current` marks the switch or the check that is on,
+ * the piano key that sounds, the window in front, the lane that is edited, the
+ * point that has the focus and the zero of a scale.
  */
 export default definePrototype({
   name: 'adw-surface',
@@ -47,7 +69,6 @@ export default definePrototype({
     variant('scrim', 'size-full flex items-center justify-center bg-scrim');
     variant('dialog', 'w-full bg-popover text-foreground rounded-dialog shadow-dialog');
     variant('alert', 'w-full bg-popover text-foreground rounded-dialog shadow-dialog p-alert');
-    variant('field', 'w-full h-control px-field bg-field text-foreground rounded-control text-body');
     variant('toast', 'bg-toast text-on-toast rounded-toast shadow-dialog px-toast py-toast text-body');
     variant('menu', 'size-full bg-popover text-foreground rounded-dialog shadow-popover text-body');
     // The steps sit inside the box, so it keeps the same inset on every side of them.
@@ -70,6 +91,45 @@ export default definePrototype({
     variant('key-white', 'size-full bg-key-white text-foreground edge-key rounded-key text-label');
     variant('key-black', 'size-full bg-key-black text-secondary edge-key rounded-key text-label');
     variant('hint', 'px-hint py-hint bg-hint text-on-hint rounded-control text-body');
+    // The ground of a part of the main window, and the bars at its start and its end.
+    variant('pane', 'size-full bg-surface text-foreground');
+    variant('bar', 'size-full bg-surface edge-bottom');
+    variant('bar-end', 'size-full bg-surface edge-top');
+    variant('header', 'size-full bg-header edge-bottom');
+    variant('header-end', 'size-full bg-header edge-top');
+    // The head of a lane, and the corners above and below a column of heads.
+    variant('lane', 'size-full bg-surface edge-right text-label');
+    variant('lane-plot', 'size-full bg-plot edge-bottom edge-right');
+    variant('corner', 'size-full bg-surface edge-bottom edge-right');
+    variant('corner-end', 'size-full bg-surface edge-top edge-right');
+    // A message in the flow of the window.
+    variant('banner', 'w-full bg-control text-foreground text-body');
+    variant('pill', 'px-pill py-badge bg-accent-soft text-accent rounded-full text-label');
+    // Things that float at a note: the choices, and the box that is being written in.
+    variant('popup', 'w-full bg-popover text-foreground edge-all rounded-control shadow-popover');
+    variant('entry', 'size-full bg-popover text-foreground edge-accent rounded-control shadow-popover');
+    variant('line', 'w-full h-line bg-line');
+    variant('line-upright', 'h-full w-line bg-line');
+    // The box of a drawing, and what lies on a drawing: the ring of the point that has the focus,
+    // a step of a scale and the light on a piano key.
+    variant('graph', 'size-full bg-view edge-all rounded-graph clip');
+    variant('ring', 'size-full rounded-full');
+    variant('tick', 'size-full bg-tick');
+    variant('key-lit', 'size-full bg-key-lit');
+    // The parts of a switch and a radio button, and the handle of a sheet.
+    variant('thumb', 'size-full bg-thumb rounded-full');
+    variant('mark', 'size-full bg-mark rounded-full');
+    variant('grip', 'size-full bg-bar rounded-full');
+    def.rule({
+      when: (read) =>
+        (read.get(props.variant) === 'pane' || read.get(props.variant) === 'lane') &&
+        read.get(props.current),
+      style: tw('bg-surface-selected'),
+    });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'entry' && read.get(props.invalid),
+      style: tw('edge-warning'),
+    });
     def.rule({
       when: (read) => read.get(props.variant) === 'window' && read.get(props.current),
       style: tw('shadow-window-front'),
@@ -94,9 +154,20 @@ export default definePrototype({
       when: (read) => read.get(props.variant) === 'switch' && read.get(props.current),
       style: tw('bg-accent'),
     });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'ring' && read.get(props.current),
+      style: tw('edge-ring'),
+    });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'tick' && read.get(props.current),
+      style: tw('bg-tick-current'),
+    });
     def.rule({ when: (read) => read.get(props.focused), style: tw('ring-field') });
     def.rule({
-      when: (read) => read.get(props.invalid) && read.get(props.variant) !== 'badge',
+      when: (read) =>
+        read.get(props.invalid) &&
+        read.get(props.variant) !== 'badge' &&
+        read.get(props.variant) !== 'entry',
       style: tw('ring-invalid'),
     });
     def.rule({ when: (read) => read.get(props.disabled), style: tw('opacity-50') });

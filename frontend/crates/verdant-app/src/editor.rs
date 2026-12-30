@@ -23,7 +23,7 @@ use verdant_domain::{
     Command, CommandBatch, NoteId, ProjectStore, Pronunciation, PronunciationSource, Revision, TRACK_COLORS, TempoMap, TrackId,
     Vibrato,
 };
-use verdant_session::{EditorSession, Effect, LyricOutcome, LyricSession, Viewport, parse_lyric_input};
+use verdant_session::{EditorSession, Effect, LyricOutcome, LyricSession, LyricTarget, Viewport, parse_lyric_input};
 
 use crate::theme::Theme;
 
@@ -601,6 +601,10 @@ pub struct Editor {
     pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
     pub drawer: Option<crate::ui_controls::Drawer>,
+    /// On phones the parameter lanes lie over the roll while they are wanted.
+    pub lane_tray: bool,
+    /// The side that the page on a phone comes from: -1 for the left, 1 for the right.
+    pub page_from: f64,
     /// Touch input has been used: toolbar controls grow to touch size.
     pub touch_ui: bool,
     /// How the toolbar acts as the window title bar (updated every render).
@@ -828,7 +832,7 @@ impl Editor {
             needs_fit: true,
             frame_playhead: 0.0,
             playhead_smoother: Default::default(),
-            ui_font: pick_ui_font(cx),
+            ui_font: crate::theme::system_ui_font().into(),
             index: crate::index::NoteIndex::default(),
             roll_pitch: crate::roll::RenderedPitchCache::default(),
             language_segments: crate::index::LanguageSegments::default(),
@@ -847,6 +851,8 @@ impl Editor {
             width_class: Default::default(),
             dock_column_max: f32::MAX,
             drawer: None,
+            lane_tray: false,
+            page_from: 0.0,
             // Touch layout: a saved choice, Android tablet default, or VERDANT_TOUCH=1;
             // otherwise the first touch event switches it on.
             touch_ui: opts.prefs.extra.get("touch_layout").and_then(serde_json::Value::as_bool)
@@ -931,6 +937,8 @@ impl Editor {
     /// timers that persist preferences, recovery dialogs or user-state writes.
     #[cfg(test)]
     pub(crate) fn for_native_test(project: Project, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Springs take real time. A test looks at where things come to rest.
+        cx.set_reduce_motion(true);
         let (document, persistence) = crate::native_test_support::TestDocument::create(project);
         let worker = WorkerConfig::native_worker(document.path.join("unused-worker"), document.path.join("worker"), &[]);
         let opts = EditorOpts { project_path: None, audition_projects: Vec::new(), prefs: Default::default(), plughost_path: None };
@@ -958,7 +966,19 @@ impl Editor {
         let rows = (hi - lo + 1) as f64 + 8.0;
         vp.row_height = (vp.height / rows).clamp(14.0, 30.0);
         vp.top_pitch = hi as f64 + 1.0 + ((vp.height / vp.row_height) - (hi - lo + 1) as f64) / 2.0;
-        vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
+        if self.width_class == crate::ui_controls::WidthClass::Phone {
+            // The whole song on a phone would leave no room for a syllable in a note, so begin at the
+            // first note with notes of a width that can be read and touched.
+            let start = notes.iter().map(|n| n.start_tick).min().unwrap_or(0) as f64;
+            let mut lengths: Vec<_> = notes.iter().map(|n| n.end_tick() - n.start_tick).collect();
+            lengths.sort_unstable();
+            let common = lengths[lengths.len() / 2].max(1) as f64;
+            let (leading, trailing) = (24.0, 24.0);
+            let shown = common * (vp.width - leading - trailing).max(1.0) / 44.0;
+            vp.fit_ticks(start, (end as f64).min(start + shown), leading, trailing);
+        } else {
+            vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
+        }
     }
 
     pub fn project(&self) -> &Project {
@@ -1989,6 +2009,11 @@ impl Editor {
                     self.notice(error);
                 }
             }
+            C::ConvertPhonemes => {
+                if let Err(error) = self.convert_phonemes(cx) {
+                    self.notice(error);
+                }
+            }
             C::ContinueSyllable => {
                 if let Err(error) = self.continue_syllable(cx) {
                     self.notice(error);
@@ -2038,7 +2063,7 @@ impl Editor {
                     || crate::ruler_navigation::is_active(cx.entity_id(), cx)
                 {
                     self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
-                } else {
+                } else if !self.lower_sheet() {
                     self.session.selection.clear();
                 }
             }
@@ -2863,51 +2888,61 @@ impl Editor {
 
     // ---- lyric editing (SPEC §7) ---------------------------------------------
 
-    pub fn lyric_display(&self, id: &NoteId) -> String {
-        let Some(n) = self.project().track(&self.session.track).and_then(|t| t.note(id)) else { return String::new() };
-        if n.pronunciation.alphabet.is_some() {
-            return format!("{}/{}", n.lyric, verdant_domain::pronunciation_display(&n.pronunciation));
-        }
-        let py = &n.pronunciation.pinyin;
-        if !py.is_empty() && normalize_pinyin(py) != normalize_pinyin(&n.lyric) { format!("{}/{}", n.lyric, py) } else { n.lyric.clone() }
+    pub fn begin_lyric(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_note_text(LyricTarget::Words, id, window, cx);
     }
 
-    pub fn begin_lyric(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.interaction.lyric().is_some_and(|l| l.note_id == id) {
+    pub fn begin_phonemes(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_note_text(LyricTarget::Phonemes, id, window, cx);
+    }
+
+    fn begin_note_text(&mut self, target: LyricTarget, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.interaction.lyric().is_some_and(|l| l.note_id == id && l.target == target) {
             return;
         }
         self.end_lyric(true, None, window, cx);
         if self.interaction.lyric().is_some() {
             return;
         }
-        let text = self.lyric_display(&id);
-        if let Some(n) = self.project().track(&self.session.track).and_then(|t| t.note(&id)).cloned() {
-            self.session.viewport.reveal(&n);
-        }
+        let Some(note) = self.active_track().and_then(|t| t.note(&id)).cloned() else { return };
+        self.session.viewport.reveal(&note);
+        let track = self.session.track.clone();
         self.session.selection = [id.clone()].into();
-        self.interaction = ActiveInteraction::Lyric(LyricSession::new(self.session.track.clone(), id, &text));
+        self.interaction = ActiveInteraction::Lyric(match target {
+            LyricTarget::Words => LyricSession::new(track, id, &note.lyric),
+            LyricTarget::Phonemes => LyricSession::phonemes(track, id, &self.phoneme_text(&note)),
+        });
         window.focus(&self.focus_lyric, cx);
         cx.notify();
     }
 
-    /// Turn a lyric field text into one transaction (lyric + explicit pinyin).
+    /// Turn a lyric with its reading (`好/hao3`) into one transaction.
     pub fn commit_lyric_text(&mut self, id: &NoteId, text: &str, cx: &mut Context<Self>) -> bool {
         let track = self.session.track.clone();
-        self.commit_lyric_on_track(&track, id, text, cx)
+        self.commit_note_text(LyricTarget::Words, &track, id, text, cx).is_some()
     }
 
-    fn commit_lyric_on_track(&mut self, track: &TrackId, id: &NoteId, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(note) = self.project().track(track).and_then(|t| t.note(id)).cloned() else { return false };
-        let commands = match self.lyric_commands(track, &note, text) {
-            Ok(commands) => commands,
-            Err(reason) => { self.notice(reason); cx.notify(); return false; }
+    /// Commits what an inline box holds. Returns the note that took the end of it, from which Tab goes on.
+    fn commit_note_text(&mut self, target: LyricTarget, track: &TrackId, id: &NoteId, text: &str, cx: &mut Context<Self>) -> Option<NoteId> {
+        let note = self.project().track(track).and_then(|t| t.note(id)).cloned()?;
+        let planned = match target {
+            LyricTarget::Words => self.words_batch(track, &note, text),
+            LyricTarget::Phonemes => self.phoneme_commands(track, &note, text).map(|commands| (commands, id.clone(), Vec::new())),
         };
+        let (commands, last, left) = match planned {
+            Ok(planned) => planned,
+            Err(reason) => { self.notice(reason); cx.notify(); return None; }
+        };
+        let label = match target { LyricTarget::Words => "编辑歌词", LyricTarget::Phonemes => "编辑音素" };
         // A normalized no-op is also a successful confirmation. On failure,
         // callers retaining pending text must be able to retry it unchanged.
-        match self.persistence.commit(self.revision(), CommandBatch { label: "编辑歌词".into(), commands }) {
-            Ok(Some(_)) => { self.after_change(cx); true }
-            Ok(None) => true,
-            Err(e) => { self.notice(format!("未提交：{e}")); cx.notify(); false }
+        match self.persistence.commit(self.revision(), CommandBatch { label: label.into(), commands }) {
+            Ok(changed) => {
+                if changed.is_some() { self.after_change(cx); }
+                if !left.is_empty() { self.notice(format!("后面没有音符了，「{}」没有填入", left.join(" "))); cx.notify(); }
+                Some(last)
+            }
+            Err(e) => { self.notice(format!("未提交：{e}")); cx.notify(); None }
         }
     }
 
@@ -2925,7 +2960,7 @@ impl Editor {
             return true;
         }
         if let LyricOutcome::Commit(text) = lyric.clone().confirm() {
-            if !self.commit_lyric_on_track(&lyric.track, &lyric.note_id, &text, cx) {
+            if self.commit_note_text(lyric.target, &lyric.track, &lyric.note_id, &text, cx).is_none() {
                 self.interaction = ActiveInteraction::Lyric(lyric);
                 return false;
             }
@@ -2939,10 +2974,14 @@ impl Editor {
     /// moves on to the next/previous note (Tab / Shift-Tab).
     pub fn end_lyric(&mut self, confirm: bool, advance: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = self.interaction.take_lyric() else { return };
+        let mut last = l.note_id.clone();
         if confirm {
             let exists = self.project().track(&l.track).and_then(|t| t.note(&l.note_id)).is_some();
             let rejected = exists && (l.state.is_composing() || match l.clone().confirm() {
-                LyricOutcome::Commit(text) => !self.commit_lyric_on_track(&l.track, &l.note_id, &text, cx),
+                LyricOutcome::Commit(text) => match self.commit_note_text(l.target, &l.track, &l.note_id, &text, cx) {
+                    Some(note) => { last = note; false }
+                    None => true,
+                },
                 _ => false,
             });
             if rejected {
@@ -2956,26 +2995,16 @@ impl Editor {
         self.lyric_bounds = None;
         if let Some(forward) = advance {
             let p = self.store().snapshot();
-            self.session.selection = [l.note_id.clone()].into();
+            let from = if forward { last } else { l.note_id.clone() };
+            self.session.selection = [from.clone()].into();
             if let Some(next) = self.session.step_selection(&p, forward) {
-                if next != l.note_id {
-                    self.begin_lyric(next, window, cx);
+                if next != from {
+                    self.begin_note_text(l.target, next, window, cx);
                     return;
                 }
             }
         }
         window.focus(&self.focus_roll, cx);
-        cx.notify();
-    }
-
-    /// IME commit arrives through `replace_text_in_range` (see `lyric_view`).
-    #[allow(dead_code)]
-    pub fn lyric_ime_commit(&mut self, range: Option<std::ops::Range<usize>>, text: &str, cx: &mut Context<Self>) {
-        let Some(l) = self.interaction.lyric_mut() else { return };
-        let id = l.note_id.clone();
-        if let LyricOutcome::Commit(full) = l.on_ime_commit(range, text) {
-            self.commit_lyric_text(&id, &full, cx);
-        }
         cx.notify();
     }
 
@@ -3693,6 +3722,17 @@ impl Editor {
         }
     }
 
+    /// Puts away the uppermost of the panels and the lanes that lie over the page.
+    fn lower_sheet(&mut self) -> bool {
+        let raised = self.sheet_raised();
+        if self.drawer.take().is_none() && raised { self.lane_tray = false; }
+        raised
+    }
+
+    pub(crate) fn sheet_raised(&self) -> bool {
+        self.drawer.is_some() || (self.lane_tray && self.width_class == crate::ui_controls::WidthClass::Phone)
+    }
+
     #[cfg(target_os = "android")]
     pub fn handle_android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.interaction.menu().is_some() {
@@ -3711,7 +3751,7 @@ impl Editor {
             self.end_lyric(false, None, window, cx);
             return true;
         }
-        if self.drawer.take().is_some() {
+        if self.lower_sheet() {
             cx.notify();
             return true;
         }
@@ -3805,9 +3845,4 @@ fn recovery_text(report: &verdant_domain::RecoveryReport) -> Option<String> {
         if report.torn_tail_bytes > 0 { format!("；丢弃中断尾部 {} 字节", report.torn_tail_bytes) } else { String::new() },
         if report.completed_interrupted_save { "；已完成中断保存的恢复登记" } else { "" },
     ))
-}
-
-/// The platform UI face (see `theme::system_ui_font`).
-fn pick_ui_font(cx: &mut Context<Editor>) -> gpui::SharedString {
-    crate::theme::system_ui_font(&cx.text_system().all_font_names()).into()
 }

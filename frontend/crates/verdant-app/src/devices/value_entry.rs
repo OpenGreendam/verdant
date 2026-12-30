@@ -54,14 +54,9 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
         cx,
         move |frame, window, cx| {
             cx.new(|cx| {
-                let th = owner
-                    .upgrade()
-                    .map(|ed| ed.read(cx).theme)
-                    .unwrap_or_else(|| Theme::for_appearance(window.appearance()));
                 let text = Field::with_options(
                     &desc.name,
                     &format!("{}", desc.value),
-                    th,
                     TextOptions {
                         auto_focus: true,
                         select_all: true,
@@ -114,10 +109,10 @@ struct ValueEntry {
 
 impl ValueEntry {
     fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.text.read(cx).is_composing() {
+        if self.text.read(cx).is_composing(cx) {
             return;
         }
-        let value = match parse_value(self.text.read(cx).value(), &self.desc) {
+        let value = match parse_value(&self.text.read(cx).value(cx), &self.desc) {
             Ok(value) => value,
             Err(error) => {
                 self.error = error;
@@ -188,11 +183,11 @@ impl ValueEntry {
                     .flex()
                     .justify_end()
                     .gap(px(8.0))
-                    .child(crate::ui::adw::button("value-cancel", "取消").on_click(cx.listener(|view, _, window, cx| {
-                        view.text.update(cx, |field, cx| field.request_cancel(window, cx));
+                    .child(crate::ui::adw::button("value-cancel", "取消").on_click(cx.listener(|view, _, _, cx| {
+                        view.text.update(cx, |field, cx| field.request_cancel(cx));
                     })))
-                    .child(crate::ui::adw::button("value-apply", "应用").suggested().on_click(cx.listener(|view, _, window, cx| {
-                        view.text.update(cx, |field, cx| field.request_submit(window, cx));
+                    .child(crate::ui::adw::button("value-apply", "应用").suggested().on_click(cx.listener(|view, _, _, cx| {
+                        view.text.update(cx, |field, cx| field.request_submit(cx));
                     }))),
             )
             .into_any_element()
@@ -219,13 +214,13 @@ impl Render for ValueEntry {
                 ..OverlayProps::default()
             },
             std::rc::Rc::new(move |_, _, _, cx| entity.update(cx, |view, cx| view.render_body(cx))),
-            std::rc::Rc::new(move |choice, window, cx| {
+            std::rc::Rc::new(move |choice, _, cx| {
                 response.update(cx, |view, cx| {
                     view.text.update(cx, |field, cx| {
                         if choice == 0 {
-                            field.request_cancel(window, cx);
+                            field.request_cancel(cx);
                         } else {
-                            field.request_submit(window, cx);
+                            field.request_submit(cx);
                         }
                     });
                 });

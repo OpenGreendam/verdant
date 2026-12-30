@@ -245,7 +245,6 @@ struct PointState {
     props: GraphPointProps,
     control: PointControl,
     detached: bool,
-    double_click: bool,
     last_preview: Option<(f64, f64)>,
     hitbox: Option<gpui::HitboxId>,
     capture: Option<crate::host_pointer::OwnedPointerCapture>,
@@ -259,7 +258,6 @@ impl PointState {
             props,
             control,
             detached: false,
-            double_click: false,
             last_preview: None,
             hitbox: None,
             capture: None,
@@ -420,8 +418,7 @@ impl MoveGestureBinding for GraphPointBinding {
         if state.detached || state.props.disabled {
             return;
         }
-        let reset = sample.modifiers.alt || state.double_click;
-        state.double_click = false;
+        let reset = sample.modifiers.alt || sample.double;
         if !reset {
             state.last_preview = None;
             let generation = state.contact.begin(sample.input);
@@ -480,7 +477,7 @@ impl GraphPointBinding {
         let dy = sample.total_delta.y;
         if !dx.is_finite() || !dy.is_finite()
             || (sample.input == MoveGestureInput::Mouse
-                && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx)))
+                && !state.capture.as_ref().is_some_and(|c| if terminal { c.ends_here(window, cx) } else { c.is_current(window, cx) }))
         {
             state.cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
             return;
@@ -754,17 +751,13 @@ impl Render for GraphPointEntity {
             .child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds: Bounds<Pixels>, hitbox, window, _cx| {
+                    move |_: Bounds<Pixels>, hitbox, window, _cx| {
                         state.borrow_mut().hitbox = Some(hitbox.id);
-                        lease.install(bounds, &hitbox, window);
                         let st_down = state.clone();
                         let hit_down = hitbox.clone();
                         window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {
                             if !hit_down.is_hovered(window) {
                                 return;
-                            }
-                            if phase.capture() && ev.button == MouseButton::Left {
-                                st_down.borrow_mut().double_click = ev.click_count >= 2;
                             }
                             if phase.bubble() && ev.button == MouseButton::Right {
                                 let st = st_down.borrow();
@@ -781,6 +774,7 @@ impl Render for GraphPointEntity {
                 .top_0()
                 .left_0(),
             )
+            .child(lease.region(proj.disabled))
     }
 }
 

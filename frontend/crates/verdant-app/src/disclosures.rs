@@ -71,7 +71,7 @@ fn section(title: Key, entries: &[(Key, Key)], locale: Locale, th: Theme) -> gpu
     for &(name, note) in entries {
         d = d.child(
             div().flex_none().flex().flex_col().gap(px(2.0))
-                .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(locale.text(name)))
+                .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(th.text).child(locale.text(name)))
                 .child(body(locale.text(note), th)),
         );
     }
@@ -80,7 +80,7 @@ fn section(title: Key, entries: &[(Key, Key)], locale: Locale, th: Theme) -> gpu
 
 fn license_block(title: &'static str, text: &'static str, th: Theme) -> gpui::Div {
     div().flex_none().flex().flex_col().gap(px(4.0))
-        .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(title))
+        .child(div().flex_none().text_xs().font_weight(FontWeight::MEDIUM).text_color(th.text).child(title))
         .child(
             crate::ui::adw::well(title).w_full().child(div().p(px(8.0))
                 .text_xs().text_color(th.text_secondary).font_family("monospace")

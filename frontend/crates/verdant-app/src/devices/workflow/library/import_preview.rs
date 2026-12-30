@@ -42,7 +42,7 @@ pub(super) fn open(editor: WeakEntity<Editor>, library: WeakEntity<Library>, ite
 
 struct Preview { frame: InnerFrame, library: WeakEntity<Library>, items: Vec<Imported>, th: Theme }
 impl Preview {
-    fn body(&mut self, overlay: &crate::ui::overlay::OverlayHandle, authority: &crate::ui::UiAuthority, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn body(&mut self, overlay: &crate::ui::overlay::OverlayHandle, authority: &crate::ui::UiAuthority) -> gpui::AnyElement {
         let th = self.th;
         let mut rows = crate::ui::scroll::viewport("preset-import-report", "预设参数映射报告", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0()
             .flex().flex_col().gap(px(12.));
@@ -87,7 +87,7 @@ impl Preview {
                 .on_click(move |_, window, cx| accept.choose(1, &accept_auth, window, cx)));
         }
         div().size_full().px(px(12.)).pt(px(3.)).pb(px(12.)).text_color(th.text)
-            .font(crate::theme::window_font(cx))
+            .font(crate::theme::window_font())
             .flex().flex_col().gap(px(12.))
             .child(div().text_sm().text_color(th.text_secondary)
                 .child("仅转换已验证的字段。未映射参数在载入时使用 Verdant 默认值，声音可能不同。导入后保存在预设库，选择“载入”才会修改当前插件。"))
@@ -114,7 +114,7 @@ impl Render for Preview {
                 ..Default::default()
             },
             std::rc::Rc::new(move |handle, _, _, cx| {
-                entity.update(cx, |view, cx| view.body(handle, &body_auth, cx))
+                entity.update(cx, |view, _| view.body(handle, &body_auth))
             }),
             std::rc::Rc::new(move |index, window, cx| {
                 let _ = entity_resp.update(cx, |view, cx| {

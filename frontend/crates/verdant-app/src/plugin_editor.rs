@@ -4,6 +4,7 @@
 //! The editor is an inner window of the workspace. The child host remains responsible for audio; this view shares the same
 //! parameter transaction, history and state cache as the docked device chain.
 
+use crate::ui::adw::Edged as _;
 use gpui::{AppContext, Context, FocusHandle, FontWeight, IntoElement,
     KeyDownEvent, Render, Role, WeakEntity, Window,
     div, prelude::*, px};
@@ -351,10 +352,10 @@ impl Render for NativePluginWindow {
                 .flat().compact().authority(crate::ui::UiAuthority::for_editor(ed)),
                 toolbar_command(editor_entity.downgrade(), native_entity.downgrade(), action));
             let key_editor = editor_entity.clone();
-            let root = div().id("builtin-native-editor").role(Role::Group)
+            let root = crate::ui::adw::pane("builtin-native-editor").role(Role::Group)
                 .aria_label(format!("{name} 原生编辑器")).size_full().relative()
-                .bg(th.surface).rounded(px(crate::window_chrome::CORNER_RADIUS)).text_color(th.text).font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
-                .flex().flex_col().track_focus(&focus)
+                .corners(gpui::Corners::all(px(crate::window_chrome::CORNER_RADIUS))).font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
+                .stack(0.).track_focus(&focus)
                 .on_key_up(move |event: &gpui::KeyUpEvent, window, cx| {
                     if instrument_window { crate::ui::performance_key::route_key(&keyboard_up,&event.keystroke.key,false,window,cx); }
                 })
@@ -383,12 +384,16 @@ impl Render for NativePluginWindow {
                 })
                 // AdwHeaderBar: start buttons, a centered two-line title, end
                 // buttons and a round close button.
-                .child(div().flex_none().h(px(crate::windows::HEADER)).px(px(9.)).flex().items_center().gap(px(6.))
-                    .rounded_t(px(crate::window_chrome::CORNER_RADIUS)).bg(th.headerbar).border_b_1().border_color(th.shade)
+                .child(crate::ui::adw::header("native-header", false).w_full().h(px(crate::windows::HEADER)).inset(0., 9., 0., 9.).line(6.)
+                    .corners(gpui::Corners {
+                        top_left: px(crate::window_chrome::CORNER_RADIUS),
+                        top_right: px(crate::window_chrome::CORNER_RADIUS),
+                        ..Default::default()
+                    })
                     .when(is_insert, |header| header
                         .child(button("native-bypass", if bypassed { "启用" } else { "旁通" }, ToolbarAction::Bypass { slot, expected_key, busy }).selected(bypassed)))
                     .child(self.frame.drag_handle(div()).h_full().flex_1().min_w_0().flex().flex_col().items_center().justify_center()
-                        .child(div().max_w_full().truncate().text_size(px(14.)).font_weight(FontWeight::BOLD).child(name.clone()))
+                        .child(div().max_w_full().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).child(name.clone()))
                         .child(div().max_w_full().truncate().text_size(px(12.)).text_color(th.text_secondary).child(bus)))
                     .when(instrument_window, |header| header.child(button("native-keyboard", if keyboard_open { "收起键盘" } else { "演奏键盘" }, ToolbarAction::Keyboard).selected(keyboard_open)))
                     .child(button("native-tools", "工具", ToolbarAction::Tools).selected(tools_open))
@@ -409,7 +414,7 @@ impl Render for NativePluginWindow {
                 .child(crate::devices::modulation_source_bar(ed, &editor, target, slot, if generic { None } else { modulation_key }))
                 .child(crate::ui::scroll::viewport("native-plugin-scroll", "插件编辑器", "both").flex_1().min_h_0()
                     .p(gpui::rems(12./16.)).child(body))
-                .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).border_t_1().border_color(th.shade)
+                .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).edge("keyboard-line", crate::ui::adw::Edge::Top)
                     .child(performance_keyboard(&native_entity,&keyboard_scope,crate::ui::UiAuthority::for_editor(ed).with_scope(self.binding.identity()),th))))
                 .child(div().flex_none().px(px(16.)).py(px(6.)).text_size(px(12.)).text_color(th.text_secondary)
                     .child(if busy { "正在提交参数…" } else if bypassed { "效果器已旁通" } else { "拖动调节 · Shift 微调 · 点击数值精确输入 · Alt 点击复位" }));
@@ -483,39 +488,37 @@ mod tests {
             .center()
     }
 
-    fn hold_knob(editor: &Entity<Editor>, window: &mut Window, cx: &mut gpui::App) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<gpui::Pixels>) {
-        let start = gain_knob_center(window, cx);
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: start, button: MouseButton::Left, ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-            position: start + point(px(0.0), px(-36.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-        }), cx);
-        let contact = editor.read(cx).active_control_contact().expect("knob contact active");
+    fn hold_knob(editor: &Entity<Editor>, window: WindowHandle<Editor>, cx: &mut TestAppContext) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<gpui::Pixels>) {
+        let start = cx.update_window(window.into(), |_, window, cx| gain_knob_center(window, cx)).unwrap();
+        crate::native_test_support::press(window, start, cx);
+        crate::native_test_support::drag_to(window, start + point(px(0.0), px(-36.0)), false, cx);
+        let contact = editor.read_with(cx, |editor, _| editor.active_control_contact()).expect("knob contact active");
         assert!(contact.is_active());
         (contact, start)
     }
 
-    fn release_knob(start: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
-        window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-            position: start + point(px(0.0), px(-36.0)), button: MouseButton::Left, ..Default::default()
-        }), cx);
+    fn release_knob(start: gpui::Point<gpui::Pixels>, window: WindowHandle<Editor>, cx: &mut TestAppContext) {
+        crate::native_test_support::release(window, start + point(px(0.0), px(-36.0)), false, cx);
+    }
+
+    fn revision(editor: &Entity<Editor>, cx: &TestAppContext) -> u64 {
+        editor.read_with(cx, |editor, _| editor.revision().get())
     }
 
     #[gpui::test]
     fn toolbar_close_cancels_a_held_knob_before_detach_and_late_up(cx: &mut TestAppContext) {
         let (main, editor, windows) = native_windows(cx, 1);
         let native = windows[0].clone();
+        let (contact, start) = hold_knob(&editor, main, cx);
         cx.update_window(main.into(), |_, window, cx| {
-            let (contact, start) = hold_knob(&editor, window, cx);
             let view = native.clone();
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Close)(None, window, cx);
             assert!(!contact.is_active());
             assert!(!editor.read(cx).has_control_contact());
             assert_eq!(editor.read(cx).revision().get(), 0);
-            release_knob(start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 0);
         }).unwrap();
+        release_knob(start, main, cx);
+        assert_eq!(revision(&editor, cx), 0);
         crate::native_test_support::frames(main, cx);
         main.update(cx, |ed, _, _| assert_eq!(ed.revision().get(), 0)).unwrap();
     }
@@ -538,8 +541,8 @@ mod tests {
             }).unwrap();
             cx.run_until_parked();
             native.read_with(cx, |view, _| assert!(view.held_notes.contains(&60)));
+            let (contact, start) = hold_knob(&editor, main, cx);
             cx.update_window(main.into(), |_, window, cx| {
-                let (contact, start) = hold_knob(&editor, window, cx);
                 let view = native.clone();
                 if matches!(action, ToolbarAction::Keyboard) {
                     assert!(view.read(cx).held_notes.contains(&60), "a performance note is still held before hiding its keyboard");
@@ -568,8 +571,10 @@ mod tests {
                 }
                 assert!(!contact.is_active());
                 assert!(!editor.read(cx).has_control_contact());
-                release_knob(start, window, cx);
-                assert_eq!(editor.read(cx).revision().get(), 0, "layout commands cannot commit a held preview");
+            }).unwrap();
+            release_knob(start, main, cx);
+            assert_eq!(revision(&editor, cx), 0, "layout commands cannot commit a held preview");
+            cx.update_window(main.into(), |_, window, cx| {
                 for key in if matches!(action, ToolbarAction::Keyboard) { &["a", "s"][..] } else { &["a"][..] } {
                     window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
                         keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -581,19 +586,17 @@ mod tests {
         native.read_with(cx, |view, _| {
             assert!(view.held_notes.is_empty(), "queued note work cannot restart the hidden keyboard");
         });
-        cx.update_window(main.into(), |_, window, cx| {
-            let (_contact, start) = hold_knob(&editor, window, cx);
-            release_knob(start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 1, "a fresh lease remains usable after both layout changes");
-        }).unwrap();
+        let (_contact, start) = hold_knob(&editor, main, cx);
+        release_knob(start, main, cx);
+        assert_eq!(revision(&editor, cx), 1, "a fresh lease remains usable after both layout changes");
     }
 
     #[gpui::test]
     fn toolbar_activation_cancels_the_drag_and_preserves_a_replacement(cx: &mut TestAppContext) {
         let (main, editor, windows) = native_windows(cx, 1);
         let native = windows[0].clone();
-        let (replacement_contact, new_start) = cx.update_window(main.into(), |_, window, cx| {
-            let (contact, old_start) = hold_knob(&editor, window, cx);
+        let (contact, old_start) = hold_knob(&editor, main, cx);
+        cx.update_window(main.into(), |_, window, cx| {
             let target = native.read(cx).target.clone();
             let track = target.track_id().unwrap();
             let key = crate::instrument::instrument_key_for_generation(track, verdant_plugins::builtin_dsp::SYNTH_ID, editor.read(cx).document_generation);
@@ -601,18 +604,16 @@ mod tests {
                 slot: crate::instrument::INSTRUMENT_SLOT, key: Some(key),
             })(None, window, cx);
             assert!(!contact.is_active());
-            release_knob(old_start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 0);
-            hold_knob(&editor, window, cx)
         }).unwrap();
+        release_knob(old_start, main, cx);
+        assert_eq!(revision(&editor, cx), 0);
+        let (replacement_contact, new_start) = hold_knob(&editor, main, cx);
         crate::native_test_support::frames(main, cx);
-        cx.update_window(main.into(), |_, window, cx| {
-            assert!(replacement_contact.is_active());
-            assert!(editor.read(cx).has_control_contact());
-            release_knob(new_start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 1, "only the replacement drag commits");
-            assert!(!editor.read(cx).has_control_contact());
-        }).unwrap();
+        assert!(replacement_contact.is_active());
+        assert!(editor.read_with(cx, |editor, _| editor.has_control_contact()));
+        release_knob(new_start, main, cx);
+        assert_eq!(revision(&editor, cx), 1, "only the replacement drag commits");
+        assert!(!editor.read_with(cx, |editor, _| editor.has_control_contact()));
     }
 
     #[gpui::test]

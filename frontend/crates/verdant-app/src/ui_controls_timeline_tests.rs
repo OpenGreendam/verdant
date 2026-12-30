@@ -1,5 +1,6 @@
 //! Native regressions for both production timeline scrollbars.
 use super::*;
+use crate::native_test_support::{drag_to, press, release};
 use gpui::{AppContext, Bounds, Point, Render, Subscription, TestAppContext, WindowHandle, point, size};
 
 const INITIAL: f64 = 960.0;
@@ -15,8 +16,8 @@ struct Harness {
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrange = self.arrange;
-        let bar = self.editor.update(cx, |ed, cx| {
-            horizontal_timeline_bar(cx.entity(), arrange, ed.theme, cx).into_any_element()
+        let bar = self.editor.update(cx, |_, cx| {
+            horizontal_timeline_bar(cx.entity(), arrange, cx).into_any_element()
         });
         div().size_full()
             .child(div().w(px(420.0)).h(px(16.0)).child(bar))
@@ -111,23 +112,8 @@ impl Geometry {
     }
 }
 
-fn down(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-        position, button: MouseButton::Left, ..Default::default()
-    }), cx);
-}
-
-fn motion(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-        position, pressed_button: Some(MouseButton::Left), ..Default::default()
-    }), cx);
-}
-
-fn up(position: Point<Pixels>, fine: bool, window: &mut Window, cx: &mut App) {
-    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-        position, button: MouseButton::Left,
-        modifiers: gpui::Modifiers { shift: fine, ..Default::default() }, ..Default::default()
-    }), cx);
+fn phase(window: WindowHandle<Harness>, arrange: bool, cx: &mut TestAppContext) -> &'static str {
+    window.update(cx, |_, window, cx| snap(window, arrange, cx).phase).unwrap()
 }
 
 fn settled(host: &Harness, expected: f64, revision: u64, window: &Window, cx: &App) {
@@ -147,13 +133,16 @@ fn timeline_scrollbars_native_press_policy_selects_the_drag_origin(cx: &mut Test
     for arrange in [true, false] {
         for policy in ["jump", "drag"] {
             let window = open(arrange, cx);
-            let expected = window.update(cx, |host, window, cx| {
+            let (geometry, start) = window.update(cx, |_, window, cx| {
                 crate::ui::scalar::test_scalar_set_track_press(window, key_for(arrange), policy, cx);
                 let geometry = Geometry::new(snap(window, arrange, cx), VISIBLE);
                 let start = geometry.slot_point();
-                let end = start + point(px(19.0), px(0.0));
-                let origin = if policy == "jump" { geometry.centered(start) } else { INITIAL };
-                down(start, window, cx);
+                (geometry, start)
+            }).unwrap();
+            let end = start + point(px(19.0), px(0.0));
+            let origin = if policy == "jump" { geometry.centered(start) } else { INITIAL };
+            press(window, start, cx);
+            window.update(cx, |host, window, cx| {
                 let s = snap(window, arrange, cx);
                 assert_eq!(s.phase, if policy == "jump" { "dragging" } else { "armed" });
                 near(s.drag_origin, origin);
@@ -161,11 +150,9 @@ fn timeline_scrollbars_native_press_policy_selects_the_drag_origin(cx: &mut Test
                 near(s.value, origin);
                 near(viewport(host.editor.read(cx), arrange), origin);
                 assert!(window.captured_hitbox().is_some());
-                let expected = origin + geometry.delta(start, end);
-                up(end, false, window, cx);
-                assert!(window.captured_hitbox().is_none());
-                expected
             }).unwrap();
+            let expected = origin + geometry.delta(start, end);
+            release(window, end, false, cx);
             window.update(cx, |host, _, cx| {
                 near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
@@ -180,22 +167,21 @@ fn timeline_scrollbars_sample_terminal_shift_after_preview_repaint(cx: &mut Test
     for arrange in [true, false] {
         for slot in [false, true] {
             let window = open(arrange, cx);
-            let (geometry, start, origin) = window.update(cx, |host, window, cx| {
+            let (geometry, start, origin) = window.update(cx, |_, window, cx| {
                 let geometry = Geometry::new(snap(window, arrange, cx), VISIBLE);
                 let start = if slot { geometry.slot_point() } else { geometry.thumb_point() };
                 let origin = if slot { geometry.centered(start) } else { INITIAL };
-                down(start, window, cx);
-                if slot {
-                    motion(start + point(px(11.0), px(0.0)), window, cx);
-                    assert_eq!(snap(window, arrange, cx).phase, "dragging");
-                } else {
-                    motion(start + point(px(2.0), px(2.0)), window, cx);
-                    assert_eq!(snap(window, arrange, cx).phase, "armed",
-                        "diagonal movement below three pixels remains armed");
-                    near(viewport(host.editor.read(cx), arrange), INITIAL);
-                }
                 (geometry, start, origin)
             }).unwrap();
+            press(window, start, cx);
+            if slot {
+                drag_to(window, start + point(px(11.0), px(0.0)), false, cx);
+                assert_eq!(phase(window, arrange, cx), "dragging");
+            } else {
+                drag_to(window, start + point(px(2.0), px(2.0)), false, cx);
+                assert_eq!(phase(window, arrange, cx), "armed", "diagonal movement below three pixels remains armed");
+                window.update(cx, |host, _, cx| near(viewport(host.editor.read(cx), arrange), INITIAL)).unwrap();
+            }
             crate::native_test_support::frames(window, cx);
             let end = start + point(px(29.0), px(0.0));
             let expected = origin + geometry.delta(start, end) * 0.1;
@@ -204,18 +190,15 @@ fn timeline_scrollbars_sample_terminal_shift_after_preview_repaint(cx: &mut Test
                 near(s.drag_origin, origin);
                 near(s.initial_value, INITIAL);
                 assert!(window.captured_hitbox().is_some());
-                up(end, true, window, cx);
-                assert!(window.captured_hitbox().is_none());
             }).unwrap();
+            release(window, end, true, cx);
             window.update(cx, |host, _, cx| {
                 near(viewport(host.editor.read(cx), arrange), expected);
             }).unwrap();
             crate::native_test_support::frames(window, cx);
-            window.update(cx, |host, window, cx| {
-                settled(host, expected, 0, window, cx);
-                up(start + point(px(43.0), px(0.0)), false, window, cx);
-                settled(host, expected, 0, window, cx);
-            }).unwrap();
+            window.update(cx, |host, window, cx| settled(host, expected, 0, window, cx)).unwrap();
+            release(window, start + point(px(43.0), px(0.0)), false, cx);
+            window.update(cx, |host, window, cx| settled(host, expected, 0, window, cx)).unwrap();
         }
     }
 }
@@ -226,12 +209,11 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
         for retirement in ["disabled", "revision", "generation"] {
             let window = open(arrange, cx);
             let start = window.update(cx, |_, window, cx| {
-                let start = Geometry::new(snap(window, arrange, cx), VISIBLE).slot_point();
-                down(start, window, cx);
-                motion(start + point(px(13.0), px(0.0)), window, cx);
-                assert_eq!(snap(window, arrange, cx).phase, "dragging");
-                start
+                Geometry::new(snap(window, arrange, cx), VISIBLE).slot_point()
             }).unwrap();
+            press(window, start, cx);
+            drag_to(window, start + point(px(13.0), px(0.0)), false, cx);
+            assert_eq!(phase(window, arrange, cx), "dragging");
             crate::native_test_support::frames(window, cx);
             let expected = if retirement == "disabled" { INITIAL } else { 1700.0 };
             let revision = if retirement == "revision" { 1 } else { 0 };
@@ -253,15 +235,15 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
                         cx.notify();
                     });
                 }
-                up(start + point(px(31.0), px(0.0)), false, window, cx);
-                near(viewport(host.editor.read(cx), arrange), expected);
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                    position: start + point(px(31.0), px(0.0)), button: MouseButton::Left, ..Default::default()
+                }), cx);
             }).unwrap();
+            window.update(cx, |host, _, cx| near(viewport(host.editor.read(cx), arrange), expected)).unwrap();
             crate::native_test_support::frames(window, cx);
-            window.update(cx, |host, window, cx| {
-                settled(host, expected, revision, window, cx);
-                up(start + point(px(47.0), px(0.0)), false, window, cx);
-                settled(host, expected, revision, window, cx);
-            }).unwrap();
+            window.update(cx, |host, window, cx| settled(host, expected, revision, window, cx)).unwrap();
+            release(window, start + point(px(47.0), px(0.0)), false, cx);
+            window.update(cx, |host, window, cx| settled(host, expected, revision, window, cx)).unwrap();
         }
     }
 }
@@ -270,9 +252,11 @@ fn timeline_scrollbars_cancel_disabled_and_reject_retired_authority(cx: &mut Tes
 fn timeline_preview_rolls_back_on_detach_or_escape_before_same_update_up(cx: &mut TestAppContext) {
     for detach in [false, true] {
         let window = open(true, cx);
-        let start = window.update(cx, |host, window, cx| {
-            let start = Geometry::new(snap(window, true, cx), VISIBLE).slot_point();
-            down(start, window, cx);
+        let start = window.update(cx, |_, window, cx| {
+            Geometry::new(snap(window, true, cx), VISIBLE).slot_point()
+        }).unwrap();
+        press(window, start, cx);
+        window.update(cx, |host, window, cx| {
             assert_ne!(viewport(host.editor.read(cx), true), INITIAL);
             assert!(window.captured_hitbox().is_some());
             if detach {
@@ -280,10 +264,11 @@ fn timeline_preview_rolls_back_on_detach_or_escape_before_same_update_up(cx: &mu
                 cx.notify();
             } else {
                 host.editor.update(cx, |ed, cx| ed.run_command(AppCommand::Escape, window, cx));
-                up(start, false, window, cx);
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
+                    position: start, button: MouseButton::Left, ..Default::default()
+                }), cx);
                 assert!(window.captured_hitbox().is_none());
             }
-            start
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
@@ -292,8 +277,8 @@ fn timeline_preview_rolls_back_on_detach_or_escape_before_same_update_up(cx: &mu
             near(viewport(ed, false), OTHER);
             assert!(!ed.has_proto_pointer_contact());
             assert!(window.captured_hitbox().is_none());
-            up(start + point(px(39.0), px(0.0)), false, window, cx);
         }).unwrap();
+        release(window, start + point(px(39.0), px(0.0)), false, cx);
         window.update(cx, |host, _, cx| {
             let ed = host.editor.read(cx);
             near(viewport(ed, true), INITIAL);
@@ -334,14 +319,15 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
             let s = snap(window, arrange, cx);
             let geometry = Geometry::new(s, visible);
             let accepted = geometry.accepted;
-            let start = geometry.slot_point();
-            down(start, window, cx);
-            motion(start + point(px(22.0), px(0.0)), window, cx);
+            (accepted, geometry.slot_point())
+        }).unwrap();
+        press(window, start, cx);
+        drag_to(window, start + point(px(22.0), px(0.0)), false, cx);
+        cx.update_window(window.into(), |_, window, cx| {
             let s = snap(window, arrange, cx);
             assert_eq!(s.phase, "dragging");
             assert_ne!(s.drag_origin, accepted);
             near(s.initial_value, accepted);
-            (accepted, start)
         }).unwrap();
         crate::native_test_support::frames(window, cx);
         let contact = window.update(cx, |editor, _, _| {
@@ -367,8 +353,8 @@ fn native_editor_escape_cancels_timeline_scrollbars_before_late_release(cx: &mut
             } else {
                 assert!(window.captured_hitbox().is_none());
             }
-            up(start + point(px(39.0), px(0.0)), false, window, cx);
         }).unwrap();
+        release(window, start + point(px(39.0), px(0.0)), false, cx);
         crate::native_test_support::frames(window, cx);
         window.update(cx, |editor, _, _| {
             near(viewport(editor, arrange), accepted);

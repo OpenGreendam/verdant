@@ -1,6 +1,7 @@
 //! Cached, measured insert audio. Refresh/FFT work belongs to the host polling
 //! task; rendering only takes a nonblocking snapshot of its bounded cache.
 
+use crate::ui::adw::Edged as _;
 use super::*;
 
 fn dbfs(value: f32) -> f64 { 20.0 * f64::from(value.abs()).max(1e-6).log10() }
@@ -110,7 +111,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         polyline(window, plot.o, points, 2., th.accent);
         texts.push(("内部增益 · 最近处理块".into(), p(10., 5., plot.o), 10., th.text_secondary));
     });
-    div().flex().flex_col().gap(gpui::rems(8./16.)).pb(gpui::rems(10./16.)).border_b_1().border_color(th.shade)
+    div().flex().flex_col().gap(gpui::rems(8./16.)).pb(gpui::rems(10./16.)).edge("signal-line", crate::ui::adw::Edge::Bottom)
         .child(header)
         .when(has_reference, |d| d.child(div().text_xs().text_color(band_color(2)).child(format!("参考输出 · {}", reference_name.unwrap_or_default()))))
         .child(graph(editor.clone(), Target { track: owner.clone(), slot, key }, Vec::new(), "signal-analyzer",
@@ -227,7 +228,7 @@ pub(super) fn compact(ed: &Editor, owner: &DeviceTarget, slot: usize, key: Inser
     let stale = s.captured_at.elapsed() > Duration::from_secs(1);
     let label = |name: &str, peaks: [f32; 2], color| div().flex().items_center().gap(gpui::rems(6./16.))
         .child(div().text_xs().text_color(th.text_secondary).child(name.to_string()))
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(color)
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(color)
             .child(format!("{} / {} dBFS", meter_number(dbfs(peaks[0])), meter_number(dbfs(peaks[1])))));
     let mut row = div().flex().flex_wrap().items_center().gap(gpui::rems(16./16.)).min_h(gpui::rems(26./16.))
         .child(label("IN L/R", s.input_peak, th.text_secondary))

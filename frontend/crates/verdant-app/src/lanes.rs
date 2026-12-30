@@ -11,6 +11,7 @@
 //! DYN/BRE/BRI/CLE/GEN/OPE/GWL headers affect the selected note regions. The
 //! switch bypasses values without deleting point geometry; interpolation and
 //! point deletion each commit one undo step. Tension is not an engine control.
+use crate::ui::adw::Edged as _;
 use gpui::{App, Bounds, Context, CursorStyle, Entity, Hitbox, HitboxBehavior, IntoElement, Pixels, BorderStyle, Window, canvas, fill, prelude::*, px,quad};
 #[cfg(test)]
 use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, TouchPhase};
@@ -79,7 +80,7 @@ fn panel_note(ed: &Editor) -> Option<&verdant_domain::Note> {
 pub fn phoneme_panel(ed: &Editor, editor: Entity<Editor>, cx: &App) -> impl IntoElement {
     let th = ed.theme;
     let mut panel = gpui::div().id("phoneme-timing-panel").flex().flex_col().gap(px(4.0))
-        .mt(px(8.0)).pt(px(8.0)).border_t_1().border_color(th.shade)
+        .mt(px(8.0)).pt(px(8.0)).edge("phoneme-line", crate::ui::adw::Edge::Top)
         .child(gpui::div().text_sm().child("音素边界"))
         .child(gpui::div().h(px(54.0)).w_full().child(phoneme_strip(editor.clone())));
     let Some(note) = panel_note(ed) else {
@@ -355,7 +356,7 @@ fn region_controls(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usiz
         .selected(active);
     let toggle_editor = editor.clone();
     let delete_editor = editor.clone();
-    gpui::div().h(px(34.0)).px(px(8.0)).flex_none().flex().items_center().gap(px(4.0)).bg(th.surface).border_b_1().border_color(th.shade)
+    crate::ui::adw::bar("lane-region", false).h(px(34.0)).w_full().inset(0., 8., 0., 8.).line(4.)
         .child(gpui::div().text_xs().text_color(th.text_secondary).child("所选音符区域："))
         .child(button("enable", if enabled { "已启用" } else { "已旁路" }, enabled).on_click(move |_, window, cx| {
             toggle_editor.update(cx, |ed, cx| {

@@ -66,6 +66,10 @@ impl Editor {
         }
     }
 
+    pub(crate) fn resolved_note(&self, note: &Note) -> Note {
+        self.with_resolved_note(note, Note::clone)
+    }
+
     pub fn resolved_note_support(&self, note: &Note) -> Option<Result<NoteSupport, Diagnostic>> {
         let caps = self.scheduler.capabilities.as_ref()?;
         Some(self.with_resolved_note(note, |note| note_support(note, caps)))

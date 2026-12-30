@@ -9,14 +9,17 @@ pub mod input_boundary;
 mod key;
 pub mod lens;
 mod list_support;
+pub mod media;
 mod number_format;
 /// Every constant of the model, also those that this executor does not need.
 #[allow(dead_code)]
 mod optics;
 pub mod owned_tasks;
+pub mod positioning;
 mod preferences;
 mod press;
 pub mod roving;
+pub mod scroll;
 mod source;
 pub mod svg;
 pub mod text_control;
@@ -25,12 +28,14 @@ mod transition;
 pub mod view_axis;
 pub mod view_epoch;
 pub mod view_geometry;
+pub mod view_motion;
 pub use action_values::{queue_value, ValueCompletion, ValueOutcome, ValueReceipt, ValueReply};
 pub use focus::FocusEvents;
 pub use key::portable_key;
 pub use list_support::{
-    list_append, list_concat, list_contains, list_copy, list_retain, list_take, list_unique,
-    list_without, list_without_all,
+    list_ancestors, list_append, list_children, list_concat, list_contains, list_copy,
+    list_index_of, list_preorder, list_retain, list_take, list_unique, list_without,
+    list_without_all,
 };
 pub use number_format::format_number;
 pub use preferences::{reduced_motion, ColorScheme};

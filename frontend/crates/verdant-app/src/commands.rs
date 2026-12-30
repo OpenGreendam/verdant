@@ -5,6 +5,7 @@
 //! `WorkflowShortcut`, `FileCommand`, `CommandId`, and `SuiteAction` with one
 //! compile-time-exhaustive `AppCommand` GPUI action.
 
+use crate::ui::adw::Edged as _;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -121,6 +122,7 @@ pub enum AppCommand {
     BatchLyrics(bool),
     ShiftLyrics(bool),
     ContinueSyllable,
+    ConvertPhonemes,
     VibratoShape,
     ToggleVibrato,
     SetVowel(&'static str),
@@ -1491,13 +1493,9 @@ impl Render for HistoryPanel {
         )
         .scroll_engine(Engine::Uniform(self.scroll.clone()));
 
-        div()
-            .id("undo-history")
+        crate::ui::adw::pane("undo-history")
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(th.surface)
-            .text_color(th.text)
+            .stack(0.)
             .font_family(font)
             .child(
                 div()
@@ -1509,8 +1507,7 @@ impl Render for HistoryPanel {
             .child(
                 div()
                     .p(px(12.0))
-                    .border_t_1()
-                    .border_color(th.shade)
+                    .edge("history-line", crate::ui::adw::Edge::Top)
                     .text_xs()
                     .text_color(th.text_secondary)
                     .child("上下键选择，Home/End 到两端，Enter 或空格跳转。点击状态立即跳转；新编辑会清除后续历史。"),

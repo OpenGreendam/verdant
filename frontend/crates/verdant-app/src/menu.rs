@@ -4,12 +4,13 @@
 //! The pinned Linux SDK has no OS context-popup API; these are GPUI widgets.
 //! Track headers share one menu for rename, ordering and duplication. Boundary
 //! moves and capacity-limited actions remain visible but cannot be activated.
-use gpui::{App, AnyElement, Bounds, Context, Element, FocusHandle, GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Point, SharedString, Window, div, point, prelude::*, px};
-use std::{cell::{Cell, RefCell}, rc::Rc};
+use gpui::{App, Bounds, Context, FocusHandle, IntoElement, Pixels, Point, SharedString, Window, div, prelude::*, px};
+use std::{cell::RefCell, rc::Rc};
 use crate::commands::AppCommand;
 use crate::editor::Editor;
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
+use crate::ui::popover::{Anchor, popover};
 use crate::ui::scroll::{Engine, EngineBinding};
 use std::path::{Path, PathBuf};
 use verdant_exchange::Format;
@@ -125,7 +126,7 @@ pub(crate) fn remember_recent_file(prefs: &mut crate::files::Prefs, path: &Path)
 
 /// The header bar's primary menu (GNOME "open-menu"): common file actions,
 /// the five menus as sections, playback options, then help. On phones it
-/// also carries the toolbar controls that do not fit.
+/// also carries what neither the bars nor the tabs have room for.
 pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: crate::editor::Bottom, count_in: u32) -> Vec<MenuItem> {
     use crate::editor::{Bottom as B, TopMenu as T};
     use crate::ui_controls::WidthClass as W2;
@@ -146,14 +147,7 @@ pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: cra
     if class <= W2::Phone {
         items.extend([
             MenuItem::separator(),
-            MenuItem::action("钢琴卷帘", AppCommand::ShowBottom(B::Editor)).with_hint("E").checked(bottom == B::Editor),
-            MenuItem::action("混音器", AppCommand::ShowBottom(B::Mixer)).with_hint("X").checked(bottom == B::Mixer),
             MenuItem::action("音符表", AppCommand::ShowBottom(B::Table)).with_hint("T").checked(bottom == B::Table),
-            MenuItem::action("效果器链", AppCommand::ShowBottom(B::Devices)).checked(bottom == B::Devices),
-            MenuItem::separator(),
-            MenuItem::action("撤销", AppCommand::Undo).with_hint("Ctrl+Z"),
-            MenuItem::action("重做", AppCommand::Redo).with_hint("Ctrl+Shift+Z"),
-            MenuItem::action("回到开头", AppCommand::GoToStart),
             MenuItem::action("立即渲染", AppCommand::RenderNow),
         ]);
     }
@@ -290,11 +284,19 @@ impl std::fmt::Debug for MenuAnchor {
 }
 
 impl MenuAnchor {
-    fn control_bounds(&self, _window: &Window) -> Option<Bounds<Pixels>> {
-        match self {
-            Self::Bounds(target) | Self::Control { accepted: target, .. } => Some(*target),
-            _ => None,
-        }
+    /// Where the menu belongs. A row is where its list last drew it, held inside the list.
+    fn place(&self) -> Option<Anchor> {
+        Some(match self {
+            Self::Point(at) => Anchor::Point(*at),
+            Self::Bounds(target) | Self::Control { accepted: target, .. } => Anchor::Control(*target),
+            Self::Item { viewport, index } => {
+                let mut row = viewport.bounds_for_item(*index)?;
+                row.origin += viewport.offset();
+                let list = viewport.bounds();
+                row.origin.y = row.top().max(list.top()).min(list.bottom());
+                Anchor::Row(row)
+            }
+        })
     }
 }
 
@@ -674,6 +676,7 @@ impl Editor {
             MenuItem::action("导入 verdant-voice 声库…", AppCommand::Integration(I::InstallVoice)),
             MenuItem::separator(),
             MenuItem::header("读音"),
+            MenuItem::action("按歌词转换音素", AppCommand::ConvertPhonemes).with_hint("Ctrl+R"),
             MenuItem::action("读音器与默认语言…", AppCommand::Integration(I::Phonemizers)),
             MenuItem::submenu("多语言分段", vec![
                 MenuItem::action("添加分段映射…", AppCommand::Integration(I::AddSegment)),
@@ -930,14 +933,11 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     let cascade = matches!(menu.origin, MenuAnchor::Item { .. }) || menu.items.iter().any(|item| item.is_submenu(ed));
     let available_width = if cascade { win.width * 0.6 } else { win.width };
     let width = px(328.0).min((available_width - px(8.0)).max(px(0.0)));
-    let mut available_height = win.height - px(8.0);
-    if let Some(button) = menu.origin.control_bounds(window) {
-        let (above, below) = dropdown_room(button, win.height);
-        available_height = available_height.min(above.max(below));
-    }
+    let anchor = menu.origin.place();
+    let available_height = anchor.map_or(win.height, |anchor| anchor.room(win));
     // The rows follow the root font size, which is larger for touch.
     let rem = |px: f32| gpui::rems(px / 16.0);
-    let height = (rem(menu.items.iter().map(MenuItem::row_height).sum()).to_pixels(window.rem_size()) + px(12.0)).min(available_height).max(px(0.0));
+    let height = (rem(menu.items.iter().map(MenuItem::row_height).sum()).to_pixels(window.rem_size()) + px(14.0)).min(available_height).max(px(0.0));
     // Reserve a check column only in menus that contain toggles.
     let checks = menu.items.iter().any(|item| item.checked.is_some());
     let selected = menu.selected;
@@ -965,17 +965,17 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     let dismiss_auth = authority.clone();
     let list = div().id("context-menu")
         .key_context("ContextMenu").occlude()
-        .w_full().max_h(height).overflow_y_scroll().track_scroll(&engine.handle(cx))
+        .size_full().overflow_y_scroll().track_scroll(&engine.handle(cx))
         .on_scroll(move |_,window,cx| engine.notify_input(window,cx))
         .p(px(6.0))
         .children(menu.items.iter().enumerate().map(|(i, item)| {
             if item.is_separator() {
                 return div().h(rem(item.row_height())).flex_none().mx(px(10.0)).flex().items_center()
-                    .child(div().w_full().h(px(1.0)).bg(th.shade)).into_any_element();
+                    .child(crate::ui::adw::line(("menu-line", i))).into_any_element();
             }
             if item.header {
                 return div().h(rem(item.row_height())).flex_none().px(px(10.0)).when(checks, |d| d.pl(px(34.0)))
-                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
+                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(th.text_secondary)
                     .child(item.label.clone()).into_any_element();
             }
             let (enabled, checked) = item.state(ed);
@@ -1021,122 +1021,13 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         .when_some(outside.cloned(), |list, root| list.on_mouse_down_out(move |event, window, cx| {
             if !root.contains(event.position) { handle.dismiss(&dismiss_auth, window, cx); }
         }));
-    let (popover, border) = (th.popover, th.shade);
-    let arrow = Rc::new(Cell::new(None::<(f64, bool)>));
-    let paint_arrow = arrow.clone();
-    let content = div().absolute().left_0().top_0().w(width).h(height)
-        .child(crate::ui::adw::menu("menu-popover").child(list))
-        // The GtkPopover tail, pointing at the anchor.
-        .when(matches!(menu.origin, MenuAnchor::Point(_)), |d| d.child(gpui::canvas(|_, _, _| (), move |bounds, (), window, _| {
-            let Some((ax, below)) = paint_arrow.get() else { return; };
-            let o = if below { bounds.origin } else { bounds.bottom_left() };
-            let tail = |inset: f64, color: gpui::Rgba, window: &mut Window| {
-                let (tip, base) = if below { (-ARROW_H + inset, 1.5) } else { (ARROW_H - inset, -1.5) };
-                let mut path = gpui::PathBuilder::fill();
-                path.move_to(crate::paint::p(ax, tip, o));
-                path.line_to(crate::paint::p(ax - ARROW_W / 2.0 + inset, base, o));
-                path.line_to(crate::paint::p(ax + ARROW_W / 2.0 - inset, base, o));
-                path.close();
-                if let Ok(path) = path.build() { window.paint_path(path, color); }
-            };
-            tail(0.0, border, window);
-            tail(1.2, popover, window);
-        }).absolute().inset_0()));
-    MenuPosition { content: content.into_any_element(), origin: menu.origin.clone(), arrow }
-}
-
-// Each panel prepaints after its parent, with a separate scroll viewport. This
-// reads the actual row layout and offset from this frame, including resize and
-// scroll, without using a row's mouse coordinates or a cached popup point.
-struct MenuPosition {
-    content: AnyElement,
-    origin: MenuAnchor,
-    arrow: Rc<Cell<Option<(f64, bool)>>>,
-}
-
-impl Element for MenuPosition {
-    type RequestLayoutState = ();
-    type PrepaintState = bool;
-
-    fn id(&self) -> Option<gpui::ElementId> { None }
-    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> { None }
-
-    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, ()) {
-        (self.content.request_layout(window, cx), ())
-    }
-
-    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> bool {
-        let win = window.viewport_size();
-        let place = match &self.origin {
-            MenuAnchor::Point(anchor) => popover_placement(*anchor, (bounds.size.width.as_f32(), bounds.size.height.as_f32()), (win.width.as_f32(), win.height.as_f32())),
-            MenuAnchor::Bounds(_) | MenuAnchor::Control { .. } => attached_placement(
-                self.origin.control_bounds(window).expect("dropdown control bounds"), bounds.size, win, false),
-            MenuAnchor::Item { viewport, index } => {
-                let Some(mut row) = viewport.bounds_for_item(*index) else { return false; };
-                row.origin = row.origin + viewport.offset();
-                let parent = viewport.bounds();
-                row.origin.y = row.top().max(parent.top()).min(parent.bottom());
-                attached_placement(row, bounds.size, win, true)
-            }
-        };
-        self.arrow.set(place.arrow);
-        let offset = point(px(place.x), px(place.y)) - bounds.origin;
-        window.with_element_offset(offset, |window| self.content.prepaint(window, cx));
-        true
-    }
-
-    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut (), drawn: &mut bool, window: &mut Window, cx: &mut App) {
-        if *drawn { self.content.paint(window, cx); }
-    }
-}
-
-const MENU_MARGIN: f32 = 4.0;
-
-fn dropdown_room(target: Bounds<Pixels>, height: Pixels) -> (Pixels, Pixels) {
-    (target.top() - px(MENU_MARGIN), height - px(MENU_MARGIN) - target.bottom())
-}
-
-fn attached_placement(target: Bounds<Pixels>, size: gpui::Size<Pixels>, viewport: gpui::Size<Pixels>, cascade: bool) -> Placement {
-    let margin = px(MENU_MARGIN);
-    let (x, y) = if cascade {
-        let right = viewport.width - margin - target.right();
-        let left = target.left() - margin;
-        let x = if right >= size.width || right >= left { target.right() } else { target.left() - size.width };
-        (x, target.top())
-    } else {
-        let (above, below) = dropdown_room(target, viewport.height);
-        let y = if below >= size.height || below >= above { target.bottom() } else { target.top() - size.height };
-        (target.left(), y)
-    };
-    Placement {
-        x: x.min(viewport.width - size.width - margin).max(margin).as_f32(),
-        y: y.min(viewport.height - size.height - margin).max(margin).as_f32(),
-        arrow: None,
-    }
-}
-
-const ARROW_W: f64 = 20.0;
-const ARROW_H: f64 = 10.0;
-
-/// Where a popover goes for an anchor point, as GtkPopover does: centred
-/// under the anchor with the tail pointing at it, flipped above when there
-/// is no room below, kept inside the window. `arrow` is the tail's x inside
-/// the popover and whether the popover is below the anchor.
-#[derive(Debug, PartialEq)]
-pub(crate) struct Placement { pub x: f32, pub y: f32, pub arrow: Option<(f64, bool)> }
-
-pub(crate) fn popover_placement(anchor: Point<Pixels>, (w, h): (f32, f32), (win_w, win_h): (f32, f32)) -> Placement {
-    let (ax, ay) = (anchor.x.as_f32(), anchor.y.as_f32());
-    let margin = 4.0;
-    let gap = ARROW_H as f32;
-    let x = (ax - w / 2.0).min(win_w - w - margin).max(margin.min((win_w - w).max(0.0)));
-    let below = ay + gap + h <= win_h - margin || ay < win_h / 2.0;
-    let y = if below { ay + gap } else { ay - gap - h };
-    let y = y.min(win_h - h - margin).max(margin.min((win_h - h).max(0.0)));
-    // Only draw the tail where it can touch the popover's straight edge.
-    let tail_x = (ax - x) as f64;
-    let reaches = tail_x >= 16.0 && tail_x <= w as f64 - 16.0 && (if below { (y - ay - gap).abs() < 0.5 } else { (ay - gap - h - y).abs() < 0.5 });
-    Placement { x, y, arrow: reaches.then_some((tail_x, below)) }
+    let origin = menu.origin.clone();
+    div()
+        // A parent that scrolled or changed its size in this frame has moved the row.
+        .child(gpui::canvas(move |_, window, _| {
+            if origin.place() != anchor { window.on_next_frame(|window, _| window.refresh()); }
+        }, |_, _, _, _| {}).absolute())
+        .children(anchor.map(|anchor| popover("menu-popover", anchor, gpui::size(width, height), list)))
 }
 
 #[cfg(test)]
@@ -1150,6 +1041,8 @@ mod selection_tests;
 #[cfg(test)]
 mod native_menu_tests {
     use super::*;
+    use std::cell::Cell;
+    use gpui::point;
     use gpui::{AppContext,Entity,MouseButton,MouseDownEvent,MouseUpEvent,PlatformInput,Render,TestAppContext,WindowHandle,size};
     struct Harness { editor:Entity<Editor> }
     impl Render for Harness {
@@ -1191,6 +1084,9 @@ mod native_menu_tests {
         window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { position, button, click_count: 1, ..Default::default() }), cx);
         window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { position, button, click_count: 1, ..Default::default() }), cx);
     }
+
+    /// The popover, whose edge is around its list.
+    fn outside(menu: &OpenMenu) -> Bounds<Pixels> { menu.viewport.bounds().dilate(px(1.)) }
 
     fn row_geometry(menu: &OpenMenu, index: usize) -> Bounds<Pixels> {
         let mut row = menu.viewport.bounds_for_item(index).unwrap();
@@ -1431,8 +1327,8 @@ mod native_menu_tests {
             assert_eq!(menu.expanded,Some(0));
             let child = menu.child.as_ref().unwrap();
             let row = row_geometry(menu, 0);
-            assert_eq!(child.viewport.bounds().top(), row.top());
-            assert_eq!(child.viewport.bounds().left(), row.right());
+            assert_eq!(outside(child).top(), row.top());
+            assert_eq!(outside(child).left(), row.right());
             assert!(panel_handle(ed, &[0]).is_focused(window, cx));
             let source = {
                 let ed = host.editor.read(cx);
@@ -1501,7 +1397,7 @@ mod native_menu_tests {
         click(window, cx, position, MouseButton::Left);
         window.update(cx, |host, _, cx| {
             let menu = host.editor.read(cx).interaction.menu().unwrap();
-            assert_eq!(menu.viewport.bounds().origin, point(px(175.), px(80.)));
+            assert_eq!(outside(menu).origin, point(px(175.), px(80.)));
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "escape");
         crate::native_test_support::frames(window, cx);
@@ -1509,7 +1405,7 @@ mod native_menu_tests {
         window.update(cx, |host, _, cx| {
             let menu = host.editor.read(cx).interaction.menu().unwrap();
             assert!(matches!(menu.origin, MenuAnchor::Point(anchor) if anchor == position));
-            assert_eq!(menu.viewport.bounds().top(), px(70.));
+            assert_eq!(outside(menu).top(), px(70.));
         }).unwrap();
     }
 
@@ -1530,7 +1426,7 @@ mod native_menu_tests {
             let menu = host.editor.read(cx).interaction.menu().unwrap();
             assert!(menu.viewport.offset().y < px(0.));
             let row = row_geometry(menu, 32);
-            let child = menu.panel(&[32]).unwrap().viewport.bounds();
+            let child = outside(menu.panel(&[32]).unwrap());
             assert_eq!(child.right(), row.left());
             assert_eq!(child.top(), row.top().min(window.viewport_size().height - px(4.) - child.size.height));
             assert!(child.bottom() <= window.viewport_size().height);

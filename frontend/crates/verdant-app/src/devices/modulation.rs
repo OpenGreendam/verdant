@@ -1,4 +1,5 @@
 //! Shared typed modulation routing. Native parameter indices remain the saved ABI.
+use crate::ui::adw::Edged as _;
 use super::*;
 use crate::commands::{AppCommand, ParamWrite};
 use crate::ui::UiAuthority;
@@ -70,13 +71,11 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
 }
 pub(super) fn docked_sources(ed: &Editor, editor:&Entity<Editor>, target: &Target) -> gpui::AnyElement {
     if !workflow::read_workspace(ed, target).matrix_open { return div().into_any_element(); }
-    let th = ed.theme;
-    crate::ui::scroll::viewport("native-modulation-sources", "调制来源", crate::ui::scroll::ScrollAxis::Horizontal).role(Role::Group).aria_label("拖动调制来源到参数")
-        .w_full().min_w_0().h(px(42.)).flex_none()
-        .bg(th.headerbar).border_b_1().border_color(th.shade)
+    let sources = crate::ui::scroll::viewport("native-modulation-sources", "调制来源", crate::ui::scroll::ScrollAxis::Horizontal).role(Role::Group).aria_label("拖动调制来源到参数")
+        .size_full().min_w_0()
         .child(div().h_full().flex().items_center().gap(px(6.)).px(px(16.)).children(
-            dsp::MOD_SOURCE_LABELS.iter().enumerate().skip(1).map(|(source,label)|source_chip(ed,editor,target,source,label,true))))
-        .into_any_element()
+            dsp::MOD_SOURCE_LABELS.iter().enumerate().skip(1).map(|(source,label)|source_chip(ed,editor,target,source,label,true))));
+    crate::ui::adw::header("modulation-sources-bar", false).w_full().min_w_0().h(px(42.)).child(sources).into_any_element()
 }
 
 fn available_targets<'a>(effect: &str, params: &'a [ParamDesc]) -> Vec<(usize, &'a ParamDesc)> {
@@ -218,7 +217,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
     let state = workflow::read_workspace(ed, &target);
     let toggle_target = target.clone();
     let used = (1..=8).filter(|n| param(params, &format!("mod{n}_source")).is_some_and(|d| d.value > 0.)).count();
-    let mut panel = div().flex().flex_col().gap(gpui::rems(12./16.)).pt(gpui::rems(12./16.)).border_t_1().border_color(th.shade)
+    let mut panel = div().flex().flex_col().gap(gpui::rems(12./16.)).pt(gpui::rems(12./16.)).edge("modulation-line", crate::ui::adw::Edge::Top)
         .child(crate::ui::adw::button(format!("mod-open-{slot}"), format!("调制与 MIDI · {used} / 8 连线")).selected(state.matrix_open)
             .authority(suite::action_authority(ed,&target))
             .on_click(cx.listener(move |ed, _, _, cx| {

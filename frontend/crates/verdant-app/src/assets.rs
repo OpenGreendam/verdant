@@ -69,17 +69,17 @@ icons!(
 );
 
 /// Fonts compiled into the binary (SIL OFL 1.1, see
-/// `assets/fonts/LICENSE-OFL.txt`): Inter for Latin UI text, as GNOME's
-/// Adwaita Sans is built from it, and a Noto Sans CJK SC subset so Chinese
-/// and Japanese text renders from a well-hinted outline face on every
-/// platform instead of whatever bitmap-era fallback the system offers.
+/// `assets/fonts/LICENSE-OFL.txt`): Inter for Latin text, and for Chinese and
+/// Japanese faces cut from IBM Plex Sans SC by `tools/fonts/build-cjk.py`,
+/// with the same three weights and the same box. No text is heavier than 600.
 pub const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/Inter-Regular.otf"),
     include_bytes!("../assets/fonts/Inter-Medium.otf"),
     include_bytes!("../assets/fonts/Inter-SemiBold.otf"),
-    include_bytes!("../assets/fonts/Inter-Bold.otf"),
-    include_bytes!("../assets/fonts/NotoSansCJKsc-Regular.otf"),
-    include_bytes!("../assets/fonts/NotoSansCJKsc-Bold.otf"),
+    include_bytes!("../assets/fonts/VerdantSansSC-Regular.otf"),
+    include_bytes!("../assets/fonts/VerdantSansSC-Medium.otf"),
+    include_bytes!("../assets/fonts/VerdantSansSC-SemiBold.otf"),
+    include_bytes!("../assets/fonts/VerdantSansSCRest-Regular.otf"),
 ];
 
 /// Register the embedded fonts with the text system.

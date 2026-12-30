@@ -53,16 +53,12 @@ fn peak_db_label(peaks: (f32, f32)) -> (String, bool) {
 }
 
 pub fn mixer(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
-    let th = ed.theme;
-    div()
-        .id("mixer")
+    // Below the strips, which are cards and would not show on the white of a view.
+    crate::ui::adw::pane("mixer")
         .size_full()
-        .flex()
-        // Below the strips, which are cards and would not show on the white of a view.
-        .bg(th.surface)
-        .rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
-        .p(px(8.0))
-        .gap(px(8.0))
+        .corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
+        .inset(8., 8., 8., 8.)
+        .line(8.)
         .child(div().flex_1().min_w_0().h_full().child(MixerTracks { editor:entity.clone() }))
         .child(master_strip(ed, entity, cx))
 }
@@ -251,6 +247,7 @@ fn insert_label(slot: usize, name: &str, state: String, warning: bool, th: crate
 
 fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
@@ -297,7 +294,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
     }
 
     crate::ui::adw::card("mixer-master", 6.0)
-        .w(px(STRIP_W + 12.0))
+        .when(!phone, |card| card.w(px(STRIP_W + 12.0))).when(phone, |card| card.flex_1().min_w_0())
         .h_full()
         .inset(10.0, 10.0, 10.0, 10.0)
         .child(
@@ -307,7 +304,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .child(div().id("master-title").text_sm().font_weight(FontWeight::BOLD).child("主总线")
+                .child(div().id("master-title").text_sm().font_weight(FontWeight::SEMIBOLD).child("主总线")
                     .tooltip(|_, cx| crate::ui::adw::tooltip("立体声输出 · 软削波保护".into(), cx)))
                 .child(
                     crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
@@ -432,8 +429,10 @@ fn strip(
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无插入效果"));
     }
 
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
-        .selected(selected).w(px(STRIP_W)).h_full()
+        // A phone shows one track beside the master, each in half of the width.
+        .selected(selected).when(!phone, |row| row.w(px(STRIP_W))).when(phone, |row| row.w_full()).flex_none().h_full()
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
         .on_press(move |_, window, cx| {
             if window.default_prevented() { return; }
@@ -452,8 +451,8 @@ fn strip(
                 .flex_none()
                 .items_center()
                 .gap(px(5.0))
-                .child(div().size(px(10.0)).flex_none().rounded(px(5.0)).bg(color))
-                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(header.name.clone()))
+                .child(crate::ui::adw::dot("strip-dot", color))
+                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(header.name.clone()))
                 .child(
                     crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
                         .child(peak_str),
@@ -509,7 +508,7 @@ fn fader_scale(way: impl Fn(f64) -> f64, th: Theme) -> impl IntoElement {
                 .flex().items_center().gap(px(4.0)).text_size(px(9.0)).line_height(px(12.0))
                 .text_color(if db == 0.0 { th.text_secondary } else { th.text_tertiary })
                 .child(label)
-                .child(div().w(px(if db == 0.0 { 8.0 } else { 5.0 })).h(px(1.0)).bg(if db == 0.0 { th.text_secondary } else { th.text_tertiary }))
+                .child(crate::ui::adw::tick(label, db == 0.0))
         }))
 }
 
@@ -606,6 +605,7 @@ fn master_fader(editor: Entity<Editor>, mdb: i32) -> impl IntoElement { mixer_sc
 #[cfg(test)]
 mod pointer_boundary_tests {
     use super::*;
+    use crate::native_test_support::{drag_to, press, release};
     use gpui::{AppContext, Render, TestAppContext, Window, WindowHandle, size};
 
     struct Harness { editor: Entity<Editor>, master: bool, control: MixerControl }
@@ -653,37 +653,27 @@ mod pointer_boundary_tests {
         crate::ui::scalar::test_scalar_snapshot(window, &scalar_key(host, cx), cx)
             .expect("mounted production mixer scalar")
     }
-    fn down(host: &Harness, window: &mut Window, cx: &mut gpui::App) {
-        let s = snap(host, window, cx);
-        assert!(s.bounds.size.width >= px(139.) && s.bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {:?}", s.bounds);
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: s.bounds.center(), button: MouseButton::Left, ..Default::default()
-        }), cx);
-        assert_eq!(snap(host, window, cx).phase, "armed", "the compiled source owns press admission");
-        let ed = host.editor.read(cx);
-        assert!(if host.master { ed.interaction.master_drag().is_some() } else { ed.interaction.mixer_drag().is_some() });
-        assert!(window.captured_hitbox().is_some());
+    fn down(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
+        let bounds = window.update(cx, |host, window, cx| snap(host, window, cx).bounds).unwrap();
+        assert!(bounds.size.width >= px(139.) && bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {bounds:?}");
+        press(window, bounds.center(), cx);
+        window.update(cx, |host, window, cx| {
+            assert_eq!(snap(host, window, cx).phase, "armed", "the compiled source owns press admission");
+            let ed = host.editor.read(cx);
+            assert!(if host.master { ed.interaction.master_drag().is_some() } else { ed.interaction.mixer_drag().is_some() });
+            assert!(window.captured_hitbox().is_some());
+        }).unwrap();
     }
     #[gpui::test]
     fn all_mixer_controls_discard_outside_motion_or_terminal_sample(cx: &mut TestAppContext) {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] { for terminal in [false, true] {
             let window = open(cx, master, control);
-            window.update(cx, |host, window, cx| {
-                down(host, window, cx);
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: point(px(100.0), px(30.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                let outside = point(px(-20.0), px(60.0));
-                if terminal {
-                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
-                } else {
-                    window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
-                }
-                assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event");
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(100.0), px(30.0)), button: MouseButton::Left, ..Default::default() }), cx);
-            }).unwrap();
-            // All inputs above share one update. GPUI now delivers the queued
-            // preview and cancellation before we inspect the editor transaction.
+            down(window, cx);
+            drag_to(window, point(px(100.0), px(30.0)), false, cx);
+            let outside = point(px(-20.0), px(60.0));
+            if terminal { release(window, outside, false, cx); } else { drag_to(window, outside, false, cx); }
+            window.update(cx, |_, window, _| assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event")).unwrap();
+            release(window, point(px(100.0), px(30.0)), false, cx);
             window.update(cx, |host, window, cx| {
                 let ed = host.editor.read(cx);
                 assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
@@ -698,13 +688,8 @@ mod pointer_boundary_tests {
     fn all_mixer_controls_commit_the_in_window_up_sample_outside_the_control(cx: &mut TestAppContext) {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] {
             let window = open(cx, master, control);
-            window.update(cx, |host, window, cx| {
-                down(host, window, cx);
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                    position: point(px(240.0), px(170.0)), button: MouseButton::Left, ..Default::default()
-                }), cx);
-                assert!(window.captured_hitbox().is_none());
-            }).unwrap();
+            down(window, cx);
+            release(window, point(px(240.0), px(170.0)), false, cx);
             window.update(cx, |host, window, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 1, "a stopped bubble cannot discard the valid terminal sample");
                 assert_eq!(snap(host, window, cx).phase, "idle");
@@ -726,7 +711,7 @@ mod pointer_boundary_tests {
     fn pan_previews_survive_quantized_repaint_and_commit_once(cx: &mut TestAppContext) {
         for master in [false, true] { for fine in [false, true] {
             let window = open(cx, master, MixerControl::Pan);
-            window.update(cx, |host, window, cx| down(host, window, cx)).unwrap();
+            down(window, cx);
             crate::native_test_support::frames(window, cx);
             for x in [80.0, 95.0] {
                 window.update(cx, |_, window, cx| {
@@ -853,17 +838,12 @@ mod escape_route_tests {
                 let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).expect("one Mixer slider");
                 let accepted = s.value;
                 let start = s.bounds.center();
-                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-                    position: start, button: MouseButton::Left, ..Default::default()
-                }), cx);
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: start + point(px(22.0), px(0.0)),
-                    pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                assert!(window.captured_hitbox().is_some());
                 (accepted, start)
             }).unwrap();
+            crate::native_test_support::press(window, start, cx);
+            crate::native_test_support::drag_to(window, start + point(px(22.0), px(0.0)), false, cx);
             cx.update_window(window.into(), |_, window, cx| {
+                assert!(window.captured_hitbox().is_some());
                 let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap();
                 assert_eq!(s.phase, "dragging");
                 assert_ne!(s.value, accepted);

@@ -116,7 +116,11 @@ pub fn playback_layer(editor: Entity<Editor>, touch_seen: bool) -> impl IntoElem
         }
         // Keep IME and lyric actions outside PianoRoll, above the playhead,
         // under the same Editor action ancestor and below popup menus.
-        if let Some(anchor) = anchors.iter().find(|a| a.surface == Surface::Roll) {
+        let surface = match editor.read(cx).interaction.lyric().map(|lyric| lyric.target) {
+            Some(verdant_session::LyricTarget::Phonemes) => Surface::PhonemeLane,
+            _ => Surface::Roll,
+        };
+        if let Some(anchor) = anchors.iter().find(|a| a.surface == surface) {
             let lyric = editor.update(cx, |ed, cx| {
                 crate::lyric_view::lyric_overlay(ed, &editor, cx).map(|lyric|
                     div().relative().size_full().child(lyric).into_any_element())
@@ -380,12 +384,12 @@ impl Render for LcdView {
         // digits from shifting.
         crate::ui::adw::well("lcd").size_full().line(10.0).inset(0.0, 4.0, 0.0, 12.0)
             .font_family(ui_font.clone()).font_features(crate::theme::tabular_figures())
-            .child(crate::ui::adw::bare("lcd-position","播放位置菜单").flex_1().justify_center()
+            .child(crate::ui::adw::bare("lcd-position","播放位置菜单").fill().flex_1()
                 .on_context_menu({let editor=editor.clone();move|position,window,cx|editor.update(cx,|ed,cx|position_menu(ed,position,window,cx))})
                 .on_click({let editor=editor.clone();move|event,window,cx|editor.update(cx,|ed,cx|position_menu(ed,event.position(),window,cx))})
                 .min_w_0().h_full()
                 .aria_label(format!("播放位置，小节:拍:细分:刻度 {}，时间 {}", position.musical, position.time))
-                .child(div().flex().flex_col().items_center()
+                .child(div().w_full().flex().flex_col().items_center()
                     .child(div().text_size(px(15.0)).line_height(px(18.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(position.musical))
                     .child(div().text_size(px(11.5)).line_height(px(14.0)).whitespace_nowrap().text_color(th.text_secondary).child(position.time))))
             .when(!compact, |d| d.child(div().w(px(56.0)).h_full().flex_none().flex().flex_col().items_center().justify_center()

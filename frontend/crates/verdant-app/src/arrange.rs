@@ -28,6 +28,7 @@ use crate::ui::gesture_surface::{
 use crate::ui::scroll::EngineBinding;
 
 pub const HEADER_W: f32 = 228.0;
+pub const HEADER_W_PHONE: f32 = 116.0;
 
 #[derive(Clone, Copy)]
 enum RegionKind { Phrase(usize), Blocked(usize), Pending }
@@ -201,7 +202,7 @@ pub fn track_headers(ed: &Editor, cx: &mut Context<Editor>) -> impl IntoElement 
                         .map(|bounds| {
                             bounds.origin
                                 + gpui::point(
-                                    px(HEADER_W / 2.),
+                                    px(ed.track_header_width() / 2.),
                                     px((index as f64 * ed.arrange_track_height
                                         + ed.arrange_track_height / 2.)
                                         as f32),
@@ -214,7 +215,7 @@ pub fn track_headers(ed: &Editor, cx: &mut Context<Editor>) -> impl IntoElement 
         });
     });
     div()
-        .w(px(HEADER_W))
+        .w(px(ed.track_header_width()))
         .h(px(count as f32 * ed.arrange_track_height as f32))
         .flex_none()
         .child(crate::ui::collection::collection("arrange-track-list", props, draw, sink))
@@ -227,6 +228,7 @@ fn native_track_headers(
     cx: &mut Context<Editor>,
 ) -> impl IntoElement {
     let th = ed.theme;
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let keyboard = handle.clone();
     div().w_full().flex_none().flex().flex_col()
         .on_key_down(move |event, window, cx| {
@@ -241,6 +243,10 @@ fn native_track_headers(
         let menu_auth = authority.clone();
         let route_label = crate::ui_controls::route_short_name(verdant_backend::adapter::desktop_route(ed.project(), track, ed.scheduler.capabilities.as_ref()));
         let _hdr_h = px(crate::ui_controls::HDR_BTN_H);
+        let automation = crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), Some(auto_expanded), cx).mini().aria_label("展开/收起自动化曲线");
+        let mut switches = Some([crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), Some(track.muted), cx).mini(),
+            crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx).mini()
+                    .selected(track.solo).when(track.solo, |button| button.variant(crate::ui::adw::Variant::Caution))]);
         crate::ui::adw::row(SharedString::from(format!("track-{}", track.id)), crate::ui::adw::List::Tracks, track.name.clone())
             .selected(selected).h(px(ed.arrange_track_height as f32)).w_full()
             // Row events transport the hit-tested index to one authored list
@@ -255,18 +261,17 @@ fn native_track_headers(
                 window.prevent_default(); cx.stop_propagation();
             })
             .child(div().flex().items_center().gap(px(5.0))
-                .child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1)))
+                .when(!phone, |d| d.child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1))))
                 .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").tooltip("切换轨道颜色")
                     // The target is larger than the dot and overlaps the gaps beside it.
                     .mx(px(-4.0)).child(div().size(px(18.0)).flex().items_center().justify_center()
-                        .child(div().size(px(10.0)).rounded_full().bg(th.track(track.color.as_deref()))))
+                        .child(crate::ui::adw::dot("dot", th.track(track.color.as_deref()))))
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
-                .child(div().flex_1().truncate().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(track.name.clone()))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), Some(auto_expanded), cx).mini().aria_label("展开/收起自动化曲线"))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), Some(track.muted), cx).mini())
-                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx).mini()
-                    .selected(track.solo).when(track.solo, |button| button.variant(crate::ui::adw::Variant::Caution))))
-            .child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
+                .child(div().flex_1().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(track.name.clone()))
+                .when(!phone, |d| d.child(automation).children(switches.take().into_iter().flatten())))
+            .when(phone, |row| row.child(div().flex().gap(px(5.0)).children(switches.take().into_iter().flatten())
+                .child(div().flex_1().self_center().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i))))))
+            .when(!phone, |row| row.child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
                 .child(match track.instrument() {
                     Some(spec) => format!("{} · {}", spec.get("name").and_then(serde_json::Value::as_str).unwrap_or("乐器"),
                         spec.get("preset").and_then(serde_json::Value::as_str).filter(|p| !p.is_empty()).map(str::to_string)
@@ -275,8 +280,8 @@ fn native_track_headers(
                         .and_then(|caps| verdant_backend::adapter::desktop_voice(ed.project(), track, caps).ok().flatten())
                         .map(|(_, voice)| voice.display_name.as_str()).unwrap_or("尚无已校验声库")),
                 })
-                .child(div().flex_1().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i)))))
-            .when(selected && ed.integrations.selected_clip.as_ref().is_some_and(|(id,_)|id==&track.id), |header| {
+                .child(div().flex_1().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i))))))
+            .when(selected && !phone && ed.integrations.selected_clip.as_ref().is_some_and(|(id,_)|id==&track.id), |header| {
                 header.child(div().flex().items_center().gap(px(6.0)).text_xs().children([
                     ("分割", "在播放头分割音频片段", AudioRegionEdit::SplitPlayhead),
                     ("连接", "连接右侧相邻音频片段", AudioRegionEdit::Join),

@@ -37,11 +37,12 @@ selection_sha=$("$release" select-source --repo . --output build/source.json | j
 
 ### 公开工具源码
 
-对应源码包含 Linux 原生输入、辅助功能、VEL 时序和 FFP corpus 的验证工具，以及离线 Agent Skills 和 factory presets 的生成脚本。Python 分类仅接受下列具体路径，清单由 [source.rs](frontend/crates/verdant-release/src/source.rs) 执行；不按整个 `tools/`、`frontend/scripts/` 目录或所有 `.py` 文件放行。
+对应源码包含 Linux 原生输入、辅助功能、VEL 时序和 FFP corpus 的验证工具、内嵌中文字体的构建脚本，以及离线 Agent Skills 和 factory presets 的生成脚本。Python 分类仅接受下列具体路径，清单由 [source.rs](frontend/crates/verdant-release/src/source.rs) 执行；不按整个 `tools/`、`frontend/scripts/` 目录或所有 `.py` 文件放行。
 
 | 目录 | 已分类的 Python 源码 |
 |---|---|
 | `tools/a11y/` | `observe-atspi.py`、`run-isolated.py` |
+| `tools/fonts/` | `build-cjk.py` |
 | `tools/native-input/` | `ci.py`、`probe.py`、`controls.py`、`run-linux-isolated.py`、`x11_screenshot.py`、`x11_keymap.py`、`test_ci.py`、`test_probe.py`、`test_x11_keymap.py` |
 | `tools/consonant-velocity/` | `probe.py` |
 | `frontend/scripts/` | `generate-agent-skills.py`、`generate-factory-presets.py`、`verify-ffp-corpus.py` |

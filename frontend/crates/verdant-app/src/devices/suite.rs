@@ -3,6 +3,7 @@
 //! Curves use the processor's public response functions; no synthetic audio
 //! meter or spectrum is presented as a live measurement.
 
+use crate::ui::adw::Edged as _;
 use super::*;
 use crate::commands::{AppCommand, ParamWrite, SuiteCommand};
 use crate::ui::UiAuthority;
@@ -362,8 +363,7 @@ pub(super) fn toolbar(
         .items_center()
         .gap(gpui::rems(6.0 / 16.0))
         .pb(gpui::rems(8.0 / 16.0))
-        .border_b_1()
-        .border_color(th.shade)
+        .edge(("suite-line", 1usize), crate::ui::adw::Edge::Bottom)
         .child(preset)
         .child(semantic_click(
             crate::ui::adw::icon_button(format!("device-library-{slot}"), "preset-library", "预设库").compact()
@@ -571,8 +571,7 @@ pub(super) fn render_grid_rows(
                 container = container.child(
                     div()
                         .pt(gpui::rems(8.0 / 16.0))
-                        .border_t_1()
-                        .border_color(th.shade)
+                        .edge(("suite-line", 2usize), crate::ui::adw::Edge::Top)
                         .child(knob_row(editor, target.clone(), params, ids, th, *size)),
                 );
             }
@@ -1124,7 +1123,7 @@ fn band_tabs(
     let segments = (0..count).map(|index| {
         let navigate = navigate.clone();
         semantic_click(
-            crate::ui::adw::segment(format!("band-tab-{slot}-{index}"), format!("{}", index + 1), index == selected).aria_label(format!("{prefix} {}", index + 1)).leading(crate::ui::adw::dot(band_color(index)))
+            crate::ui::adw::segment(format!("band-tab-{slot}-{index}"), format!("{}", index + 1), index == selected).aria_label(format!("{prefix} {}", index + 1)).leading(crate::ui::adw::dot("dot", band_color(index)))
             .authority(action_authority(ed, &target()))
             .role(Role::Tab),
             command(ed, target(), SuiteCommand::SelectBand(index), cx),
@@ -1454,8 +1453,7 @@ pub(super) fn multiband(
         .child(
             div()
                 .pt(gpui::rems(8. / 16.))
-                .border_t_1()
-                .border_color(th.shade)
+                .edge(("suite-line", 3usize), crate::ui::adw::Edge::Top)
                 .flex()
                 .flex_wrap()
                 .items_center()
@@ -1651,8 +1649,7 @@ pub(super) fn filters(
             .child(
                 div()
                     .pt(gpui::rems(8. / 16.))
-                    .border_t_1()
-                    .border_color(th.shade)
+                    .edge(("suite-line", 4usize), crate::ui::adw::Edge::Top)
                     .child(knob_row(editor, target, params, &["lfo_rate", "lfo_depth", "mix", "output"], th, 42.)),
             );
     }
@@ -1696,8 +1693,7 @@ pub(super) fn filter_advanced(
     main.child(
         div()
             .pt(gpui::rems(8. / 16.))
-            .border_t_1()
-            .border_color(th.shade)
+            .edge(("suite-line", 5usize), crate::ui::adw::Edge::Top)
             .flex()
             .flex_col()
             .gap(gpui::rems(8. / 16.))
