@@ -5,7 +5,7 @@
 //! Inserts and stereo peak/clip metering shared with offline WAV export.
 
 use gpui::{
-    AccessibleAction, BorderStyle, Context, Entity, FontWeight,
+    BorderStyle, Context, Entity, FontWeight,
     IntoElement, MouseButton, Role,
     SharedString, canvas, div, fill, point, prelude::*, px, quad,
 };
@@ -18,7 +18,7 @@ use crate::commands::{AppCommand, CommandArg, NumericId};
 use crate::editor::{Editor, MixerControl};
 use crate::menu::MenuItem;
 use crate::paint::{Texts, b, flush_texts};
-use crate::theme::{Theme, mix};
+use crate::theme::Theme;
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
 use crate::ui::adw::Button;
@@ -411,7 +411,6 @@ fn strip(
     let header_menu = id.clone();
     let select = source.clone(); let select_auth = authority.clone();
     let menu = source.clone(); let menu_auth = authority.clone();
-    let accessible = source.clone(); let accessible_auth = authority.clone();
     let specs = ed.insert_specs(&id);
     let mut slots = viewport("insert-slots", "轨道插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
     for (slot, spec) in specs.iter().enumerate() {
@@ -455,26 +454,13 @@ fn strip(
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无插入效果"));
     }
 
-    div()
-        .id(SharedString::from(format!("mixer-track-{id}")))
-        .w(px(STRIP_W))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(10.0))
-        .rounded(px(12.0))
-        .bg(if selected { mix(th.card, th.accent, 0.14) } else { th.card })
-        .role(Role::ListBoxOption).aria_label(header.name.clone()).aria_selected(selected)
+    crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
+        .selected(selected).w(px(STRIP_W)).h_full()
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
-        .on_click(move |_, window, cx| {
+        .on_press(move |_, window, cx| {
             if window.default_prevented() { return; }
             select.select_and_focus(index, false, &select_auth, window, cx);
             window.prevent_default(); cx.stop_propagation();
-        })
-        .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
-            accessible.select_and_focus(index, false, &accessible_auth, window, cx);
         })
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             if window.default_prevented() { return; }

@@ -21,6 +21,7 @@ gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support" }
 verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui-04/generated/runtime-status" }
 adw-button = { package = "generated-gpui-adw-button", path = "../../proto-ui-04/generated/adw-button" }
+adw-row = { package = "generated-gpui-adw-row", path = "../../proto-ui-04/generated/adw-row" }
 adw-surface = { package = "generated-gpui-adw-surface", path = "../../proto-ui-04/generated/adw-surface" }
 adw-toggle = { package = "generated-gpui-adw-toggle", path = "../../proto-ui-04/generated/adw-toggle" }
 verdant-collection-control = { package = "generated-gpui-verdant-collection-control", path = "../../proto-ui-04/generated/collection-control" }

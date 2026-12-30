@@ -15,6 +15,11 @@
       "name": "AdwButton",
       "generated": "proto-ui-04/generated/adw-button/Component.rs"
     },
+    "adw-row": {
+      "source": "proto-ui-04/src/adw-row.proto.ts",
+      "name": "AdwRow",
+      "generated": "proto-ui-04/generated/adw-row/Component.rs"
+    },
     "adw-surface": {
       "source": "proto-ui-04/src/adw-surface.proto.ts",
       "name": "AdwSurface",

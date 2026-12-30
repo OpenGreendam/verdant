@@ -2201,6 +2201,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-adw-row"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-adw-surface"
 version = "0.1.0"
 dependencies = [
@@ -6929,6 +6937,7 @@ dependencies = [
  "chrono",
  "env_logger",
  "generated-gpui-adw-button",
+ "generated-gpui-adw-row",
  "generated-gpui-adw-surface",
  "generated-gpui-adw-toggle",
  "generated-gpui-verdant-collection-control",

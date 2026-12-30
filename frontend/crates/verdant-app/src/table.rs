@@ -200,7 +200,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
             .child(div().h(px(140.0)).min_h_0().children(point_note.map(|note| point_collection(ed, points, note))))).into_any_element()
 }
 
-fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority: &UiAuthority, cx: &mut Context<Editor>) -> Option<gpui::Stateful<gpui::Div>> {
+fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority: &UiAuthority, cx: &mut Context<Editor>) -> Option<crate::ui::adw::Row> {
     let note = ed.active_track()?.notes.get(index)?;
     let (id, name) = (note.id.clone(), verdant_domain::timing::note_name(note.midi_note));
     let current = index == ed.table_cursor;
@@ -216,12 +216,9 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
     let reading = verdant_domain::pronunciation_display(&note.pronunciation);
     let label = format!("音符 {}，{}，起点 {} tick，长度 {} tick，歌词 {}，读音 {}{}", id, name, note.start_tick, note.duration_tick,
         note.lyric, reading, if ed.error_notes.contains(&id) { "，渲染预检错误" } else { "" });
-    Some(div().id(SharedString::from(format!("note-{id}"))).role(Role::Row).accessibility_id(SharedString::from(format!("note-{id}")))
-        .aria_label(label).aria_selected(selected).aria_row_index(index).aria_position_in_set(index + 1)
-        .aria_size_of_set(ed.active_track()?.notes.len()).when(current, |d| d.aria_active_descendant())
-        .w_full().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_sm()
-        .bg(if selected { crate::theme::mix(ed.theme.surface, ed.theme.accent, 0.18) } else { ed.theme.surface })
-        .border_b_1().border_color(ed.theme.shade)
+    Some(crate::ui::adw::row(SharedString::from(format!("note-{id}")), crate::ui::adw::List::Table, label)
+        .selected(selected).current(current).w_full().accessibility_id(SharedString::from(format!("note-{id}"))).aria_row_index(index).aria_position_in_set(index + 1)
+        .aria_size_of_set(ed.active_track()?.notes.len())
         .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
             focus.select_and_focus(index, false, &focus_auth, window, cx);
         })
@@ -233,7 +230,7 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
             let synth = gpui::KeyDownEvent { keystroke: gpui::Keystroke::parse("ctrl-down").expect("ctrl-down"), is_held: false, prefer_character_input: false };
             crate::ui::collection::key_at(&decrement, index, &decrement_auth, &synth, window, cx);
         })
-        .on_click(move |event: &gpui::ClickEvent, window, cx| {
+        .on_press(move |event, window, cx| {
             select.select_and_focus(index, event.modifiers().shift, &select_auth, window, cx);
         })
         .child(div().id("lyric").role(Role::Cell).flex_1().min_w_0().truncate().child(note.lyric.clone()))

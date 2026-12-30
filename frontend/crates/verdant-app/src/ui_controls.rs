@@ -247,9 +247,6 @@ impl LayoutPrefs {
     }
 }
 
-/// The pressed fill for a surface hovered with `hover`: 10% further toward
-/// the text colour, darker in light themes and lighter in dark ones.
-pub(crate) fn pressed_fill(th: Theme, hover: gpui::Rgba) -> gpui::Rgba { crate::theme::mix(hover, th.text, 0.10) }
 
 /// A row of a list that opens a menu (AdwComboRow).
 pub fn combo_row(

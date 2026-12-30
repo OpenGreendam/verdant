@@ -406,11 +406,9 @@ impl Library {
             let selected = !rows.is_empty() && cursor == index;
             let pick = handle.clone(); let pick_auth = authority.clone();
             let favorite = row.id.clone();
-            list = list.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(row.id.clone())).flex_none()
-                .role(Role::ListBoxOption).aria_label(row.preset.name.clone()).aria_selected(selected)
-                .rounded(px(9.)).bg(if selected { th.checked } else { gpui::rgba(0) }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
-                .px(px(12.)).py(px(8.)).flex().items_center().gap(px(10.)),
-                move |_, window, cx| {
+            list = list.child(crate::ui::adw::row(SharedString::from(row.id.clone()), crate::ui::adw::List::Plain, row.preset.name.clone())
+                .selected(selected).w_full()
+                .on_press(move |_, window, cx| {
                     if window.default_prevented() { return; }
                     pick.select_and_focus(index, false, &pick_auth, window, cx);
                     window.prevent_default(); cx.stop_propagation();

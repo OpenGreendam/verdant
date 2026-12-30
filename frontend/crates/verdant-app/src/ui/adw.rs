@@ -110,6 +110,16 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
             s.box_shadow.get_or_insert_default().push(outline);
             s
         }
+        "px-track" => s.px(px(10.)),
+        "py-row" => s.py(px(8.)),
+        "p-strip" => s.p(px(10.)),
+        "rounded-card" => s.rounded(px(12.)),
+        "border-row" => s.border_b_1().border_color(th.shade),
+        "bg-surface" => s.bg(th.surface),
+        "bg-surface-selected" => s.bg(mix(th.surface, th.accent, 0.16)),
+        "bg-card" => s.bg(th.card),
+        "bg-card-selected" => s.bg(mix(th.card, th.accent, 0.14)),
+        "text-disabled" => s.text_color(th.text_tertiary),
         "h-menu-item" => s.h(rem(MENU_ITEM)),
         "px-menu-item" => s.px(px(10.)),
         "w-switch" => s.w(px(46.)),
@@ -185,11 +195,6 @@ pub(crate) fn menu(id: impl Into<ElementId>) -> Surface {
     Surface::new(id, "menu").size_full()
 }
 
-/// The row of a menu. `current` is the one the pointer or the keys are on.
-pub(crate) fn menu_item(id: impl Into<ElementId>, current: bool) -> Surface {
-    Surface { current, ..Surface::new(id, "menu-item").w_full() }
-}
-
 /// The box of a number with its steps.
 pub(crate) fn spin(id: impl Into<ElementId>, compact: bool, focused: bool) -> Surface {
     Surface { focused, ..Surface::new(id, if compact { "spin-compact" } else { "spin" }).w_full() }
@@ -246,7 +251,7 @@ impl RenderOnce for Surface {
             let children = Rc::<RefCell<Vec<AnyElement>>>::default();
             let content = children.clone();
             let centred = self.variant == "scrim";
-            let row = matches!(self.variant, "menu-item" | "spin" | "spin-compact" | "spin-plain");
+            let row = matches!(self.variant, "spin" | "spin-compact" | "spin-plain");
             let control = AdwSurface::new(props.clone(), resolve)
                 .with_style_projection(|_, style| {
                     style.flex_grow = Some(1.);
@@ -271,6 +276,176 @@ impl RenderOnce for Surface {
         control.update(cx, |control, cx| control.set_props(props, cx));
         children.replace(self.children);
         self.place.child(control)
+    }
+}
+
+/// The list a row belongs to, which sets its look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum List {
+    /// Results in a dialog.
+    Plain,
+    Table,
+    Menu,
+    /// The tracks of the arrangement.
+    Tracks,
+    /// The channels of the mixer.
+    Strips,
+}
+
+/// One member of a list that keeps the focus and the keys itself. The methods of a GPUI element
+/// give it its place among the others; its look comes from the prototype.
+#[derive(IntoElement)]
+pub(crate) struct Row {
+    place: gpui::Stateful<Div>,
+    id: ElementId,
+    label: SharedString,
+    list: List,
+    role: Role,
+    selected: Option<bool>,
+    current: bool,
+    disabled: bool,
+    press: Option<RowPress>,
+    children: Vec<AnyElement>,
+}
+
+type RowPress = Rc<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
+
+pub(crate) fn row(id: impl Into<ElementId>, list: List, label: impl Into<SharedString>) -> Row {
+    let id = id.into();
+    let (label, role) = (label.into(), match list {
+        List::Table => Role::Row,
+        List::Menu => Role::MenuItem,
+        _ => Role::ListBoxOption,
+    });
+    let place = div();
+    #[cfg(test)]
+    let place = {
+        let id = id.clone();
+        place.on_children_prepainted(move |bounds, window, cx| {
+            if let Some(bounds) = bounds.first() {
+                super::test_press::place(window.window_handle().window_id(), &id, *bounds, cx);
+            }
+        })
+    };
+    Row {
+        place: place.id(id.clone()).flex().flex_none(),
+        id, label, list, role,
+        selected: None,
+        current: false,
+        disabled: false,
+        press: None,
+        children: Vec::new(),
+    }
+}
+
+impl Row {
+    pub(crate) fn kind(self, role: Role) -> Self { Self { role, ..self } }
+
+    pub(crate) fn selected(self, selected: bool) -> Self { Self { selected: Some(selected), ..self } }
+
+    /// The keys are on this row.
+    pub(crate) fn current(self, current: bool) -> Self { Self { current, ..self } }
+
+    pub(crate) fn disabled(self, disabled: bool) -> Self { Self { disabled, ..self } }
+
+    /// Heard for the pointer and for assistive technology. The keys go to the list.
+    pub(crate) fn on_press(self, press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        Self { press: Some(Rc::new(press)), ..self }
+    }
+}
+
+impl Styled for Row {
+    fn style(&mut self) -> &mut StyleRefinement { self.place.style() }
+}
+
+impl InteractiveElement for Row {
+    fn interactivity(&mut self) -> &mut gpui::Interactivity { self.place.interactivity() }
+}
+
+impl StatefulInteractiveElement for Row {}
+
+impl ParentElement for Row {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) { self.children.extend(elements); }
+}
+
+struct RowState {
+    control: Entity<adw_row::AdwRow>,
+    children: Rc<RefCell<Vec<AnyElement>>>,
+}
+
+impl RenderOnce for Row {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use adw_row::{AdwRow, AdwRowProps};
+        let list = self.list;
+        let props = AdwRowProps {
+            variant: match list {
+                List::Plain => "list",
+                List::Table => "table",
+                List::Menu => "menu",
+                List::Tracks => "track",
+                List::Strips => "strip",
+            }.to_owned(),
+            // The check of a menu item shows that it is on.
+            selected: self.selected.unwrap_or(false) && list != List::Menu,
+            current: self.current,
+            disabled: self.disabled,
+        };
+        let state = window.use_keyed_state((self.id.clone(), "row"), cx, |_, cx| {
+            let children = Rc::<RefCell<Vec<AnyElement>>>::default();
+            let content = children.clone();
+            thread_local! {
+                static SCOPE: adw_row::ContextScope = adw_row::ContextScope::new(resolve);
+            }
+            let control = SCOPE
+                .with(|scope| AdwRow::mount(props.clone(), scope, cx))
+                .unwrap_or_else(|_| unreachable!("the scope has a style resolver"));
+            control.update(cx, |control, cx| {
+                control.set_style_projection(|_, style| {
+                    style.flex_grow = Some(1.);
+                    style.min_size.width = Some(px(0.).into());
+                }, cx);
+                control.set_content(move |_, _| {
+                    let content = div().flex_1().min_w_0().flex().children(content.take());
+                    match list {
+                        List::Plain => content.items_center().gap(px(10.)),
+                        List::Table => content.items_center().gap(px(12.)),
+                        List::Menu => content.items_center(),
+                        List::Tracks => content.flex_col().gap(px(4.)),
+                        List::Strips => content.h_full().flex_col().gap(px(6.)),
+                    }
+                    .into_any_element()
+                }, cx);
+            });
+            RowState { control, children }
+        });
+        let (control, children) = {
+            let state = state.read(cx);
+            (state.control.clone(), state.children.clone())
+        };
+        control.update(cx, |control, cx| control.set_props(props, cx));
+        children.replace(self.children);
+        #[cfg(test)]
+        super::test_press::register(
+            &self.id,
+            super::test_press::Facts {
+                label: self.label.clone(),
+                role: self.role,
+                selected: self.selected,
+                disabled: self.disabled,
+            },
+            None,
+            window,
+            cx,
+        );
+        self.place
+            .role(self.role)
+            .aria_label(self.label)
+            .when_some(self.selected, |d, on| d.aria_selected(on))
+            .when(self.current, |d| d.aria_active_descendant())
+            .when_some(self.press.filter(|_| !self.disabled), |d, press| {
+                proto_ui_gpui_support::on_press(d, move |event, window, cx| press(event, window, cx))
+            })
+            .child(control)
     }
 }
 

@@ -181,17 +181,6 @@ mod __pui_generated {
                         ],
                     ),
                     (
-                        __pui_cse_0 == "menu-item",
-                        &[
-                            "flex",
-                            "items-center",
-                            "w-full",
-                            "h-menu-item",
-                            "px-menu-item",
-                            "rounded-control",
-                        ],
-                    ),
-                    (
                         __pui_cse_0 == "spin",
                         &[
                             "flex",
@@ -240,9 +229,6 @@ mod __pui_generated {
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
-            if __pui_cse_0 == "menu-item" && self.props.current {
-                (self.resolve_token)("bg-flat-hover", node.style());
-            }
             if __pui_cse_0 == "switch" && self.props.current {
                 (self.resolve_token)("bg-accent", node.style());
             }
