@@ -605,6 +605,7 @@ fn master_fader(editor: Entity<Editor>, mdb: i32) -> impl IntoElement { mixer_sc
 #[cfg(test)]
 mod pointer_boundary_tests {
     use super::*;
+    use crate::native_test_support::{drag_to, press, release};
     use gpui::{AppContext, Render, TestAppContext, Window, WindowHandle, size};
 
     struct Harness { editor: Entity<Editor>, master: bool, control: MixerControl }
@@ -652,37 +653,27 @@ mod pointer_boundary_tests {
         crate::ui::scalar::test_scalar_snapshot(window, &scalar_key(host, cx), cx)
             .expect("mounted production mixer scalar")
     }
-    fn down(host: &Harness, window: &mut Window, cx: &mut gpui::App) {
-        let s = snap(host, window, cx);
-        assert!(s.bounds.size.width >= px(139.) && s.bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {:?}", s.bounds);
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: s.bounds.center(), button: MouseButton::Left, ..Default::default()
-        }), cx);
-        assert_eq!(snap(host, window, cx).phase, "armed", "the compiled source owns press admission");
-        let ed = host.editor.read(cx);
-        assert!(if host.master { ed.interaction.master_drag().is_some() } else { ed.interaction.mixer_drag().is_some() });
-        assert!(window.captured_hitbox().is_some());
+    fn down(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
+        let bounds = window.update(cx, |host, window, cx| snap(host, window, cx).bounds).unwrap();
+        assert!(bounds.size.width >= px(139.) && bounds.size.height >= px(119.), "canvas-only scalar root must fill the actual mixer control: {bounds:?}");
+        press(window, bounds.center(), cx);
+        window.update(cx, |host, window, cx| {
+            assert_eq!(snap(host, window, cx).phase, "armed", "the compiled source owns press admission");
+            let ed = host.editor.read(cx);
+            assert!(if host.master { ed.interaction.master_drag().is_some() } else { ed.interaction.mixer_drag().is_some() });
+            assert!(window.captured_hitbox().is_some());
+        }).unwrap();
     }
     #[gpui::test]
     fn all_mixer_controls_discard_outside_motion_or_terminal_sample(cx: &mut TestAppContext) {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] { for terminal in [false, true] {
             let window = open(cx, master, control);
-            window.update(cx, |host, window, cx| {
-                down(host, window, cx);
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: point(px(100.0), px(30.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                let outside = point(px(-20.0), px(60.0));
-                if terminal {
-                    window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
-                } else {
-                    window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
-                }
-                assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event");
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(100.0), px(30.0)), button: MouseButton::Left, ..Default::default() }), cx);
-            }).unwrap();
-            // All inputs above share one update. GPUI now delivers the queued
-            // preview and cancellation before we inspect the editor transaction.
+            down(window, cx);
+            drag_to(window, point(px(100.0), px(30.0)), false, cx);
+            let outside = point(px(-20.0), px(60.0));
+            if terminal { release(window, outside, false, cx); } else { drag_to(window, outside, false, cx); }
+            window.update(cx, |_, window, _| assert!(window.captured_hitbox().is_none(), "outside motion cancels before a leave/up event")).unwrap();
+            release(window, point(px(100.0), px(30.0)), false, cx);
             window.update(cx, |host, window, cx| {
                 let ed = host.editor.read(cx);
                 assert!(ed.interaction.mixer_drag().is_none() && ed.interaction.master_drag().is_none());
@@ -697,13 +688,8 @@ mod pointer_boundary_tests {
     fn all_mixer_controls_commit_the_in_window_up_sample_outside_the_control(cx: &mut TestAppContext) {
         for master in [false, true] { for control in [MixerControl::Pan, MixerControl::Fader] {
             let window = open(cx, master, control);
-            window.update(cx, |host, window, cx| {
-                down(host, window, cx);
-                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-                    position: point(px(240.0), px(170.0)), button: MouseButton::Left, ..Default::default()
-                }), cx);
-                assert!(window.captured_hitbox().is_none());
-            }).unwrap();
+            down(window, cx);
+            release(window, point(px(240.0), px(170.0)), false, cx);
             window.update(cx, |host, window, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 1, "a stopped bubble cannot discard the valid terminal sample");
                 assert_eq!(snap(host, window, cx).phase, "idle");
@@ -725,7 +711,7 @@ mod pointer_boundary_tests {
     fn pan_previews_survive_quantized_repaint_and_commit_once(cx: &mut TestAppContext) {
         for master in [false, true] { for fine in [false, true] {
             let window = open(cx, master, MixerControl::Pan);
-            window.update(cx, |host, window, cx| down(host, window, cx)).unwrap();
+            down(window, cx);
             crate::native_test_support::frames(window, cx);
             for x in [80.0, 95.0] {
                 window.update(cx, |_, window, cx| {
@@ -852,17 +838,12 @@ mod escape_route_tests {
                 let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).expect("one Mixer slider");
                 let accepted = s.value;
                 let start = s.bounds.center();
-                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-                    position: start, button: MouseButton::Left, ..Default::default()
-                }), cx);
-                window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-                    position: start + point(px(22.0), px(0.0)),
-                    pressed_button: Some(MouseButton::Left), ..Default::default()
-                }), cx);
-                assert!(window.captured_hitbox().is_some());
                 (accepted, start)
             }).unwrap();
+            crate::native_test_support::press(window, start, cx);
+            crate::native_test_support::drag_to(window, start + point(px(22.0), px(0.0)), false, cx);
             cx.update_window(window.into(), |_, window, cx| {
+                assert!(window.captured_hitbox().is_some());
                 let s = crate::ui::scalar::test_scalar_snapshot(window, &key, cx).unwrap();
                 assert_eq!(s.phase, "dragging");
                 assert_ne!(s.value, accepted);

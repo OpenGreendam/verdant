@@ -2,14 +2,13 @@
 //! capture, coordinate mapping, focus, accessibility and the editor boundary.
 
 use std::{
-    cell::Cell,
     collections::VecDeque,
     rc::Rc,
 };
 
 use gpui::{
     AccessibleAction, App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, HitboxBehavior,
-    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce, Role,
+    IntoElement, KeyDownEvent, Pixels, RenderOnce, Role,
     SharedString, WeakEntity, Window, canvas, div, prelude::*,
 };
 use proto_ui_gpui_support::ActionOutcome;
@@ -504,7 +503,6 @@ struct ScalarState {
     track_geometry: Option<TrackGeometry>,
     // Native deltas can arrive before a queued begin publishes its projection.
     mapping_origin: Option<f64>,
-    double_click: Rc<Cell<bool>>,
     contact: Rc<Contact>,
     capture: Option<OwnedPointerCapture>,
     bounds: Option<Bounds<Pixels>>,
@@ -556,6 +554,7 @@ impl ScalarBinding {
     fn pointer_value(
         state: &ScalarState,
         sample: &MoveGestureSample,
+        terminal: bool,
         window: &Window,
         cx: &App,
     ) -> Option<f64> {
@@ -565,7 +564,7 @@ impl ScalarBinding {
             || state.target.editor.upgrade()?.read(cx).active_control_contact()
                 .is_none_or(|current| !Rc::ptr_eq(&current, &state.contact))
             || (sample.input == MoveGestureInput::Mouse
-                && !state.capture.as_ref().is_some_and(|c| c.is_current(window, cx)))
+                && !state.capture.as_ref().is_some_and(|c| if terminal { c.ends_here(window, cx) } else { c.is_current(window, cx) }))
         {
             return None;
         }
@@ -642,7 +641,7 @@ impl MoveGestureBinding for ScalarBinding {
     fn on_start(&self, sample: &MoveGestureSample, window: &mut Window, cx: &mut App) {
         let Some(ent) = self.state.upgrade() else { return };
         let state = ent.read(cx);
-        let double = sample.input == MoveGestureInput::Mouse && state.double_click.replace(false);
+        let double = sample.double;
         let focus = state.focus.clone();
         let spec = &state.spec;
         let edit = double && spec.double_action == "edit";
@@ -722,7 +721,7 @@ impl MoveGestureBinding for ScalarBinding {
         let Some(ent) = self.state.upgrade() else { return };
         let state = ent.read(cx);
         if state.contact.input.get() != Some(sample.input) { return; }
-        let Some(value) = Self::pointer_value(state, sample, window, cx) else {
+        let Some(value) = Self::pointer_value(state, sample, false, window, cx) else {
             if let Some(lease) = state.lease.clone() {
                 lease.cancel(MoveGestureCancelReason::HostCancel, window, cx);
             }
@@ -737,7 +736,7 @@ impl MoveGestureBinding for ScalarBinding {
         let Some(ent) = self.state.upgrade() else { return };
         let state = ent.read(cx);
         if state.contact.input.get() != Some(sample.input) { return; }
-        let Some(value) = Self::pointer_value(state, sample, window, cx) else {
+        let Some(value) = Self::pointer_value(state, sample, true, window, cx) else {
             self.on_cancel(MoveGestureCancelReason::HostCancel, Some((window, cx)));
             return;
         };
@@ -873,7 +872,6 @@ impl RenderOnce for Scalar {
                 geometry: self.geometry.clone(),
                 track_geometry: self.track_geometry.clone(),
                 mapping_origin: None,
-                double_click: Rc::new(Cell::new(false)),
                 contact,
                 capture: None,
                 bounds: None,
@@ -916,7 +914,7 @@ impl RenderOnce for Scalar {
             s.spec = spec.clone();
         });
 
-        let (focus, display, lease, double_click, state_weak) = {
+        let (focus, display, lease, state_weak) = {
             let s = state.read(cx);
             let projection = s.control.proto.read(cx).projection();
             (
@@ -928,7 +926,6 @@ impl RenderOnce for Scalar {
                     focus_visible: projection.focused(),
                 },
                 s.lease.clone(),
-                s.double_click.clone(),
                 state.downgrade(),
             )
         };
@@ -995,7 +992,7 @@ impl RenderOnce for Scalar {
             .child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                    move |bounds, hitbox, window, cx| {
+                    move |bounds, hitbox, _window, cx| {
                         if let Some(ent) = canvas_state.upgrade() {
                             ent.update(cx, |s, _| {
                                 s.bounds = Some(bounds);
@@ -1008,29 +1005,17 @@ impl RenderOnce for Scalar {
                                 cx.set_global(TestScalarInfo::default());
                             }
                             cx.global_mut::<TestScalarInfo>().0.insert(
-                                (window.window_handle().window_id(), test_key.to_string()),
+                                (_window.window_handle().window_id(), test_key.to_string()),
                                 (bounds, test_min, test_max, test_active, test_focused, canvas_state.clone(), test_mount.clone()),
                             );
                         }
-                        if let Some(lease) = &lease {
-                            lease.install(bounds, &hitbox, window);
-                        }
-                        let dc = double_click.clone();
-                        let hb = hitbox.clone();
-                        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
-                            if phase.capture()
-                                && event.button == MouseButton::Left
-                                && hb.is_hovered(window)
-                            {
-                                dc.set(event.click_count >= 2);
-                            }
-                        });
                     },
                 )
                 .absolute()
                 .inset_0()
                 .size_full(),
             )
+            .children(lease.map(|lease| lease.region(spec.disabled)))
             .child(visual)
     }
 }

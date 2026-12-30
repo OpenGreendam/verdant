@@ -85,6 +85,16 @@ impl OwnedPointerCapture {
                 captures.active.get(&self.window.window_id()) == Some(&self.generation))
     }
 
+    /// Whether the release still belongs to this contact. GPUI gives the pointer up right after it has
+    /// dispatched a release, and a compiled region reports the end after that. Only another gesture
+    /// that took the pointer meanwhile can revoke it.
+    pub(crate) fn ends_here(&self, window: &Window, cx: &App) -> bool {
+        self.active && self.window == window.window_handle()
+            && window.captured_hitbox().is_none_or(|hitbox| hitbox == self.hitbox)
+            && cx.try_global::<Captures>().is_some_and(|captures|
+                captures.active.get(&self.window.window_id()) == Some(&self.generation))
+    }
+
     pub(crate) fn acquire(hitbox: HitboxId, window: &mut Window, cx: &mut App) -> Self {
         if cx.try_global::<Captures>().is_none() { cx.set_global(Captures::default()); }
         let handle = window.window_handle();

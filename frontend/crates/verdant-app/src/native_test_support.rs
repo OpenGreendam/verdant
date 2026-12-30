@@ -49,6 +49,32 @@ pub(crate) fn frames<T: Render + 'static>(window: WindowHandle<T>, cx: &mut Test
     }
 }
 
+/// One event of the platform. Each is an update of its own, as it is outside a test, so what a
+/// compiled gesture says about it has arrived when this returns.
+pub(crate) fn send(window: impl Into<gpui::AnyWindowHandle>, event: gpui::PlatformInput, cx: &mut TestAppContext) {
+    cx.update_window(window.into(), |_, window, cx| { window.dispatch_event(event, cx); }).unwrap();
+}
+
+fn held(shift: bool) -> gpui::Modifiers { gpui::Modifiers { shift, ..Default::default() } }
+
+pub(crate) fn press(window: impl Into<gpui::AnyWindowHandle>, position: gpui::Point<gpui::Pixels>, cx: &mut TestAppContext) {
+    send(window, gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+        position, button: gpui::MouseButton::Left, ..Default::default()
+    }), cx);
+}
+
+pub(crate) fn drag_to(window: impl Into<gpui::AnyWindowHandle>, position: gpui::Point<gpui::Pixels>, shift: bool, cx: &mut TestAppContext) {
+    send(window, gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+        position, pressed_button: Some(gpui::MouseButton::Left), modifiers: held(shift),
+    }), cx);
+}
+
+pub(crate) fn release(window: impl Into<gpui::AnyWindowHandle>, position: gpui::Point<gpui::Pixels>, shift: bool, cx: &mut TestAppContext) {
+    send(window, gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+        position, button: gpui::MouseButton::Left, modifiers: held(shift), ..Default::default()
+    }), cx);
+}
+
 pub(crate) fn transport_diagnostics(ed: &mut Editor) -> String {
     format!("revision={}, loading={}, callback_budget={}, retired_chain={}, applied_timeline={}, {}, notices={:?}",
         ed.revision().get(), ed.inserts_loading, ed.audio.callback_budget(),

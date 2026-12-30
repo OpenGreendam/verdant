@@ -488,39 +488,37 @@ mod tests {
             .center()
     }
 
-    fn hold_knob(editor: &Entity<Editor>, window: &mut Window, cx: &mut gpui::App) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<gpui::Pixels>) {
-        let start = gain_knob_center(window, cx);
-        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
-            position: start, button: MouseButton::Left, ..Default::default()
-        }), cx);
-        window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
-            position: start + point(px(0.0), px(-36.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
-        }), cx);
-        let contact = editor.read(cx).active_control_contact().expect("knob contact active");
+    fn hold_knob(editor: &Entity<Editor>, window: WindowHandle<Editor>, cx: &mut TestAppContext) -> (std::rc::Rc<crate::ui::knob::Contact>, gpui::Point<gpui::Pixels>) {
+        let start = cx.update_window(window.into(), |_, window, cx| gain_knob_center(window, cx)).unwrap();
+        crate::native_test_support::press(window, start, cx);
+        crate::native_test_support::drag_to(window, start + point(px(0.0), px(-36.0)), false, cx);
+        let contact = editor.read_with(cx, |editor, _| editor.active_control_contact()).expect("knob contact active");
         assert!(contact.is_active());
         (contact, start)
     }
 
-    fn release_knob(start: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
-        window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
-            position: start + point(px(0.0), px(-36.0)), button: MouseButton::Left, ..Default::default()
-        }), cx);
+    fn release_knob(start: gpui::Point<gpui::Pixels>, window: WindowHandle<Editor>, cx: &mut TestAppContext) {
+        crate::native_test_support::release(window, start + point(px(0.0), px(-36.0)), false, cx);
+    }
+
+    fn revision(editor: &Entity<Editor>, cx: &TestAppContext) -> u64 {
+        editor.read_with(cx, |editor, _| editor.revision().get())
     }
 
     #[gpui::test]
     fn toolbar_close_cancels_a_held_knob_before_detach_and_late_up(cx: &mut TestAppContext) {
         let (main, editor, windows) = native_windows(cx, 1);
         let native = windows[0].clone();
+        let (contact, start) = hold_knob(&editor, main, cx);
         cx.update_window(main.into(), |_, window, cx| {
-            let (contact, start) = hold_knob(&editor, window, cx);
             let view = native.clone();
             toolbar_command(editor.downgrade(), view.downgrade(), ToolbarAction::Close)(None, window, cx);
             assert!(!contact.is_active());
             assert!(!editor.read(cx).has_control_contact());
             assert_eq!(editor.read(cx).revision().get(), 0);
-            release_knob(start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 0);
         }).unwrap();
+        release_knob(start, main, cx);
+        assert_eq!(revision(&editor, cx), 0);
         crate::native_test_support::frames(main, cx);
         main.update(cx, |ed, _, _| assert_eq!(ed.revision().get(), 0)).unwrap();
     }
@@ -543,8 +541,8 @@ mod tests {
             }).unwrap();
             cx.run_until_parked();
             native.read_with(cx, |view, _| assert!(view.held_notes.contains(&60)));
+            let (contact, start) = hold_knob(&editor, main, cx);
             cx.update_window(main.into(), |_, window, cx| {
-                let (contact, start) = hold_knob(&editor, window, cx);
                 let view = native.clone();
                 if matches!(action, ToolbarAction::Keyboard) {
                     assert!(view.read(cx).held_notes.contains(&60), "a performance note is still held before hiding its keyboard");
@@ -573,8 +571,10 @@ mod tests {
                 }
                 assert!(!contact.is_active());
                 assert!(!editor.read(cx).has_control_contact());
-                release_knob(start, window, cx);
-                assert_eq!(editor.read(cx).revision().get(), 0, "layout commands cannot commit a held preview");
+            }).unwrap();
+            release_knob(start, main, cx);
+            assert_eq!(revision(&editor, cx), 0, "layout commands cannot commit a held preview");
+            cx.update_window(main.into(), |_, window, cx| {
                 for key in if matches!(action, ToolbarAction::Keyboard) { &["a", "s"][..] } else { &["a"][..] } {
                     window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
                         keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -586,19 +586,17 @@ mod tests {
         native.read_with(cx, |view, _| {
             assert!(view.held_notes.is_empty(), "queued note work cannot restart the hidden keyboard");
         });
-        cx.update_window(main.into(), |_, window, cx| {
-            let (_contact, start) = hold_knob(&editor, window, cx);
-            release_knob(start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 1, "a fresh lease remains usable after both layout changes");
-        }).unwrap();
+        let (_contact, start) = hold_knob(&editor, main, cx);
+        release_knob(start, main, cx);
+        assert_eq!(revision(&editor, cx), 1, "a fresh lease remains usable after both layout changes");
     }
 
     #[gpui::test]
     fn toolbar_activation_cancels_the_drag_and_preserves_a_replacement(cx: &mut TestAppContext) {
         let (main, editor, windows) = native_windows(cx, 1);
         let native = windows[0].clone();
-        let (replacement_contact, new_start) = cx.update_window(main.into(), |_, window, cx| {
-            let (contact, old_start) = hold_knob(&editor, window, cx);
+        let (contact, old_start) = hold_knob(&editor, main, cx);
+        cx.update_window(main.into(), |_, window, cx| {
             let target = native.read(cx).target.clone();
             let track = target.track_id().unwrap();
             let key = crate::instrument::instrument_key_for_generation(track, verdant_plugins::builtin_dsp::SYNTH_ID, editor.read(cx).document_generation);
@@ -606,18 +604,16 @@ mod tests {
                 slot: crate::instrument::INSTRUMENT_SLOT, key: Some(key),
             })(None, window, cx);
             assert!(!contact.is_active());
-            release_knob(old_start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 0);
-            hold_knob(&editor, window, cx)
         }).unwrap();
+        release_knob(old_start, main, cx);
+        assert_eq!(revision(&editor, cx), 0);
+        let (replacement_contact, new_start) = hold_knob(&editor, main, cx);
         crate::native_test_support::frames(main, cx);
-        cx.update_window(main.into(), |_, window, cx| {
-            assert!(replacement_contact.is_active());
-            assert!(editor.read(cx).has_control_contact());
-            release_knob(new_start, window, cx);
-            assert_eq!(editor.read(cx).revision().get(), 1, "only the replacement drag commits");
-            assert!(!editor.read(cx).has_control_contact());
-        }).unwrap();
+        assert!(replacement_contact.is_active());
+        assert!(editor.read_with(cx, |editor, _| editor.has_control_contact()));
+        release_knob(new_start, main, cx);
+        assert_eq!(revision(&editor, cx), 1, "only the replacement drag commits");
+        assert!(!editor.read_with(cx, |editor, _| editor.has_control_contact()));
     }
 
     #[gpui::test]
