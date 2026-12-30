@@ -1248,7 +1248,7 @@ struct SurfaceHost {
     /// Follows the hand from a press that the canvas takes to its release.
     region: Entity<VerdantDragRegion>,
     _samples: gpui::Subscription,
-    draw: DrawCallback,
+    draw: Rc<RefCell<DrawCallback>>,
     focus: FocusHandle,
     _window_sub: Option<gpui::Subscription>,
     _blur_sub: Option<gpui::Subscription>,
@@ -1311,7 +1311,6 @@ impl Render for SurfaceHost {
 
         let input = self.input.clone();
         let context = self.input.clone();
-        let child = (self.draw)(self.input.clone());
         div()
             .relative()
             .id(ElementId::from(SharedString::from(format!(
@@ -1319,7 +1318,6 @@ impl Render for SurfaceHost {
                 self.surface_key.1
             ))))
             .size_full()
-            .overflow_hidden()
             .track_focus(&self.focus)
             .role(gpui::Role::Group)
             .aria_label(label)
@@ -1381,10 +1379,8 @@ impl Render for SurfaceHost {
                     }
                 }
             })
-            // Under the canvas: whatever lies on it hears a press first.
-            .child(div().absolute().inset_0().child(self.region.clone())
-                .on_mouse_down(MouseButton::Right, move |event, window, cx| context.context(event, window, cx)))
-            .child(child)
+            .on_mouse_down(MouseButton::Right, move |event, window, cx| context.context(event, window, cx))
+            .child(self.region.clone())
             .into_any_element()
     }
 }
@@ -1423,7 +1419,14 @@ impl RenderOnce for Surface {
                 target,
                 canvas: Rc::default(),
             };
-            let region = cx.new(|_| VerdantDragRegion::new(VerdantDragRegionProps { disabled }, crate::ui::adw::resolve));
+            let draw = Rc::new(RefCell::new(self.draw.clone()));
+            let (drawn, given) = (draw.clone(), input.clone());
+            let region = VerdantDragRegion::new(VerdantDragRegionProps { disabled }, crate::ui::adw::resolve)
+                .with_content(move |_, _| {
+                    let draw = drawn.borrow().clone();
+                    draw(given.clone())
+                });
+            let region = cx.new(|_| region);
             let taker = input.clone();
             region.read(cx).axis_handle().admit(move |press, window, cx| taker.admit(press, window, cx));
             let follower = input.clone();
@@ -1447,7 +1450,7 @@ impl RenderOnce for Surface {
                 input,
                 region,
                 _samples: samples,
-                draw: self.draw.clone(),
+                draw,
                 focus,
                 _window_sub,
                 _blur_sub,
@@ -1478,8 +1481,11 @@ impl RenderOnce for Surface {
                 state.command_mode = self.command_mode.into();
                 state.attached = true;
             }
-            host.draw = self.draw;
-            host.region.update(cx, |region, cx| region.set_props(VerdantDragRegionProps { disabled }, cx));
+            host.draw.replace(self.draw);
+            host.region.update(cx, |region, cx| {
+                region.set_props(VerdantDragRegionProps { disabled }, cx);
+                cx.notify();
+            });
             if should_cancel {
                 let input = host.input.clone();
                 let wh = window.window_handle();
