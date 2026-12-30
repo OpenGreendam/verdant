@@ -99,6 +99,11 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         }
         "h-menu-item" => s.h(rem(MENU_ITEM)),
         "px-menu-item" => s.px(px(10.)),
+        "w-switch" => s.w(px(46.)),
+        "h-switch" => s.h(px(26.)),
+        "p-switch" => s.p(px(3.)),
+        "rounded-switch" => s.rounded(px(13.)),
+        "bg-switch" => s.bg(fill(0.20)),
         "px-field" => s.px(px(10.)),
         "px-toast" => s.px(px(18.)),
         "py-toast" => s.py(px(9.)),
@@ -175,6 +180,12 @@ pub(crate) fn menu_item(id: impl Into<ElementId>, current: bool) -> Surface {
 /// The box of a number with its steps.
 pub(crate) fn spin(id: impl Into<ElementId>, compact: bool, focused: bool) -> Surface {
     Surface { focused, ..Surface::new(id, if compact { "spin-compact" } else { "spin" }).w_full() }
+}
+
+/// The picture of a switch, for a control that carries its role and its press (GtkSwitch).
+pub(crate) fn switch(on: bool) -> Surface {
+    Surface { current: on, ..Surface::new("switch", "switch") }
+        .child(div().when(on, |d| d.ml(px(20.))).size(px(20.)).rounded_full().bg(gpui::rgb(0xffffff)).shadow_sm())
 }
 
 struct SurfaceState {

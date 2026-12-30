@@ -10,13 +10,15 @@ const VARIANTS = [
   'menu-item',
   'spin',
   'spin-compact',
+  'switch',
 ] as const;
 
 /**
  * An area that holds other content, in the style of libadwaita.
  *
  * It has no meaning of its own: what it holds, such as a text input, names itself. `focused` and
- * `invalid` say what that content is doing, and `current` marks the row the keys act on.
+ * `invalid` say what that content is doing, and `current` marks the row the keys act on
+ * or the switch that is on.
  */
 export default definePrototype({
   name: 'adw-surface',
@@ -42,7 +44,15 @@ export default definePrototype({
     variant('spin', 'flex items-center w-full h-control bg-control rounded-control text-body');
     variant('spin-compact', 'flex items-center w-full h-control-compact bg-control rounded-control-compact text-body');
 
-    def.rule({ when: (read) => read.get(props.current), style: tw('bg-flat-hover') });
+    variant('switch', 'w-switch h-switch p-switch rounded-switch bg-switch');
+    def.rule({
+      when: (read) => read.get(props.variant) === 'menu-item' && read.get(props.current),
+      style: tw('bg-flat-hover'),
+    });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'switch' && read.get(props.current),
+      style: tw('bg-accent'),
+    });
     def.rule({ when: (read) => read.get(props.focused), style: tw('ring-field') });
     def.rule({ when: (read) => read.get(props.invalid), style: tw('ring-invalid') });
     def.rule({ when: (read) => read.get(props.disabled), style: tw('opacity-50') });

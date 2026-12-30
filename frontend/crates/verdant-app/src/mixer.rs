@@ -58,7 +58,8 @@ pub fn mixer(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> 
         .id("mixer")
         .size_full()
         .flex()
-        .bg(th.view)
+        // Below the strips, which are cards and would not show on the white of a view.
+        .bg(th.surface)
         .rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
         .p(px(8.0))
         .gap(px(8.0))
@@ -271,7 +272,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                         .flex_col()
                         .gap(px(2.0))
                         .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
-                        .child(div().text_size(px(9.0)).truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
+                        .child(div().text_xs().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
                         .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                             ed.open_master_insert_editor(slot, cx);
                             cx.stop_propagation();
@@ -313,25 +314,27 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         .child(
             div()
                 .flex()
+                .h(gpui::rems(1.75))
+                .flex_none()
                 .items_center()
                 .justify_between()
-                .child(div().text_sm().font_weight(FontWeight::BOLD).child("主总线"))
+                .child(div().id("master-title").text_sm().font_weight(FontWeight::BOLD).child("主总线")
+                    .tooltip(|_, cx| crate::ui::adw::tooltip("立体声输出 · 软削波保护".into(), cx)))
                 .child(
                     div()
                         .px(px(5.0))
                         .py(px(1.0))
                         .rounded(px(6.0))
-                        .bg(if clipped { th.error } else { th.view })
-                        .text_size(px(10.0))
-                        .font_family("monospace")
+                        .bg(if clipped { th.error } else { th.control })
+                        .text_xs()
+                        .font_features(crate::theme::tabular_figures())
                         .text_color(if clipped { th.accent_text } else { th.text_secondary })
                         .child(peak_str),
                 ),
         )
-        .child(div().text_xs().text_color(th.text_secondary).child("立体声输出 · 软削波保护"))
         .child(slots)
         .child(
-            route_button("add-master-insert", "+ 主总线插入…", false).authority(mixer_authority(ed))
+            route_button("add-master-insert", "插入效果…", false).icon("plus").aria_label("主总线插入效果…").authority(mixer_authority(ed))
                 .on_click(cx.listener(|ed, _: &Activation, window, cx| {
                     master_plugin_picker(ed, window.mouse_position(), window, cx);
                     cx.stop_propagation();
@@ -352,21 +355,19 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         .child(
             div()
                 .flex()
-                .p(px(2.0))
-                .gap(px(2.0))
-                .rounded(px(8.0))
-                .bg(th.control)
+                .gap(px(4.0))
                 .child(
                     toggle_button(ed, ToggleTarget::MasterMute,
-                        if master.muted { "M 已静音" } else { "M 静音" }, "master-mute", cx)
+                        "M", "master-mute", cx).aria_label("主总线静音")
                     .flex_1(),
                 )
                 .child(
-                    toggle_button(ed, ToggleTarget::MasterAutomation, "A 自动化", "master-auto", cx)
+                    toggle_button(ed, ToggleTarget::MasterAutomation, "A", "master-auto", cx).aria_label("主总线自动化")
                     .flex_1(),
-                ),
+                )
+                .child(selectable_command_button(ed, AppCommand::ExportAudio, if ed.export_busy { "导出中" } else { "导出…" }, "export-wav", None, cx)
+                    .aria_label("导出 WAV…").tooltip("导出 WAV…").flex_none()),
         )
-        .child(selectable_command_button(ed, AppCommand::ExportAudio, if ed.export_busy { "正在导出…" } else { "导出 WAV…" }, "export-wav", None, cx))
 }
 
 fn master_plugin_picker(ed: &mut Editor, anchor: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut Context<Editor>) {
@@ -423,7 +424,7 @@ fn strip(
                 .authority(mixer_authority(ed))
                 .aria_description("点击打开原生界面；右键打开旁通和移除菜单")
                 .flex_none()
-                .min_h(px(38.0))
+                .min_h(px(42.0))
                 .px(px(6.0))
                 .py(px(3.0))
                 .rounded(px(8.0))
@@ -431,7 +432,7 @@ fn strip(
                 .flex()
                 .flex_col()
                 .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
-                .child(div().text_size(px(9.0)).truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
+                .child(div().text_xs().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
                 .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if expected_key.is_none_or(|key| ed.live_insert(&open_track, slot).is_some_and(|handle| handle.key() == key)) && ed.select_track(open_track.clone(), cx) {
                         ed.open_insert_editor(&open_track, slot, cx);
@@ -488,18 +489,20 @@ fn strip(
         .child(
             div()
                 .flex()
+                .h(gpui::rems(1.75))
+                .flex_none()
                 .items_center()
                 .gap(px(5.0))
-                .child(div().size(px(10.0)).rounded(px(5.0)).bg(color))
+                .child(div().size(px(10.0)).flex_none().rounded(px(5.0)).bg(color))
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(header.name.clone()))
                 .child(
                     div()
                         .px(px(4.0))
                         .py(px(1.0))
                         .rounded(px(6.0))
-                        .bg(if clipped { th.error } else { th.view })
-                        .text_size(px(9.5))
-                        .font_family("monospace")
+                        .bg(if clipped { th.error } else { th.control })
+                        .text_xs()
+                        .font_features(crate::theme::tabular_figures())
                         .text_color(if clipped { th.accent_text } else { th.text_secondary })
                         .child(peak_str),
                 )
@@ -512,7 +515,7 @@ fn strip(
                 ),
         )
         .child(slots)
-        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx))
+        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx).icon("plus"))
         .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
         .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
         .child(
@@ -528,10 +531,7 @@ fn strip(
         .child(
             div()
                 .flex()
-                .p(px(2.0))
-                .gap(px(2.0))
-                .rounded(px(8.0))
-                .bg(th.control)
+                .gap(px(4.0))
                 .child(toggle_button(ed, ToggleTarget::TrackMute(id.clone()), "M", format!("mix-mute-{id}"), cx).flex_1())
                 .child(
                     toggle_button(ed, ToggleTarget::TrackSolo(id.clone()), "S", format!("mix-solo-{id}"), cx)

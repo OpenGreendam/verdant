@@ -277,14 +277,6 @@ fn row(name: &str, value: impl Into<SharedString>, th: Theme) -> Div {
         .child(div().max_w(px(150.0)).flex_none().truncate().text_color(th.text_secondary).child(value.into()))
 }
 
-/// A GtkSwitch: 46×26 track, white knob, accent when on.
-pub(crate) fn switch(on: bool, th: Theme) -> Div {
-    div().w(px(46.0)).h(px(26.0)).flex_none().rounded(px(13.0)).p(px(3.0)).flex().items_center()
-        .when(on, |d| d.justify_end())
-        .bg(if on { th.accent } else { th.control_pressed })
-        .child(div().size(px(20.0)).rounded(px(10.0)).bg(gpui::rgb(0xffffff)).shadow_sm())
-}
-
 /// AdwSwitchRow: title (and optional subtitle) with a switch; the whole row toggles.
 pub(crate) fn switch_row(ed: &Editor, cmd: AppCommand, key: &'static str, title: &str, subtitle: Option<String>, on: bool, cx: &mut Context<Editor>) -> Button {
     let th = ed.theme;
@@ -294,7 +286,7 @@ pub(crate) fn switch_row(ed: &Editor, cmd: AppCommand, key: &'static str, title:
         .child(div().flex_1().min_w_0().flex().flex_col()
             .child(div().text_sm().text_color(th.text).child(title.to_string()))
             .children(subtitle.map(|s| div().text_xs().text_color(th.text_secondary).child(s))))
-        .child(switch(on, th));
+        .child(crate::ui::adw::switch(on));
     crate::ui_controls::bind_command_action(ed, cmd, row, Some(on), cx)
 }
 

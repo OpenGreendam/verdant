@@ -215,12 +215,25 @@ mod __pui_generated {
                             "text-body",
                         ],
                     ),
+                    (
+                        __pui_cse_0 == "switch",
+                        &[
+                            "w-switch",
+                            "h-switch",
+                            "p-switch",
+                            "rounded-switch",
+                            "bg-switch",
+                        ],
+                    ),
                 ],
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
-            if self.props.current {
+            if __pui_cse_0 == "menu-item" && self.props.current {
                 (self.resolve_token)("bg-flat-hover", node.style());
+            }
+            if __pui_cse_0 == "switch" && self.props.current {
+                (self.resolve_token)("bg-accent", node.style());
             }
             if self.props.focused {
                 (self.resolve_token)("ring-field", node.style());

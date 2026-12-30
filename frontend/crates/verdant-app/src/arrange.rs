@@ -334,8 +334,8 @@ fn native_region_lanes(editor: Entity<Editor>, input: gesture_surface::Input) ->
         });
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }, move |bounds, hitbox, window, cx| {
-        let mut texts = Texts::new(); let mut labels = Vec::new();
-        paint_regions(&editor, bounds, window, cx, &mut texts, &mut labels); flush_texts(window, cx, bounds, texts);
+        let mut labels = Vec::new();
+        paint_regions(&editor, bounds, window, cx, &mut labels);
         for (clip_bounds, label) in labels { flush_texts(window, cx, clip_bounds, label); }
         let e = editor.clone(); let policy = input.clone();
         gesture_surface::install_pointer_input(&input, bounds, &hitbox, window, move |event, window, cx| {
@@ -398,7 +398,7 @@ fn edit_audio_region(ed:&mut Editor,edit:AudioRegionEdit,cx:&mut Context<Editor>
     })();if let Err(error)=result{ed.notice(error);}cx.notify();
 }
 
-fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Window, cx: &App, texts: &mut Texts, labels: &mut Vec<(Bounds<Pixels>, Texts)>) {
+fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Window, cx: &App, labels: &mut Vec<(Bounds<Pixels>, Texts)>) {
     let ed = editor.read(cx);
     let (th, vp, o) = (ed.theme, ed.arrange, bounds.origin);
     let (w, height) = (bounds.size.width.as_f32() as f64, bounds.size.height.as_f32() as f64);
@@ -439,7 +439,10 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                 };
                 window.paint_quad(quad(b(left, body_y, (right - left).max(2.0), body_h, o), px(4.0), if blocked { th.control } else { mix(color, th.window, 0.5) },
                     px(1.0), if blocked { th.error } else { color }, if blocked { BorderStyle::Dashed } else { BorderStyle::Solid }));
-                if right - left > 40.0 { texts.push((label, gpui::point(o.x + px(left as f32 + 4.0), o.y + px(body_y as f32)), 10.0, if blocked { th.error } else { th.text })); }
+                if right - left > 40.0 {
+                    // Cut at the region's own edge, not at that of the timeline.
+                    labels.push((b(left, body_y, right - left - 4.0, body_h, o), vec![(label, gpui::point(o.x + px(left as f32 + 4.0), o.y + px(body_y as f32)), 10.0, if blocked { th.error } else { th.text })]));
+                }
                 let (notes_y, notes_h) = (body_y + 16.0, body_h - 18.0);
                 let notes = track.notes_in_range(region.start.max(from), region.end.min(to));
                 let note_span = |note: &verdant_domain::Note| {

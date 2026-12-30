@@ -513,13 +513,12 @@ fn choice(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
 
 /// A switch row writing a 0/1 parameter.
 fn toggle(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], id: &str, label: &str, cx: &mut Context<Editor>) -> gpui::AnyElement {
-    let th = ed.theme;
     let on = param(params, id).is_some_and(|d| d.value >= 0.5);
     let (target, id_owned) = (target_for(ed, track, slot), id.to_string());
     let command = boolean_parameter_command(ed, target, id_owned, on, cx);
     let auth = UiAuthority::for_editor(ed).with_scope(format!("{track:?}:{slot}:{id}"));
     semantic_click(crate::ui::adw::bare(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(auth).role(Role::Switch).selected(on)
-        .child(label.to_string()).child(crate::view::switch(on, th)), command)
+        .child(label.to_string()).child(crate::ui::adw::switch(on)), command)
         .into_any_element()
 }
 
@@ -1307,7 +1306,7 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
     let title = builtin.and_then(dsp::short_label).map_or(spec.name.clone(), str::to_string);
     let header = div().flex().items_center().gap(gpui::rems(10.0/16.)).h(gpui::rems(32.0/16.))
         .child(semantic_click(crate::ui::adw::bare(SharedString::from(format!("device-power-{slot}")), "启用效果器").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}")))
-            .role(Role::Switch).selected(on).child(crate::view::switch(on, th)),
+            .role(Role::Switch).selected(on).child(crate::ui::adw::switch(on)),
             chain_command(ed, track.clone(), ChainAction::Bypass { slot, expected_key }, cx)))
         .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
         .when(keyed, |d| d.child(div().px(gpui::rems(8.0/16.)).h(gpui::rems(22.0/16.)).flex().items_center().rounded(gpui::rems(11.0/16.)).bg(with_alpha(th.accent, 0.18)).text_xs().text_color(th.accent).child("侧链")))
