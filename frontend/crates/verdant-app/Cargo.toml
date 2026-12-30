@@ -27,6 +27,7 @@ adw-dot = { package = "generated-gpui-adw-dot", path = "../../proto-ui-04/genera
 adw-indicator = { package = "generated-gpui-adw-indicator", path = "../../proto-ui-04/generated/adw-indicator" }
 adw-row = { package = "generated-gpui-adw-row", path = "../../proto-ui-04/generated/adw-row" }
 adw-scale = { package = "generated-gpui-adw-scale", path = "../../proto-ui-04/generated/adw-scale" }
+adw-popover = { package = "generated-gpui-adw-popover", path = "../../proto-ui-04/generated/adw-popover" }
 adw-sheet = { package = "generated-gpui-adw-sheet", path = "../../proto-ui-04/generated/adw-sheet" }
 adw-surface = { package = "generated-gpui-adw-surface", path = "../../proto-ui-04/generated/adw-surface" }
 adw-toggle = { package = "generated-gpui-adw-toggle", path = "../../proto-ui-04/generated/adw-toggle" }

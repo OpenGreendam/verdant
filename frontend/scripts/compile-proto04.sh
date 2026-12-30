@@ -35,6 +35,7 @@ ALL_CONTROLS=(
   "adw-indicator:AdwIndicator"
   "adw-row:AdwRow"
   "adw-scale:AdwScale"
+  "adw-popover:AdwPopover"
   "adw-sheet:AdwSheet"
   "adw-surface:AdwSurface"
   "adw-toggle:AdwToggle"

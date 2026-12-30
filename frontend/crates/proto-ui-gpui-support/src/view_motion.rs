@@ -165,8 +165,8 @@ struct Motion {
     axes: [Axis; 2],
     fade: State,
     fade_target: f64,
-    /// When the springs last advanced, while they move.
-    last: Option<Instant>,
+    /// When the springs last advanced and what they are, while they move.
+    last: Option<(Instant, Spring)>,
     /// The size of the root in the last frame that drew it.
     size: Rc<Cell<Size<Pixels>>>,
 }
@@ -206,13 +206,13 @@ impl Motion {
             response: target.response,
             damping: target.damping,
         };
-        // The way up to now belongs to the target that was there until now.
-        if let (Some(last), true) = (self.last, spring.valid()) {
+        // The way up to now belongs to the target and the spring that were there until now.
+        if let Some((last, until_now)) = self.last {
             let seconds = now.saturating_duration_since(last).as_secs_f64();
             self.axes
                 .iter_mut()
-                .for_each(|axis| axis.advance(spring, seconds));
-            self.fade = self.fade.advance(self.fade_target, spring, seconds);
+                .for_each(|axis| axis.advance(until_now, seconds));
+            self.fade = self.fade.advance(self.fade_target, until_now, seconds);
         }
         self.aim(target, now);
         if !spring.valid() {
@@ -223,11 +223,14 @@ impl Motion {
             self.axes.iter_mut().for_each(Axis::settle);
         }
         let size = self.size.get();
-        let moving = !(self.axes[0].rests(size.width.into())
-            && self.axes[1].rests(size.height.into())
-            && self.fade.rests(self.fade_target, FADE_AT_REST, 1.));
+        // Nobody sees where a root that has faded out still goes, and it must not flash back.
+        let gone = self.fade_target == 0. && self.fade.position <= FADE_AT_REST.position;
+        let moving = !gone
+            && !(self.axes[0].rests(size.width.into())
+                && self.axes[1].rests(size.height.into())
+                && self.fade.rests(self.fade_target, FADE_AT_REST, 1.));
         if moving {
-            self.last = Some(now);
+            self.last = Some((now, spring));
         } else {
             self.settle();
         }
@@ -260,8 +263,11 @@ impl MotionFrame {
         self.moving
     }
 
-    pub fn opacity(&self) -> f32 {
-        self.opacity
+    /// Takes the opacity over while it is below one. At one the root has its own again.
+    pub fn fade(&self, style: &mut StyleRefinement) {
+        if self.opacity < 1. {
+            style.opacity = Some(self.opacity);
+        }
     }
 
     /// Draws `element` at the place that the springs have reached.
@@ -308,9 +314,8 @@ pub struct MotionElement<E> {
 
 impl<E: Element> MotionElement<E> {
     fn way(&self, size: Size<Pixels>) -> Point<Pixels> {
-        let along = |i: usize, size: Pixels| {
-            px((self.offset[i] + self.slide[i] * f64::from(size)) as f32)
-        };
+        let along =
+            |i: usize, size: Pixels| px((self.offset[i] + self.slide[i] * f64::from(size)) as f32);
         point(along(0, size.width), along(1, size.height))
     }
 }
@@ -333,6 +338,14 @@ impl<E: Element> Element for MotionElement<E> {
 
     fn write_a11y_info(&self, node: &mut ak::Node) {
         self.element.write_a11y_info(node);
+    }
+
+    fn a11y_synthetic_children(
+        &mut self,
+        prepaint: &mut Self::PrepaintState,
+        builder: &mut A11ySubtreeBuilder,
+    ) {
+        self.element.a11y_synthetic_children(prepaint, builder);
     }
 
     fn request_layout(
@@ -460,7 +473,56 @@ mod tests {
         assert!(motion.go(away, true, start));
         let frame = motion.frame(true);
         assert_eq!((frame.offset[0], frame.opacity), (30., 1.));
+        let mut style = StyleRefinement {
+            opacity: Some(0.5),
+            ..Default::default()
+        };
+        frame.fade(&mut style);
+        assert_eq!(style.opacity, Some(0.5), "the authored opacity is back");
         assert!(!motion.go(away, true, after(start, 2000)));
-        assert_eq!(motion.frame(false).opacity, 0.);
+        motion.frame(false).fade(&mut style);
+        assert_eq!(style.opacity, Some(0.));
+    }
+
+    #[test]
+    fn a_root_that_has_faded_out_is_done_however_far_it_still_swings() {
+        let start = Instant::now();
+        let loose = MotionTarget {
+            damping: 0.5,
+            ..SHEET
+        };
+        let mut motion = Motion::new(loose, start);
+        let away = MotionTarget {
+            offset: [100., 0.],
+            opacity: 0.,
+            ..loose
+        };
+        assert!(motion.go(away, false, start));
+        assert!(motion.go(away, false, after(start, 80)));
+        for ms in (200..1000).step_by(40) {
+            assert!(!motion.go(away, false, after(start, ms)));
+            assert_eq!(motion.frame(false).opacity, 0.);
+        }
+    }
+
+    #[test]
+    fn another_spring_leads_on_from_where_the_last_one_led() {
+        let start = Instant::now();
+        let slow = MotionTarget {
+            offset: [100., 0.],
+            response: 0.6,
+            ..SHEET
+        };
+        let quick = MotionTarget {
+            response: 0.1,
+            ..slow
+        };
+        let at = |next| {
+            let mut motion = Motion::new(SHEET, start);
+            motion.go(slow, false, start);
+            motion.go(next, false, after(start, 100));
+            motion.axes[0].state[0]
+        };
+        assert_eq!(at(quick), at(slow));
     }
 }

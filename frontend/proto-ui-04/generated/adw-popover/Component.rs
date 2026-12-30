@@ -1,0 +1,182 @@
+#[allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    unused_variables,
+    unused_mut,
+    unused_imports,
+    unused_parens,
+    dead_code,
+    unreachable_code,
+    unreachable_patterns
+)]
+mod __pui_generated {
+    use ::gpui as g;
+    use ::proto_ui_gpui_support as p;
+
+    type Cx<'a, T> = g::Context<'a, T>;
+    type Str = g::SharedString;
+    type Sty = g::StyleRefinement;
+
+    #[derive(Clone, Debug)]
+    pub struct AdwPopoverProps {
+        pub anchor: String,
+        pub x: f64,
+        pub y: f64,
+        pub width: f64,
+        pub height: f64,
+    }
+
+    impl AdwPopoverProps {
+        pub fn new() -> Self {
+            Self {
+                anchor: String::from("point"),
+                x: 0.0,
+                y: 0.0,
+                width: 0.0,
+                height: 0.0,
+            }
+        }
+    }
+
+    impl Default for AdwPopoverProps {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    #[derive(Clone, Debug)]
+    pub struct AdwPopoverProjection {}
+
+    impl AdwPopoverProjection {}
+
+    pub struct AdwPopover {
+        props: AdwPopoverProps,
+        style_projection: Option<Box<dyn Fn(&AdwPopoverProjection, &mut Sty)>>,
+        content: Option<Box<dyn Fn(&mut g::Window, &mut g::App) -> g::AnyElement>>,
+        resolve_token: Box<dyn Fn(&str, &mut Sty)>,
+    }
+
+    impl AdwPopover {
+        pub fn new(
+            props: AdwPopoverProps,
+            resolve_token: impl Fn(&str, &mut Sty) + 'static,
+        ) -> Self {
+            Self {
+                props,
+                style_projection: None,
+                content: None,
+                resolve_token: Box::new(resolve_token),
+            }
+        }
+
+        pub fn with_style_projection(
+            mut self,
+            s: impl Fn(&AdwPopoverProjection, &mut Sty) + 'static,
+        ) -> Self {
+            self.style_projection = Some(Box::new(s));
+            self
+        }
+
+        pub fn with_content(
+            mut self,
+            c: impl Fn(&mut g::Window, &mut g::App) -> g::AnyElement + 'static,
+        ) -> Self {
+            self.content = Some(Box::new(c));
+            self
+        }
+
+        pub fn projection(&self) -> AdwPopoverProjection {
+            AdwPopoverProjection {}
+        }
+
+        pub fn set_props(&mut self, props: AdwPopoverProps, cx: &mut Cx<Self>) {
+            let changed = self.props.anchor != props.anchor
+                || p::diff_f64(self.props.x, props.x)
+                || p::diff_f64(self.props.y, props.y)
+                || p::diff_f64(self.props.width, props.width)
+                || p::diff_f64(self.props.height, props.height);
+            self.props = props;
+            if changed {
+                cx.notify();
+            }
+        }
+
+        fn __pui_fn_0(p0: &str) -> bool {
+            p0 == "point"
+        }
+    }
+
+    impl g::Render for AdwPopover {
+        fn render(&mut self, window: &mut g::Window, cx: &mut Cx<Self>) -> impl g::IntoElement {
+            use g::InteractiveElement as _;
+            use g::IntoElement as _;
+            use g::ParentElement as _;
+            use g::StatefulInteractiveElement as _;
+            use g::Styled as _;
+            let mut node = g::div();
+            p::style_tokens(
+                &[
+                    "absolute",
+                    "bg-popover",
+                    "text-foreground",
+                    "edge-all",
+                    "rounded-dialog",
+                    "shadow-dialog",
+                    "text-body",
+                ],
+                Some(self.resolve_token.as_ref()),
+                node.style(),
+            );
+            node = node.absolute();
+            if let Some(a) = &self.style_projection {
+                a(&self.projection(), node.style());
+            }
+            let __pui_surface = p::positioning::Surface::of(node.style());
+            node = node.children(self.content.as_ref().map(|content| content(window, cx)));
+            p::positioning::positioned(
+                node,
+                p::positioning::Position {
+                    side: p::positioning::Side::named(&if self.props.anchor.as_str() == "row" {
+                        String::from("right")
+                    } else {
+                        String::from("bottom")
+                    }),
+                    align: p::positioning::Align::named(&if Self::__pui_fn_0(
+                        self.props.anchor.as_str(),
+                    ) || self.props.anchor.as_str() == "free"
+                    {
+                        String::from("center")
+                    } else {
+                        String::from("start")
+                    }),
+                    x: self.props.x,
+                    y: self.props.y,
+                    anchor_width: self.props.width,
+                    anchor_height: self.props.height,
+                    side_offset: if Self::__pui_fn_0(self.props.anchor.as_str()) {
+                        10.0
+                    } else {
+                        0.0
+                    },
+                    align_offset: 0.0,
+                    avoid_collisions: true,
+                    collision_padding: 4.0,
+                },
+                Some(p::positioning::Arrow {
+                    width: if Self::__pui_fn_0(self.props.anchor.as_str()) {
+                        20.0
+                    } else {
+                        0.0
+                    },
+                    height: 10.0,
+                    padding: 6.0,
+                    surface: __pui_surface,
+                    deferred: false,
+                }),
+            )
+        }
+    }
+}
+
+pub use self::__pui_generated::*;

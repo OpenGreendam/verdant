@@ -2233,6 +2233,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-adw-popover"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-adw-row"
 version = "0.1.0"
 dependencies = [
@@ -6997,6 +7005,7 @@ dependencies = [
  "generated-gpui-adw-dial",
  "generated-gpui-adw-dot",
  "generated-gpui-adw-indicator",
+ "generated-gpui-adw-popover",
  "generated-gpui-adw-row",
  "generated-gpui-adw-scale",
  "generated-gpui-adw-sheet",

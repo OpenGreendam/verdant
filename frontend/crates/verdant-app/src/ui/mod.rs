@@ -15,6 +15,7 @@ pub(crate) mod graph_point;
 pub(crate) mod knob;
 pub(crate) mod overlay;
 pub(crate) mod performance_key;
+pub(crate) mod popover;
 pub(crate) mod runtime_status;
 pub(crate) mod scalar;
 pub(crate) mod scroll;

@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "a192ee0222f21547906615aab51cd7fe5da76dee"
+    "revision": "8b70de2ffe496e6757731586ee0fcf48a7085e16"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -34,6 +34,11 @@
       "source": "proto-ui-04/src/adw-indicator.proto.ts",
       "name": "AdwIndicator",
       "generated": "proto-ui-04/generated/adw-indicator/Component.rs"
+    },
+    "adw-popover": {
+      "source": "proto-ui-04/src/adw-popover.proto.ts",
+      "name": "AdwPopover",
+      "generated": "proto-ui-04/generated/adw-popover/Component.rs"
     },
     "adw-row": {
       "source": "proto-ui-04/src/adw-row.proto.ts",

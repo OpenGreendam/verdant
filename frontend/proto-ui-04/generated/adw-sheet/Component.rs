@@ -233,7 +233,7 @@ mod __pui_generated {
             if __pui_cse_0 == "page" {
                 (self.resolve_token)("size-full", node.style());
             }
-            node = node.opacity(__pui_motion.opacity());
+            __pui_motion.fade(node.style());
             if let Some(a) = &self.style_projection {
                 a(&self.projection(), node.style());
             }

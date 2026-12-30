@@ -307,7 +307,7 @@ pub(crate) fn toast(id: impl Into<ElementId>) -> Surface {
     Surface::new(id, "toast")
 }
 
-/// The popover of a menu. It fills the place the menu computes.
+/// A piece of a menu that is dragged about.
 pub(crate) fn menu(id: impl Into<ElementId>) -> Surface {
     Surface::new(id, "menu").size_full()
 }
