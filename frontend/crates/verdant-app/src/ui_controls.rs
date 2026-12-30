@@ -1074,7 +1074,7 @@ mod pointer_boundary_tests {
         for (step, expected) in [("增加", 1.0), ("减少", 0.0)] {
             window.update(cx, |host, window, cx| {
                 let label = format!("{}{step}", numeric_label_zh(Num::MasterPan));
-                let position = crate::ui::controls::test_action_bounds(window, &label, cx).expect("step button").center();
+                let position = crate::ui::test_press::bounds(window, &label, cx).expect("step button").center();
                 window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
                 assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);

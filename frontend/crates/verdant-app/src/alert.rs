@@ -127,7 +127,7 @@ mod tests {
         }
     }
     fn focus_action(label: &str, window: &mut Window, cx: &mut App) {
-        assert!(crate::ui::controls::test_action_focus(window, label, cx), "missing alert action {label}");
+        assert!(crate::ui::test_press::focus(window, label, cx), "missing alert action {label}");
     }
     fn release_key(window: gpui::WindowHandle<Harness>, cx: &mut TestAppContext, key: &'static str) {
         cx.update_window(window.into(), |_, window, cx| {

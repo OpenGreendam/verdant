@@ -997,7 +997,7 @@ mod source_toggle_tests {
         }
     }
     fn click_source(window: &mut Window, cx: &mut App) {
-        let bounds = crate::ui::controls::test_action_bounds(window, "Source mixer switch", cx)
+        let bounds = crate::ui::test_press::bounds(window, "Source mixer switch", cx)
             .expect("production mixer switch");
         let pos = bounds.center();
         window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {

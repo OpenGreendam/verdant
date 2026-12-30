@@ -2217,14 +2217,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "generated-gpui-verdant-action-control"
-version = "0.1.0"
-dependencies = [
- "gpui",
- "proto-ui-gpui-support",
-]
-
-[[package]]
 name = "generated-gpui-verdant-collection-control"
 version = "0.1.0"
 dependencies = [
@@ -6939,7 +6931,6 @@ dependencies = [
  "generated-gpui-adw-button",
  "generated-gpui-adw-surface",
  "generated-gpui-adw-toggle",
- "generated-gpui-verdant-action-control",
  "generated-gpui-verdant-collection-control",
  "generated-gpui-verdant-continuous-control",
  "generated-gpui-verdant-drag-source",

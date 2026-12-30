@@ -22,7 +22,7 @@ use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::{Texts, b, flush_texts, polyline};
 use crate::theme::with_alpha;
-use crate::ui::controls::Activation;
+use crate::ui::Activation;
 use crate::ui::gesture_surface::{self, PointerPhase, SurfaceOperation};
 use crate::ui_controls::{format_gain_db, format_pan_percent};
 

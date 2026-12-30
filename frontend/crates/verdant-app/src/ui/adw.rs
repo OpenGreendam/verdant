@@ -494,8 +494,6 @@ fn press(shared: &Rc<Shared>, selected: bool, window: &mut Window, cx: &mut App)
             bounds.map(|bounds| bounds.bottom_left())
         },
         modifiers: window.modifiers(),
-        native: None,
-        native_context: None,
     };
     let _anchor = bounds.map(|bounds| {
         ActivationOriginGuard::enter_owned(window, bounds, Rc::as_ptr(shared) as usize)
@@ -840,18 +838,20 @@ impl RenderOnce for Button {
         shared.authority.replace(self.authority);
 
         #[cfg(test)]
-        super::controls::register_test_press(
+        super::test_press::register(
             &self.id,
-            &self.label,
-            selectable.then_some(self.selected.unwrap_or(false)),
-            self.disabled,
-            shared.press.borrow().clone(),
-            {
+            super::test_press::Facts {
+                label: self.label.clone(),
+                role: self.role,
+                selected: self.selected,
+                disabled: self.disabled,
+            },
+            Some({
                 let state = state.clone();
                 Rc::new(move |window: &mut Window, cx: &mut App| {
                     state.update(cx, |state, cx| state.focus(window, cx));
                 })
-            },
+            }),
             window,
             cx,
         );
@@ -872,7 +872,7 @@ impl RenderOnce for Button {
                 let Some(bounds) = bounds.first() else { return };
                 shared.bounds.set(Some(*bounds));
                 #[cfg(test)]
-                super::controls::place_test_press(window_id, &test_id, *bounds, _cx);
+                super::test_press::place(window_id, &test_id, *bounds, _cx);
             })
             .id(self.id)
             .capture_any_mouse_down(move |_, _, _| pointer.begin(ActivationOrigin::Pointer))

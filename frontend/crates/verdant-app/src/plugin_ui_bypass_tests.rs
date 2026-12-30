@@ -72,7 +72,7 @@ fn fixture(key: &'static str, cx: &mut TestAppContext) -> gpui::WindowHandle<Har
 }
 
 fn click_action(window: &mut Window, label: &str, cx: &mut gpui::App) {
-    let center = crate::ui::controls::test_action_bounds(window, label, cx)
+    let center = crate::ui::test_press::bounds(window, label, cx)
         .expect("mounted action control bounds")
         .center();
     window.dispatch_event(
@@ -133,7 +133,7 @@ fn master_bypass_rejects_retired_document_replaced_slot_and_newly_busy_chain(cx:
             crate::native_test_support::frames(window, cx);
             let (revision, expected) = window
                 .update(cx, |host, window, cx| {
-                    let center = crate::ui::controls::test_action_bounds(window, "主总线插入 1 旁通", cx)
+                    let center = crate::ui::test_press::bounds(window, "主总线插入 1 旁通", cx)
                         .expect("mounted master bypass bounds")
                         .center();
                     window.dispatch_event(

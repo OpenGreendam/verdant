@@ -1824,11 +1824,11 @@ mod right_dock_tests {
 
     fn action_bounds(window: &Window, role: Role, label: &str, cx: &gpui::App) -> Bounds<Pixels> {
         assert_eq!(
-            crate::ui::controls::test_action_props(window, label, cx).map(|p| p.role),
+            crate::ui::test_press::facts(window, label, cx).map(|p| p.role),
             Some(role),
             "missing action role {role:?} for {label}"
         );
-        crate::ui::controls::test_action_bounds(window, label, cx)
+        crate::ui::test_press::bounds(window, label, cx)
             .unwrap_or_else(|| panic!("missing painted action {label}"))
     }
 

@@ -986,42 +986,52 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
             let hover = hover.clone();
             let role = if matches!(&item.command, Some(MenuCommand::Boolean(_))) { gpui::Role::MenuItemCheckBox }
                 else if checked.is_some() { gpui::Role::MenuItemRadio } else { gpui::Role::MenuItem };
-            crate::ui::controls::action(SharedString::from(format!("menu-item-{i}")), item.label.clone()).role(role)
-                .authority(authority.clone().with_scope(format!("menu-item-{i}")))
-                .tab_index(-1)
-                .disabled(!enabled)
-                .aria_label(item.label.clone())
-                .when_some(checked, |d, on| d.aria_selected(on))
-                .when(submenu, |action| action.aria_expanded(expanded))
-                .when(i == selected && enabled, |d| d.aria_active_descendant())
-                .w_full().flex_none().rounded(px(9.0))
-                // Over the light of the current row, so a press shows as a darker one.
-                .when(enabled, |d| d.active(move |s| s.bg(th.hover)))
-                .child(crate::ui::adw::menu_item("row", (i == selected && enabled) || expanded)
-                .text_color(if enabled { th.text } else { th.text_tertiary })
-                .when(checks, |d| d.child(div().w(px(24.0)).flex_none().when(checked == Some(true), |d| d.child(glyph("check", th.text)))))
-                .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
-                .when(!item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
-                    .child(item.hint.clone())))
-                .when(submenu, |d| d.child(div().ml(px(8.0)).flex_none().child(glyph("chevron-right", th.text_secondary)))))
-                .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
-                .on_click(move |event, window, cx| {
-                    if submenu && event.is_mouse() && choose.expanded(cx) == Some(i) {
-                        if let Some((leaf, editor, path)) = &child_focus && let Some(editor) = editor.upgrade() {
-                            let ed = editor.read(cx);
-                            let current = ed.interaction.menu().filter(|root| root.window == window.window_handle()).and_then(|root| root.panel(path));
-                            if current.is_some_and(|panel| menu_authority(ed, panel, panel.branch_revision) == choose_auth)
-                                && let Some(child) = leaf.borrow().as_ref() {
-                                child.focus_self(window, cx);
-                            }
+            let id = gpui::ElementId::from(SharedString::from(format!("menu-item-{i}")));
+            #[cfg(test)]
+            crate::ui::test_press::register(&id, crate::ui::test_press::Facts {
+                label: item.label.clone(), role, selected: checked, disabled: !enabled,
+            }, None, window, cx);
+            #[cfg(test)]
+            let (test_id, window_id) = (id.clone(), window.window_handle().window_id());
+            let press = move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                if submenu && matches!(event, gpui::ClickEvent::Mouse(_)) && choose.expanded(cx) == Some(i) {
+                    if let Some((leaf, editor, path)) = &child_focus && let Some(editor) = editor.upgrade() {
+                        let ed = editor.read(cx);
+                        let current = ed.interaction.menu().filter(|root| root.window == window.window_handle()).and_then(|root| root.panel(path));
+                        if current.is_some_and(|panel| menu_authority(ed, panel, panel.branch_revision) == choose_auth)
+                            && let Some(child) = leaf.borrow().as_ref() {
+                            child.focus_self(window, cx);
                         }
-                    } else if checked.is_some() {
-                        choose.choose_selection(i, event.selected(), &choose_auth, window, cx);
-                    } else {
-                        choose.choose(i, false, &choose_auth, window, cx);
                     }
-                    cx.stop_propagation();
-                }).into_any_element()
+                } else if let Some(on) = checked {
+                    choose.choose_selection(i, !on, &choose_auth, window, cx);
+                } else {
+                    choose.choose(i, false, &choose_auth, window, cx);
+                }
+                cx.stop_propagation();
+            };
+            // The keyboard stays in the list; the row only tells which one it is at.
+            div().w_full().flex_none()
+                .on_children_prepainted(move |_bounds, _, _cx| {
+                    #[cfg(test)]
+                    if let Some(bounds) = _bounds.first() { crate::ui::test_press::place(window_id, &test_id, *bounds, _cx); }
+                })
+                .child(div().id(id).role(role).aria_label(item.label.clone())
+                    .when_some(checked, |d, on| d.aria_selected(on))
+                    .when(submenu, |d| d.aria_expanded(expanded))
+                    .when(i == selected && enabled, |d| d.aria_active_descendant())
+                    .w_full().rounded(px(9.0))
+                    .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
+                    // Over the light of the current row, so a press shows as a darker one.
+                    .when(enabled, |d| proto_ui_gpui_support::on_press(d.active(move |s| s.bg(th.hover)), press))
+                    .child(crate::ui::adw::menu_item("row", (i == selected && enabled) || expanded)
+                        .text_color(if enabled { th.text } else { th.text_tertiary })
+                        .when(checks, |d| d.child(div().w(px(24.0)).flex_none().when(checked == Some(true), |d| d.child(glyph("check", th.text)))))
+                        .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
+                        .when(!item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
+                            .child(item.hint.clone())))
+                        .when(submenu, |d| d.child(div().ml(px(8.0)).flex_none().child(glyph("chevron-right", th.text_secondary))))))
+                .into_any_element()
         }))
         .when_some(outside.cloned(), |list, root| list.on_mouse_down_out(move |event, window, cx| {
             if !root.contains(event.position) { handle.dismiss(&dismiss_auth, window, cx); }
@@ -1161,7 +1171,7 @@ mod native_menu_tests {
         fn render(&mut self,window:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
             self.editor.update(cx,|ed,cx| {
                 div().size_full()
-                    .child(crate::ui::controls::action("dropdown", "Dropdown trigger").absolute().left(px(175.)).top(px(50.)).w(px(100.)).h(px(30.))
+                    .child(crate::ui::adw::bare("dropdown", "Dropdown trigger").child(div().h(px(30.))).absolute().left(px(175.)).top(px(50.)).w(px(100.)).h(px(30.))
                         .on_click(cx.listener(|ed, event: &crate::ui::Activation, window, cx| ed.show_menu(event.position(), items(), window, cx)))
                         .on_context_menu({ let editor = cx.entity(); move |position, window, cx| {
                             editor.update(cx, |ed, cx| ed.show_menu(position, items(), window, cx));

@@ -30,11 +30,6 @@
       "name": "VerdantRuntimeStatus",
       "generated": "proto-ui-04/generated/runtime-status/Component.rs"
     },
-    "action-control": {
-      "source": "proto-ui-04/src/action-control.proto.ts",
-      "name": "VerdantActionControl",
-      "generated": "proto-ui-04/generated/action-control/Component.rs"
-    },
     "collection-control": {
       "source": "proto-ui-04/src/collection-control.proto.ts",
       "name": "VerdantCollectionControl",

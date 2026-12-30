@@ -248,7 +248,7 @@ fn submit_vsqx_options(
     frames(window, cx);
     let activate = |label: &str, cx: &mut gpui::TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            let bounds = crate::ui::controls::test_action_bounds_containing(window, label, cx)
+            let bounds = crate::ui::test_press::bounds_containing(window, label, cx)
                 .unwrap_or_else(|| panic!("compiled VSQX option {label}"));
             let pos = bounds.center();
             window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {

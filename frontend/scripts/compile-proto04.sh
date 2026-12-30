@@ -32,7 +32,6 @@ ALL_CONTROLS=(
   "adw-surface:AdwSurface"
   "adw-toggle:AdwToggle"
   "runtime-status:VerdantRuntimeStatus"
-  "action-control:VerdantActionControl"
   "collection-control:VerdantCollectionControl"
   "continuous-control:VerdantContinuousControl"
   "drag-source:VerdantDragSource"

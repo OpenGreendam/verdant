@@ -56,7 +56,7 @@ fn reopen(window: WindowHandle<Harness>, cx: &mut TestAppContext) {
 }
 
 fn click_row(window: &mut Window, label: &str, cx: &mut App) {
-    let bounds = crate::ui::controls::test_action_bounds(window, label, cx)
+    let bounds = crate::ui::test_press::bounds(window, label, cx)
         .unwrap_or_else(|| panic!("menu row {label} is mounted"));
     let pos = bounds.center();
     window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
@@ -117,7 +117,7 @@ fn menu_keyboard_uses_source_checkbox_facts_and_radio_choices_remain_commands(cx
     for _ in 0..2 {
         reopen(window, cx);
         window.update(cx, |_, window, cx| {
-            let props = crate::ui::controls::test_action_props(window, "Menu pencil", cx).unwrap();
+            let props = crate::ui::test_press::facts(window, "Menu pencil", cx).unwrap();
             assert_eq!(props.role, gpui::Role::MenuItemRadio);
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "down down down enter");
@@ -151,8 +151,8 @@ fn menu_rejects_retired_ui_only_acceptance_and_reconciles_the_next_render(cx: &m
         assert!(ed.session.follow_playhead, "a queued old false cannot overwrite the new accepted true");
         assert_eq!(ed.revision().get(), 0);
         assert!(ed.interaction.menu().is_some());
-        let props = crate::ui::controls::test_action_props(window, "Menu follow", cx).unwrap();
-        assert!(props.selected);
+        let props = crate::ui::test_press::facts(window, "Menu follow", cx).unwrap();
+        assert_eq!(props.selected, Some(true));
         click_row(window, "Menu follow", cx);
     }).unwrap();
     crate::native_test_support::frames(window, cx);
@@ -233,7 +233,7 @@ fn menu_part_mute_keeps_its_target_and_cached_plugin_parameters_cannot_enable_a_
             (handle, auth)
         };
         handle.choose_selection(0, true, &auth, window, cx);
-        let props = crate::ui::controls::test_action_props(window, "Removed EQ", cx).unwrap();
+        let props = crate::ui::test_press::facts(window, "Removed EQ", cx).unwrap();
         assert!(props.disabled);
         assert_eq!(host.editor.read(cx).revision().get(), 1);
     }).unwrap();

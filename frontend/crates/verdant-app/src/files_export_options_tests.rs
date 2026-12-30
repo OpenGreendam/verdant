@@ -150,7 +150,7 @@ fn native_export_radio_enter_uses_default_response_without_changing_selection(cx
     });
     window.update(cx, |_, window, _| window.activate_window()).unwrap(); crate::native_test_support::frames(window, cx);
     window.update(cx, |_, window, cx| {
-        assert!(crate::ui::controls::test_action_focus(window, "CP932（日文 Windows）", cx), "real source radio");
+        assert!(crate::ui::test_press::focus(window, "CP932（日文 Windows）", cx), "real source radio");
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "enter"); cx.run_until_parked();
     assert!(matches!(receive.try_recv().expect("source Enter default response").ust_encoding, UstEncoding::Utf8));
@@ -176,7 +176,7 @@ fn native_export_dialog_uses_compiled_text_selection_radio_and_submit(cx: &mut g
         assert_eq!(view.ppq.read(cx).value(), "1921");
     }).unwrap();
     cx.update_window(window.into(), |_, window, cx| {
-        let bounds = crate::ui::controls::test_action_bounds(window, "第 2 轨 · selected", cx)
+        let bounds = crate::ui::test_press::bounds(window, "第 2 轨 · selected", cx)
             .expect("actual export track is a native radio control");
         let pos = bounds.center();
         window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {

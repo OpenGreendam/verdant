@@ -59,7 +59,7 @@ fn fixture(family: u8, cx: &mut TestAppContext) -> gpui::WindowHandle<Harness> {
 }
 
 fn click_source(window: &mut Window, cx: &mut App) {
-    let bounds = crate::ui::controls::test_action_bounds(window, "Source selectable command", cx)
+    let bounds = crate::ui::test_press::bounds(window, "Source selectable command", cx)
         .expect("mounted source command action");
     let pos = bounds.center();
     window.dispatch_event(gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {

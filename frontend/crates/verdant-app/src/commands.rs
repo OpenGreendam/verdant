@@ -26,7 +26,7 @@ use crate::editor::{Bottom, Editor, LaneTool, Tool, TopMenu};
 use crate::export::ExportSetting;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection, reveal_uniform_item};
 use crate::ui::adw::Button;
-use crate::ui::controls::Activation;
+use crate::ui::Activation;
 use crate::ui::scroll::Engine;
 use crate::ui::UiAuthority;
 use crate::windows::{InnerFrame, InnerOptions};
