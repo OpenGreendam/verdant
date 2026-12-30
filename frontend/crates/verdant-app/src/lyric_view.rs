@@ -210,7 +210,7 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
     Some(adw::scrim("workflow-prompt-backdrop")
         .child(adw::alert("workflow-prompt").w(px(420.)).max_w_full().child(div().flex().flex_col().gap(px(18.))
             .key_context("TextPrompt")
-            .child(div().w_full().text_center().font_weight(gpui::FontWeight::BOLD).child(title)).children(ed.voice_import_details(cx))
+            .child(div().w_full().text_center().font_weight(gpui::FontWeight::SEMIBOLD).child(title)).children(ed.voice_import_details(cx))
             .child(adw::field("workflow-prompt-field", true).w_full().child(field))
             .child(div().flex().gap(px(12.))
                 .child(adw::button("workflow-prompt-cancel", "取消").flex_1().tooltip("Esc").disabled(composing)

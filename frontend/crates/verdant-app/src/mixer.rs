@@ -303,7 +303,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 .flex_none()
                 .items_center()
                 .justify_between()
-                .child(div().id("master-title").text_sm().font_weight(FontWeight::BOLD).child("主总线")
+                .child(div().id("master-title").text_sm().font_weight(FontWeight::SEMIBOLD).child("主总线")
                     .tooltip(|_, cx| crate::ui::adw::tooltip("立体声输出 · 软削波保护".into(), cx)))
                 .child(
                     crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
@@ -449,7 +449,7 @@ fn strip(
                 .items_center()
                 .gap(px(5.0))
                 .child(crate::ui::adw::dot("strip-dot", color))
-                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(header.name.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(header.name.clone()))
                 .child(
                     crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
                         .child(peak_str),

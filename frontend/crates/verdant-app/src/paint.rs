@@ -5,6 +5,12 @@ use gpui::{App, Bounds, PathBuilder, Pixels, Point, Rgba, SharedString, TextAlig
 /// Text draws collected while an entity is borrowed, painted afterwards.
 pub type Texts = Vec<(String, Point<Pixels>, f32, Rgba)>;
 
+/// The height of a line of text for its size.
+const LINE: f32 = 1.25;
+
+/// The top of a line whose capitals stand in the middle of `centre`.
+pub fn text_top(centre: f64, size_px: f32) -> f64 { centre - f64::from(size_px * LINE) / 2.0 }
+
 pub fn text(window: &mut Window, cx: &mut App, s: &str, origin: Point<Pixels>, size_px: f32, color: Rgba) -> Pixels {
     if s.is_empty() {
         return px(0.0);
@@ -14,7 +20,7 @@ pub fn text(window: &mut Window, cx: &mut App, s: &str, origin: Point<Pixels>, s
         TextRun { len: s.len(), font: style.font(), color: color.into(), background_color: None, underline: None, strikethrough: None };
     let line = window.text_system().shape_line(SharedString::from(s.to_string()), px(size_px), &[run], None);
     let w = line.width;
-    let _ = line.paint(origin, px(size_px * 1.25), TextAlign::Left, None, window, cx);
+    let _ = line.paint(origin, px(size_px * LINE), TextAlign::Left, None, window, cx);
     w
 }
 

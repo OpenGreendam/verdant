@@ -102,7 +102,7 @@ impl AlertDialog {
                 .on_enter(move |window, cx| submit.submit(&submit_auth, window, cx))
         });
         let card = div().flex().flex_col().gap(px(6.0))
-            .child(div().w_full().text_center().text_color(th.text).font_weight(FontWeight::BOLD).child(self.heading.clone()))
+            .child(div().w_full().text_center().text_color(th.text).font_weight(FontWeight::SEMIBOLD).child(self.heading.clone()))
             .children(self.body.clone().map(|body| div().w_full().text_center().text_sm().text_color(th.text_secondary)
                 .whitespace_normal().child(body)))
             .child(div().h(px(14.0)))

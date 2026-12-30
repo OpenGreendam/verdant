@@ -837,7 +837,7 @@ impl ScoreExportDialog {
         use ScoreOptionControl::*;
         div().flex_none().h(px(crate::windows::HEADER)).px(px(6.)).flex().items_center().gap(px(8.))
             .child(div().w(px(132.)).flex().child(self.control(Cancel, "取消".into(), false, handle, authority, cx).tooltip("Esc")))
-            .child(self.frame.drag_handle(div()).flex_1().min_w_0().h_full().flex().items_center().justify_center().text_sm().font_weight(gpui::FontWeight::BOLD)
+            .child(self.frame.drag_handle(div()).flex_1().min_w_0().h_full().flex().items_center().justify_center().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
                 .child(format!("导出 {}", score_format_name(self.format))))
             .child(div().w(px(132.)).flex().justify_end().child(self.control(Export, "选择保存位置…".into(), false, handle, authority, cx).tooltip("Enter")))
     }
@@ -904,7 +904,7 @@ impl Render for ScoreExportDialog {
                     .child(form).into_any_element()
             });
             let th = crate::ui::adw::theme();
-            div().size_full().flex().flex_col().text_color(th.text).font(crate::theme::window_font(cx)).child(bar)
+            div().size_full().flex().flex_col().text_color(th.text).font(crate::theme::window_font()).child(bar)
                 .child(div().flex_1().min_h_0().child(crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false)))
                 .into_any_element()
         });

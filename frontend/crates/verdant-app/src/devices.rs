@@ -1319,7 +1319,7 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
         .child(semantic_click(crate::ui::adw::bare(SharedString::from(format!("device-power-{slot}")), "启用效果器").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}")))
             .role(Role::Switch).selected(on).child(crate::ui::adw::switch(on)),
             chain_command(ed, track.clone(), ChainAction::Bypass { slot, expected_key }, cx)))
-        .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
+        .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
         .when(keyed, |d| d.child(crate::ui::adw::pill("keyed").child("侧链")))
         .child(semantic_click(crate::ui::adw::icon_button(SharedString::from(format!("device-menu-{slot}")), "menu", "效果器菜单").compact().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))),
             chain_command(ed, track.clone(), ChainAction::Menu { slot, expected_key }, cx)));
@@ -1417,7 +1417,7 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
         .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
         .child(div().h(gpui::rems(40.0/16.)).flex_none().px(gpui::rems(16.0/16.)).flex().items_center().gap(gpui::rems(8.0/16.))
             .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
-            .child(div().text_sm().font_weight(FontWeight::BOLD).child(name))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(th.text_secondary).child(if count == 0 { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") }))
             .when(!empty, |d| d.child(add_button(ed, &track, count, cx))))
         .child(viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))

@@ -1,18 +1,24 @@
 Fonts embedded in Verdant
 =========================
 
-Inter-Regular.otf, Inter-Medium.otf, Inter-SemiBold.otf, Inter-Bold.otf
+Inter-Regular.otf, Inter-Medium.otf, Inter-SemiBold.otf
   Inter 4.0, Copyright 2016-2023 The Inter Project Authors (https://github.com/rsms/inter).
   Unmodified files from Ubuntu's fonts-inter 4.0+ds-1. Licensed under the SIL Open Font
-  License 1.1 (below). Inter is the face GNOME's Adwaita Sans is built from.
+  License 1.1 (below).
 
-NotoSansCJKsc-Regular.otf, NotoSansCJKsc-Bold.otf
-  Noto Sans CJK SC, Copyright 2014-2021 Adobe (http://www.adobe.com/), with Reserved Font
-  Name 'Source'; Noto is a trademark of Google Inc. Taken from Ubuntu's fonts-noto-cjk
-  1:20230817+repack1-3 (face index 2 of NotoSansCJK-{Regular,Bold}.ttc) and subset with
-  fontTools to Latin, punctuation, GB2312, Big5 level 1 and JIS X 0208 characters; all
-  layout features retained. Licensed under the SIL Open Font License 1.1 (below).
-  Characters outside the subset fall back to system fonts.
+VerdantSansSC-Regular.otf, VerdantSansSC-Medium.otf, VerdantSansSC-SemiBold.otf
+  Modified from IBM Plex Sans SC (weights Text, Medium and SemiBold), Copyright 2018 IBM
+  Corp., with Reserved Font Name "Plex"; IBM Plex is a trademark of IBM Corp. Taken from
+  the npm package @ibm/plex-sans-sc 1.1.0. Renamed, cut to GB2312, Big5 level 1 and
+  Shift_JIS characters that Inter lacks and ASCII, unhinted, and given the ascent and descent of
+  Inter by tools/fonts/build-cjk.py. Licensed under the SIL Open Font License 1.1 (below).
+
+VerdantSansSCRest-Regular.otf
+  Modified from Noto Sans CJK SC, Copyright 2014-2021 Adobe (http://www.adobe.com/), with
+  Reserved Font Name 'Source'; Noto is a trademark of Google Inc. Taken from Ubuntu's
+  fonts-noto-cjk 1:20230817+repack1-3 and changed in the same way, for the characters that
+  the faces above lack. Licensed under the SIL Open Font License 1.1 (below).
+  Characters outside these faces fall back to system fonts.
 
 -----------------------------------------------------------
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007

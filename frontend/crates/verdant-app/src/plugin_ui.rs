@@ -262,7 +262,7 @@ impl PluginBrowserWindow {
         }, draw, sink)
             .scroll_engine(crate::ui::scroll::Engine::Native(viewport));
         div().id("plugin-browser").size_full().px(px(12.)).pt(px(3.)).pb(px(12.)).text_color(th.text)
-            .font(crate::theme::window_font(cx))
+            .font(crate::theme::window_font())
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
             .child(self.search.clone()).child(div().flex().items_center().gap(px(10.)).child(formats).child(div().flex_1())
                 .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个插件")))

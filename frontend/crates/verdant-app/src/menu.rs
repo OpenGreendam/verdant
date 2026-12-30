@@ -975,7 +975,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
             }
             if item.header {
                 return div().h(rem(item.row_height())).flex_none().px(px(10.0)).when(checks, |d| d.pl(px(34.0)))
-                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
+                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::MEDIUM).text_color(th.text_secondary)
                     .child(item.label.clone()).into_any_element();
             }
             let (enabled, checked) = item.state(ed);

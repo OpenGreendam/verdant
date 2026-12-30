@@ -227,7 +227,7 @@ pub(super) fn compact(ed: &Editor, owner: &DeviceTarget, slot: usize, key: Inser
     let stale = s.captured_at.elapsed() > Duration::from_secs(1);
     let label = |name: &str, peaks: [f32; 2], color| div().flex().items_center().gap(gpui::rems(6./16.))
         .child(div().text_xs().text_color(th.text_secondary).child(name.to_string()))
-        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(color)
+        .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(color)
             .child(format!("{} / {} dBFS", meter_number(dbfs(peaks[0])), meter_number(dbfs(peaks[1])))));
     let mut row = div().flex().flex_wrap().items_center().gap(gpui::rems(16./16.)).min_h(gpui::rems(26./16.))
         .child(label("IN L/R", s.input_peak, th.text_secondary))

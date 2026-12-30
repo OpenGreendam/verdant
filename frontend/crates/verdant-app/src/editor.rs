@@ -828,7 +828,7 @@ impl Editor {
             needs_fit: true,
             frame_playhead: 0.0,
             playhead_smoother: Default::default(),
-            ui_font: pick_ui_font(cx),
+            ui_font: crate::theme::system_ui_font().into(),
             index: crate::index::NoteIndex::default(),
             roll_pitch: crate::roll::RenderedPitchCache::default(),
             language_segments: crate::index::LanguageSegments::default(),
@@ -3805,9 +3805,4 @@ fn recovery_text(report: &verdant_domain::RecoveryReport) -> Option<String> {
         if report.torn_tail_bytes > 0 { format!("；丢弃中断尾部 {} 字节", report.torn_tail_bytes) } else { String::new() },
         if report.completed_interrupted_save { "；已完成中断保存的恢复登记" } else { "" },
     ))
-}
-
-/// The platform UI face (see `theme::system_ui_font`).
-fn pick_ui_font(cx: &mut Context<Editor>) -> gpui::SharedString {
-    crate::theme::system_ui_font(&cx.text_system().all_font_names()).into()
 }

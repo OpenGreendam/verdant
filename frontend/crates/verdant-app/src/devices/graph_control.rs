@@ -498,6 +498,7 @@ fn paint_surface(
                 h: f64::from(bounds.size.height),
             };
             plot_cell.set(plot);
+            let text_scale = f32::from(window.rem_size()) / 16.0;
             let mut texts = Texts::new();
             painter(window, plot, &params, &mut texts);
             let points: Rc<Vec<(f64, f64)>> = Rc::new(
@@ -584,13 +585,12 @@ fn paint_surface(
                     };
                     texts.push((
                         h.label.clone(),
-                        p(x - 3.2 * h.label.chars().count() as f64, y - 7.5, plot.o),
+                        p(x - 3.2 * h.label.chars().count() as f64, crate::paint::text_top(y, 10.0 * text_scale), plot.o),
                         10.0,
                         ink,
                     ));
                 }
             }
-            let text_scale = f32::from(window.rem_size()) / 16.0;
             for text in &mut texts {
                 text.2 *= text_scale;
             }

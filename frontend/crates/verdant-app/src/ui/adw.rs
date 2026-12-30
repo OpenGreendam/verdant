@@ -127,7 +127,7 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "rounded-control" => s.rounded(px(9.)),
         "rounded-control-compact" => s.rounded(px(6.)),
         "text-body" => s.text_sm(),
-        "font-control" => s.font_weight(FontWeight::SEMIBOLD),
+        "font-control" => s.font_weight(FontWeight::MEDIUM),
         "text-foreground" => s.text_color(th.text),
         "text-accent-foreground" => s.text_color(th.accent_text),
         "bg-control" => s.bg(fill(0.10)),
@@ -1409,10 +1409,7 @@ impl RenderOnce for Button {
         let icon_size = if self.size == Size::Strip { 10. } else { 16. };
         children.extend(self.icon.map(|name| glyph(name, icon_size).into_any_element()));
         children.extend(self.text.map(|text| {
-            // The CJK face has a taller ascent than Inter, so its glyphs sit below the middle.
-            let cjk = text.chars().any(|c| c >= '\u{2e80}');
             div()
-                .when(cjk, |d| d.relative().top(px(-1.)))
                 .when(self.fill, |d| d.flex_1())
                 .min_w_0()
                 .truncate()

@@ -1670,7 +1670,7 @@ fn native_keyboard_paint(editor: Entity<Editor>, input: gesture_surface::Input) 
                                 let fs = (vp.row_height as f32 * 0.6).clamp(8.0, 11.0);
                                 let name = note_name(midi);
                                 let x = w - 6.0 - label_width(&name, fs);
-                                let y = vp.pitch_to_y(f64::from(midi) + 1.0) + (vp.row_height - f64::from(fs) * 1.25) / 2.0;
+                                let y = crate::paint::text_top(vp.pitch_to_y(f64::from(midi) + 1.0) + vp.row_height / 2.0, fs);
                                 texts.push((name, gpui::point(o.x + px(x as f32), o.y + px(y as f32)), fs, with_alpha(crate::theme::black(), 0.7)));
                             }
                         }

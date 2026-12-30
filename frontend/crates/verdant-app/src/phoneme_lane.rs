@@ -197,7 +197,7 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                                 BorderStyle::Solid,
                             ));
                             if nw >= 14.0 {
-                                texts.push(("—".into(), point(o.x + px((x_start + 4.0) as f32), o.y + px(7.0)), 10.0, th.text_secondary));
+                                texts.push(("—".into(), point(o.x + px((x_start + 4.0) as f32), o.y + px(crate::paint::text_top(h / 2.0, 10.0) as f32)), 10.0, th.text_secondary));
                             }
                             continue;
                         }
@@ -245,7 +245,7 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                                 if sw >= 14.0 {
                                     texts.push((
                                         lbl.to_string(),
-                                        point(o.x + px((sx0 + 3.0) as f32), o.y + px(7.0)),
+                                        point(o.x + px((sx0 + 3.0) as f32), o.y + px(crate::paint::text_top(h / 2.0, 10.5) as f32)),
                                         10.5,
                                         th.text,
                                     ));
@@ -294,7 +294,7 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                             if nw >= 16.0 {
                                 texts.push((
                                     fallback.to_string(),
-                                    point(o.x + px((x_start + 4.0) as f32), o.y + px(7.0)),
+                                    point(o.x + px((x_start + 4.0) as f32), o.y + px(crate::paint::text_top(h / 2.0, 10.0) as f32)),
                                     10.0,
                                     if has_err { th.error } else { th.text_secondary },
                                 ));

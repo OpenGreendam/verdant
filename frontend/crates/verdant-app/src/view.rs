@@ -254,7 +254,7 @@ impl IntoElement for Group {
             .mx(px(12.0))
             .mt(px(18.0))
             // The heading starts on the card's edge (AdwPreferencesGroup).
-            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text).child(self.title))
+            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(self.title))
             .child(crate::ui::adw::card("group", 0.0)
                 .children(self.rows.into_iter().enumerate().map(|(i, (row, flush))| {
                     div().min_h(px(50.0)).flex().flex_col().justify_center().gap(px(8.0))
@@ -347,7 +347,7 @@ impl Editor {
         let dirty = self.store().is_dirty();
         let window_title = crate::ui::adw::bare("window-title", "渲染状态与声库").min_w_0().max_w(px(220.0)).flex_shrink(1.0)
             .child(div().flex().flex_col().items_center().justify_center().min_w_0()
-            .child(div().max_w_full().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(th.text)
+            .child(div().max_w_full().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(th.text)
                 .child(if dirty { format!("• {title}") } else { title }))
             // The chip beside the LCD tells of errors; this line says who sings.
             .child(div().max_w_full().truncate().text_xs().text_color(th.text_secondary).child(subtitle)))
@@ -552,7 +552,7 @@ impl Editor {
             div().w(px(self.layout.right_dock_width.min(self.dock_column_max))).h_full().flex_none().flex().flex_col().border_l_1().border_color(th.shade)
                 .child(div().h(px(46.0)).flex_none().pl(px(12.0)).pr(px(4.0)).flex().items_center().gap(px(8.0))
                     .border_b_1().border_color(th.shade)
-                    .child(div().flex_1().text_sm().font_weight(FontWeight::BOLD).child(tab.label()))
+                    .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(tab.label()))
                     .child(crate::ui::adw::icon_button(SharedString::from(format!("close-panel-{tab:?}")), "x", format!("关闭{}面板", tab.label())).compact()
                         .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))))
                 .child(scroll::viewport(SharedString::from(format!("right-panel-scroll-{tab:?}")), format!("{}面板", tab.label()), "vertical")
@@ -1039,7 +1039,7 @@ impl Editor {
                 tab_btn = tab_btn.text_color(th.text_tertiary);
             }
             // A parameter shown in another lane is marked; clicking it goes there.
-            if shown && !active { tab_btn = tab_btn.font_weight(FontWeight::SEMIBOLD); }
+            if shown && !active { tab_btn = tab_btn.font_weight(FontWeight::MEDIUM); }
             let entity=cx.entity();
             group=group.child(tab_btn.role(Role::Tab).h(px(24.0)).text_sm()
                 .navigation(index,params::ALL.len(),move|index,window,cx| {if let Some(param)=params::ALL.get(index) {
@@ -1265,7 +1265,7 @@ impl Editor {
                                 .child(
                                     crate::ui::adw::lane("tempo-head", false).centre()
                                         .w(px(KEYS_W))
-                                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(th.accent).child("BPM")),
+                                        .child(div().font_weight(FontWeight::MEDIUM).text_color(th.accent).child("BPM")),
                                 )
                                 .child(
                                     div()
@@ -1396,7 +1396,7 @@ impl Editor {
                                     .spread()
                                     // The last lane's label sits in the window's bottom-left corner.
                                     .when(slot + 1 == slot_count, |d| d.corners(crate::window_chrome::pane_corners(self.window_chrome, true)))
-                                    .child(div().font_weight(FontWeight::SEMIBOLD).child(param.short()))
+                                    .child(div().font_weight(FontWeight::MEDIUM).child(param.short()))
                                     .when(slot_count > 1, |d| d.child(crate::ui::adw::icon_button(("remove-lane", slot), "x", format!("移除 {} 泳道", param.short())).mini()
                                         .on_click(cx.listener(move |ed, _, _, cx| ed.remove_lane(slot, cx)))))
                                     .child(div().text_size(px(9.0)).text_color(th.text_tertiary).child(match param {

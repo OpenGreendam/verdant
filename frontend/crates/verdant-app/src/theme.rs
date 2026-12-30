@@ -416,54 +416,39 @@ pub fn black() -> Rgba {
     rgb(0x000000)
 }
 
-/// The UI face with explicit CJK fallbacks. macOS and Windows try their own
-/// well-hinted CJK faces first; everywhere the embedded Noto Sans CJK SC
-/// follows, so a backend-dependent bitmap or serif face is never chosen.
+/// The UI face with explicit Chinese and Japanese fallbacks. macOS tries its own
+/// faces first; elsewhere the embedded ones come first, and the faces of the
+/// system draw only what those lack.
 pub fn ui_font(family: impl Into<gpui::SharedString>) -> gpui::Font {
     static FALLBACKS: std::sync::OnceLock<gpui::FontFallbacks> = std::sync::OnceLock::new();
     let mut font = gpui::font(family);
     font.fallbacks = Some(FALLBACKS.get_or_init(|| {
-        let native: &[&str] = if cfg!(target_os = "macos") { &["PingFang SC", "Hiragino Sans"] }
-            else if cfg!(windows) { &["Microsoft YaHei UI", "Yu Gothic UI"] } else { &[] };
-        gpui::FontFallbacks::from_fonts(native.iter().chain(&[EMBEDDED_CJK, "Inter"]).map(|s| s.to_string()).collect())
+        let faces: &[&str] = if cfg!(target_os = "macos") { &["PingFang SC", "Hiragino Sans", EMBEDDED_CJK, EMBEDDED_REST, EMBEDDED_UI] }
+            else if cfg!(windows) { &[EMBEDDED_CJK, EMBEDDED_REST, "Microsoft YaHei UI", "Yu Gothic UI"] }
+            else { &[EMBEDDED_CJK, EMBEDDED_REST] };
+        gpui::FontFallbacks::from_fonts(faces.iter().map(|s| s.to_string()).collect())
     }).clone());
     font
 }
 
 /// Family names of the faces embedded by `assets::register_fonts`.
 pub const EMBEDDED_UI: &str = "Inter";
-pub const EMBEDDED_CJK: &str = "Noto Sans CJK SC";
+pub const EMBEDDED_CJK: &str = "Verdant Sans SC";
+/// The characters that face lacks.
+pub const EMBEDDED_REST: &str = "Verdant Sans SC Rest";
+
+/// The interface face for a window that has no editor to ask.
+pub fn window_font() -> gpui::Font { ui_font(system_ui_font()) }
 
 /// Plug-in editors use the same face as the rest of the UI.
-/// The interface face for a window that has no editor to ask. The list of installed fonts is read once.
-pub fn window_font(cx: &gpui::App) -> gpui::Font {
-    thread_local! { static FAMILY: std::cell::OnceCell<gpui::SharedString> = const { std::cell::OnceCell::new() }; }
-    ui_font(FAMILY.with(|family| family.get_or_init(|| system_ui_font(&cx.text_system().all_font_names()).into()).clone()))
-}
-
 pub fn plugin_ui_font(family: impl Into<gpui::SharedString>) -> gpui::Font { ui_font(family) }
 
-/// The platform UI face, chosen for a reason rather than by default:
-/// SF on macOS, Segoe on Windows, the desktop's fontconfig `sans-serif`
-/// on Linux (falling back to a face with CJK coverage if needed).
-pub fn system_ui_font(available: &[String]) -> String {
-    let has = |n: &str| available.iter().any(|a| a == n);
-    if cfg!(target_os = "macos") {
-        return ".SystemUIFont".into();
-    }
-    if cfg!(target_os = "windows") {
-        for f in ["Segoe UI Variable Text", "Segoe UI"] {
-            if has(f) {
-                return f.into();
-            }
-        }
-    }
-    // GNOME's own face when installed, else the embedded Inter it is built
-    // from; CJK glyphs come from the fallbacks of `ui_font`.
-    if has("Adwaita Sans") {
-        return "Adwaita Sans".into();
-    }
-    EMBEDDED_UI.into()
+/// The face of the interface: San Francisco where it is at home, and elsewhere the
+/// embedded Inter, the open face nearest to it. Windows and Linux do not use the
+/// face of the desktop, because its box would put labels off the middle beside the
+/// embedded Chinese one.
+pub fn system_ui_font() -> &'static str {
+    if cfg!(target_os = "macos") { ".SystemUIFont" } else { EMBEDDED_UI }
 }
 
 /// Tabular (equal-advance) figures, for faces that default to proportional digits.
