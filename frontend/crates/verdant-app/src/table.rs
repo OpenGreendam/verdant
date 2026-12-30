@@ -21,6 +21,10 @@ use crate::ui::collection::{
 use crate::ui::scroll::{Engine, EngineBinding};
 use crate::commands::CommandArg;
 
+const PITCH_W: f32 = 148.0;
+const START_W: f32 = 84.0;
+const LENGTH_W: f32 = 84.0;
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct PointKey {
     param: Param,
@@ -180,21 +184,30 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
         .key_context("NoteTable")
         .size_full().flex().flex_col().bg(ed.theme.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
         .on_key_down(move |event, window, cx| crate::ui::collection::key(&key_handle, event, window, cx))
-        .child(div().h(px(32.0)).px(px(12.0)).flex().items_center().gap(px(20.0)).text_sm()
-            .child(format!("音符表 · {count} 个音符"))
-            .child("起点 / 长度 / 音高 / 歌词 · Enter 编辑 · Tab 控制点 · Shift Tab 轨道区"))
+        .child(div().flex_none().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_xs()
+            .text_color(ed.theme.text_secondary).border_b_1().border_color(ed.theme.shade)
+            .child(div().flex_1().min_w_0().child(format!("歌词 · {count} 个音符")))
+            .child(div().flex_1().min_w_0().child("读音"))
+            .child(div().flex_none().w(px(PITCH_W)).child("音高"))
+            .child(div().w(px(START_W)).text_right().child("位置"))
+            .child(div().w(px(LENGTH_W)).text_right().child("长度（拍）")))
         .child(uniform_list(SharedString::from(format!("note-rows-{track}")), count, move |range, _, cx| {
             notes.update(cx, |ed, cx| range.filter_map(|i| note_row(ed, i, &handle, &authority, cx)).collect::<Vec<_>>())
         }).track_scroll(&ed.table_scroll).on_scroll(move |_,window,cx| engine.notify_input(window,cx)).flex_1().min_h_0())
-        .child(div().h(px(28.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
-            .child(format!("全部参数曲线 · {point_count} 点 · Tab / ←→ 选点 · ↑↓ 步进，Shift 精调 PIT/DYN · Esc 返回音符")))
-        .child(div().h(px(140.0)).min_h_0().children(point_note.map(|note| point_collection(ed, points, note)))).into_any_element()
+        .when(point_count > 0, |table| table
+            .child(div().flex_none().h(px(30.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
+                .border_t_1().border_color(ed.theme.shade).child(format!("所选音符的曲线 · {point_count} 点")))
+            .child(div().h(px(140.0)).min_h_0().children(point_note.map(|note| point_collection(ed, points, note))))).into_any_element()
 }
 
 fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority: &UiAuthority, cx: &mut Context<Editor>) -> Option<gpui::Stateful<gpui::Div>> {
     let note = ed.active_track()?.notes.get(index)?;
     let (id, name) = (note.id.clone(), verdant_domain::timing::note_name(note.midi_note));
     let current = index == ed.table_cursor;
+    let at = ed.meter().position_at(note.start_tick);
+    let start = format!("{}:{}:{}", at.bar, at.beat, at.subdivision);
+    let beats = format!("{:.2}", note.duration_tick as f64 / ed.project().ppq.max(1) as f64);
+    let beats = beats.trim_end_matches('0').trim_end_matches('.').to_string();
     let selected = ed.session.selection.contains(&id);
     let focus = collection.clone(); let focus_auth = authority.clone();
     let increment = collection.clone(); let increment_auth = authority.clone();
@@ -206,7 +219,7 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
     Some(div().id(SharedString::from(format!("note-{id}"))).role(Role::Row).accessibility_id(SharedString::from(format!("note-{id}")))
         .aria_label(label).aria_selected(selected).aria_row_index(index).aria_position_in_set(index + 1)
         .aria_size_of_set(ed.active_track()?.notes.len()).when(current, |d| d.aria_active_descendant())
-        .h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_sm()
+        .w_full().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_sm()
         .bg(if selected { crate::theme::mix(ed.theme.surface, ed.theme.accent, 0.18) } else { ed.theme.surface })
         .border_b_1().border_color(ed.theme.shade)
         .on_a11y_action(AccessibleAction::Focus, move |_, window, cx| {
@@ -223,10 +236,11 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
         .on_click(move |event: &gpui::ClickEvent, window, cx| {
             select.select_and_focus(index, event.modifiers().shift, &select_auth, window, cx);
         })
-        .child(div().id("start").role(Role::Cell).w(px(100.0)).child(note.start_tick.to_string()))
-        .child(div().id("duration").role(Role::Cell).w(px(100.0)).child(note.duration_tick.to_string()))
-        .child(crate::view::numeric_field(ed, crate::commands::NumericId::NotePitchSemitone, CommandArg::Note(id), "pitch", cx))
-        .child(div().id("lyric").role(Role::Cell).flex_1().truncate().child(format!("{} / {}", note.lyric, reading))))
+        .child(div().id("lyric").role(Role::Cell).flex_1().min_w_0().truncate().child(note.lyric.clone()))
+        .child(div().id("reading").role(Role::Cell).flex_1().min_w_0().truncate().text_color(ed.theme.text_secondary).child(reading))
+        .child(div().flex_none().w(px(PITCH_W)).child(crate::ui_controls::numeric_cell(ed, crate::commands::NumericId::NotePitchSemitone, CommandArg::Note(id), "pitch", cx)))
+        .child(div().id("start").role(Role::Cell).w(px(START_W)).text_right().font_features(crate::theme::tabular_figures()).child(start))
+        .child(div().id("duration").role(Role::Cell).w(px(LENGTH_W)).text_right().font_features(crate::theme::tabular_figures()).child(beats)))
 }
 
 fn focus_point(ed: &mut Editor, index: usize, window: &mut Window, cx: &mut Context<Editor>) {

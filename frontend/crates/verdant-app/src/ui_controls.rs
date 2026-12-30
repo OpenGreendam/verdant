@@ -499,6 +499,16 @@ pub(crate) fn cancel_numeric_scrub(editor: gpui::EntityId, cx: &mut App) {
 /// An authored SpinButton with native Adwaita content and project-unit callbacks.
 pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
     compact: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, compact, true, cx)
+}
+
+/// The value alone, where the head of the column names it.
+pub fn numeric_cell(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, false, false, cx)
+}
+
+fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
+    compact: bool, named: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
     use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let key: SharedString = key.into();
     let spec = controls::numeric(id);
@@ -544,7 +554,7 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
                         cx.stop_propagation();
                     })
             };
-            div().h(px(if compact { BAR_BTN_H } else { PANEL_BTN_H })).w_full().flex().items_center()
+            div().h(px(if compact || !named { BAR_BTN_H } else { PANEL_BTN_H })).w_full().flex().items_center()
                 .rounded(px(6.0)).bg(th.control).border_1()
                 .border_color(if display.active || display.focus_visible { th.accent } else { th.control })
                 .overflow_hidden()
@@ -583,7 +593,8 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
             Arg::Note(note) | Arg::NotePhone(note, _) => ed.index.contains(note),
             _ => true,
         });
-    let pill = div().id(key).h(px(if compact { BAR_BTN_H } else { PANEL_BTN_H }));
+    let pill = div().id(key).h(px(if compact || !named { BAR_BTN_H } else { PANEL_BTN_H }));
+    if !named { return pill.w_full().child(scalar); }
     if compact { pill.child(scalar) }
     else { pill.flex().items_center().gap(px(12.0))
         .child(div().flex_1().min_w(px(56.0)).text_sm().text_color(th.text).child(label))

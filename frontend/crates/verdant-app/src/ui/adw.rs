@@ -742,6 +742,7 @@ impl RenderOnce for Button {
         shared.children.replace(children);
         shared.fill.set(self.fill);
         shared.gap.set(px(if self.size == Size::Row { 12. } else { 6. }));
+        let open = super::is_popup_owner(Rc::as_ptr(&shared) as usize);
         shared.press.replace(self.press);
         shared.authority.replace(self.authority);
 
@@ -809,7 +810,8 @@ impl RenderOnce for Button {
             // What is behind the control must not take the press as well.
             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when_some(self.tooltip, |d, text| d.tooltip(move |_, cx| tooltip(text.clone(), cx)))
+            // An open menu says more than the name of its button.
+            .when_some(self.tooltip.filter(|_| !open), |d, text| d.tooltip(move |_, cx| tooltip(text.clone(), cx)))
             .child(control)
     }
 }
