@@ -47,7 +47,7 @@ impl Preview {
         let mut rows = crate::ui::scroll::viewport("preset-import-report", "预设参数映射报告", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0()
             .flex().flex_col().gap(px(12.));
         for (index, item) in self.items.iter().enumerate() {
-            let mut card = div().id(SharedString::from(format!("import-report-{index}"))).p(px(12.)).rounded(px(12.)).bg(th.card).flex().flex_col().gap(px(8.))
+            let mut card = div().p(px(12.)).flex().flex_col().gap(px(8.))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(item.name.clone()));
             if let Some(report) = &item.report {
                 card = card.child(div().text_xs().text_color(th.text_secondary)
@@ -70,7 +70,7 @@ impl Preview {
             } else {
                 card = card.child(div().text_sm().child("已验证的 Verdant 预设"));
             }
-            rows = rows.child(card);
+            rows = rows.child(crate::ui::adw::card(SharedString::from(format!("import-report-{index}")), 0.).child(card));
         }
         let count = self.items.iter().filter(|item| item.preset.is_some()).count();
         let cancel = overlay.clone();

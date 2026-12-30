@@ -432,10 +432,8 @@ fn performance_keyboard(view:&gpui::Entity<NativePluginWindow>,scope:&str,author
                 let target=view.downgrade();
                 let basis=authority.clone();
                 let key=crate::ui::performance_key::key(scope,note,name,authority.clone(),false,
-                    move |pressed|div().size_full().rounded(gpui::rems(4./16.)).border_1().border_color(th.shade)
-                        .bg(if pressed{th.accent}else if black{th.key_black}else{th.key_white})
-                        .text_color(if black{th.text_secondary}else{th.text}).cursor_pointer().flex().items_end().justify_center().pb(gpui::rems(4./16.)).text_xs()
-                        .child(display.clone()).into_any_element(),
+                    move |pressed|crate::ui::adw::piano_key(black,pressed).cursor_pointer()
+                        .child(div().size_full().flex().items_end().justify_center().pb(gpui::rems(4./16.)).child(display.clone())).into_any_element(),
                     move |pressed,cx|{let _=target.update(cx,|view,cx| {
                         let current = view.editor.upgrade().map(|ed| crate::ui::UiAuthority::for_editor(ed.read(cx)).with_scope(view.binding.identity()));
                         if pressed&&(!view.keyboard_open||current.as_ref()!=Some(&basis)){return;}

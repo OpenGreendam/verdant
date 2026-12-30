@@ -2,8 +2,8 @@
 //! controls, draggable pane splitters, and timeline scroll/zoom bars.
 
 use gpui::{
-    App, Context, CursorStyle, Div, Entity, Global, HitboxBehavior, IntoElement,
-    Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
+    App, Context, Div, Entity, Global, IntoElement,
+    Pixels, Role, SharedString, Stateful, Window, div, prelude::*, px,
     
 };
 #[cfg(test)]
@@ -17,8 +17,7 @@ use crate::commands::{
 };
 use crate::editor::Editor;
 use crate::menu::MenuItem;
-use crate::paint::b;
-use crate::theme::{Theme, with_alpha};
+use crate::theme::Theme;
 use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
 use crate::ui::Activation;
@@ -680,18 +679,10 @@ impl gpui::RenderOnce for Splitter {
                     jump: false,
                 }
             },
-            move |display, _, _, _| canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, _| {
-                    let hovered = hitbox.is_hovered(window);
-                    if hovered || display.active { window.set_cursor_style(
-                        if vertical { CursorStyle::ResizeLeftRight } else { CursorStyle::ResizeUpDown }, &hitbox); }
-                    let (w, h) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-                    let color = if display.active || display.focus_visible { th.accent }
-                        else if hovered { with_alpha(th.accent, 0.7) } else { th.shade };
-                    let width = if display.active || display.focus_visible { 2.0 } else { 1.0 };
-                    window.paint_quad(fill(if vertical { b((w-width)/2.0, 0.0, width, h, bounds.origin) }
-                        else { b(0.0, (h-width)/2.0, w, width, bounds.origin) }, color));
-                }).size_full().into_any_element(),
+            move |display, _, _, _| {
+                use crate::ui::adw::Shape;
+                crate::ui::adw::scale(if vertical { Shape::Columns } else { Shape::Rows }, 0.0).state(display).into_any_element()
+            },
             move |ed, event, _, cx| {
                 if matches!(event.kind, EventKind::Preview | EventKind::Commit | EventKind::Cancel) {
                     let value = event.value as f32;
@@ -819,7 +810,7 @@ mod splitter_precision_tests {
 }
 
 #[derive(IntoElement)]
-struct TimelineScrollbar { editor: Entity<Editor>, arrange: bool, theme: Theme }
+struct TimelineScrollbar { editor: Entity<Editor>, arrange: bool }
 impl gpui::RenderOnce for TimelineScrollbar {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::scalar::{EventKind, Sample, Spec, TrackPress, scalar};
@@ -830,29 +821,22 @@ impl gpui::RenderOnce for TimelineScrollbar {
         let max_end = ed.arrange_cache.end_tick().max(ed.project().ppq.saturating_mul(16)) as f64;
         let total = (max_end + visible * 0.5).max(vp.start_tick + visible).max(1.0);
         let max_scroll = (total - visible).max(1.0);
-        let ratio = (visible / total).clamp(0.04, 1.0);
-        let th = self.theme;
+        let ratio = (visible / total).clamp(0.05, 1.0);
         let mut spec = Spec::slider(vp.start_tick.max(0.0), 0.0, max_scroll, if arrange { "编曲区水平滚动" } else { "钢琴卷帘水平滚动" });
         spec.role = Role::ScrollBar; spec.step = visible / 10.0; spec.fine_step = visible / 100.0;
         spec.default_value = 0.0; spec.preview_echo = true;
         scalar(self.editor, if arrange { "arrange-timeline-scroll" } else { "roll-timeline-scroll" }, spec,
             move |sample, bounds, origin| {
                 let w = f64::from(bounds.size.width);
-                let thumb_w = (w * ratio).max(24.0).min(w);
+                let thumb_w = w * ratio;
                 let travel = (w - thumb_w).max(1.0);
                 let delta = sample.total_delta.x / travel * max_scroll;
                 Sample { value: origin + delta, fine: origin + delta * 0.1, jump: false }
             },
-            move |display, _, _, _| canvas(|bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, _| {
-                    let (w, h) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-                    let thumb_w = (w * ratio).max(24.0).min(w);
-                    let x = (display.value / max_scroll).clamp(0.0, 1.0) * (w - thumb_w).max(0.0);
-                    window.paint_quad(fill(bounds, th.lcd));
-                    window.paint_quad(gpui::quad(b(x, 2.0, thumb_w, (h-4.0).max(4.0), bounds.origin), px(4.0),
-                        if display.active || hitbox.is_hovered(window) { th.control_pressed } else { th.control }, px(1.0),
-                        if display.active || display.focus_visible { th.accent } else { th.separator }, gpui::BorderStyle::Solid));
-                }).size_full().into_any_element(),
+            move |display, _, _, _| {
+                let at = (display.value / max_scroll).clamp(0.0, 1.0) * (1.0 - ratio);
+                crate::ui::adw::scale(crate::ui::adw::Shape::Scrollbar, at).extent(ratio).state(display).into_any_element()
+            },
             move |ed, event, _, cx| {
                 if matches!(event.kind, EventKind::Preview | EventKind::Commit | EventKind::Cancel) {
                     if arrange { ed.arrange.start_tick = event.value; } else { ed.session.viewport.start_tick = event.value; }
@@ -861,7 +845,7 @@ impl gpui::RenderOnce for TimelineScrollbar {
             })
             .track_begin(move |sample, bounds, accepted| {
                 let w = f64::from(bounds.size.width);
-                let thumb_w = (w * ratio).max(24.0).min(w);
+                let thumb_w = w * ratio;
                 let travel = (w - thumb_w).max(1.0);
                 let thumb_x = accepted / max_scroll * travel;
                 let pointer_start = sample.position.x - sample.total_delta.x;
@@ -893,7 +877,7 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
         // Admit the workspace Escape route without claiming note-navigation
         // keys that belong to the authored scrollbar.
         .child(div().flex_1().h_full().key_context("TimelineScrollbar")
-            .child(TimelineScrollbar { editor, arrange: is_arrange, theme: th }))
+            .child(TimelineScrollbar { editor, arrange: is_arrange }))
         .child(
             crate::ui::adw::icon_button(SharedString::from(format!("{id_prefix}-zoom-out")), "minus", "水平缩小")
                 .size(crate::ui::adw::Size::Strip)
@@ -993,7 +977,7 @@ mod pointer_boundary_tests {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let pill = self.editor.update(cx, |ed, cx| numeric_pill(ed, self.id, self.arg.clone(), "boundary-pan", true, cx));
             div().size_full().child(div().w(px(220.0)).child(pill))
-                .child(canvas(|_, _, _| {}, { let stop = self.stop_release; move |_, _, window, _| {
+                .child(gpui::canvas(|_, _, _| {}, { let stop = self.stop_release; move |_, _, window, _| {
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if stop && phase == DispatchPhase::Bubble { cx.stop_propagation(); }
                     });

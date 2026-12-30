@@ -378,7 +378,7 @@ impl Render for LcdView {
         // Adwaita numeric display: the UI face with tabular figures on a quiet
         // rounded fill (no inset "LCD" box); fixed-width columns keep running
         // digits from shifting.
-        div().size_full().flex().items_center().gap(px(10.0)).pl(px(12.0)).pr(px(4.0)).rounded(px(9.0)).bg(th.control)
+        crate::ui::adw::well("lcd").size_full().line(10.0).inset(0.0, 4.0, 0.0, 12.0)
             .font_family(ui_font.clone()).font_features(crate::theme::tabular_figures())
             .child(crate::ui::adw::bare("lcd-position","播放位置菜单").flex_1().justify_center()
                 .on_context_menu({let editor=editor.clone();move|position,window,cx|editor.update(cx,|ed,cx|position_menu(ed,position,window,cx))})

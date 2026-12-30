@@ -155,7 +155,7 @@ mod __pui_generated {
         Action14,
         Action7,
         Action15,
-        Action76(bool, bool),
+        Action82(bool, bool),
     }
 
     impl AdwButton {
@@ -219,8 +219,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3554,
-                    end: 3631,
+                    start: 3668,
+                    end: 3745,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -302,8 +302,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3554,
-                    end: 3631,
+                    start: 3668,
+                    end: 3745,
                 });
             }
             if !self.retired && !self.ending {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwButtonCommand::Action14 => self.__pui_action_14(cx),
                 AdwButtonCommand::Action7 => self.__pui_action_7(cx),
                 AdwButtonCommand::Action15 => self.__pui_action_15(cx),
-                AdwButtonCommand::Action76(arg_0, arg_1) => self.__pui_action_76(cx, arg_0, arg_1),
+                AdwButtonCommand::Action82(arg_0, arg_1) => self.__pui_action_82(cx, arg_0, arg_1),
             }
         }
 
@@ -552,7 +552,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_76(
+        fn __pui_action_82(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +592,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwButtonCommand::Action76(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwButtonCommand::Action82(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -682,6 +682,17 @@ mod __pui_generated {
                         &["px-inline", "rounded-inline", "text-body"],
                     ),
                     (__pui_cse_1 == "strip", &["size-strip", "rounded-inline"]),
+                    (
+                        __pui_cse_1 == "caption",
+                        &[
+                            "flex",
+                            "items-center",
+                            "justify-center",
+                            "w-caption",
+                            "h-full",
+                        ],
+                    ),
+                    (__pui_cse_1 == "caption-wide", &["w-caption-wide", "h-full"]),
                 ],
                 __pui_cse_3,
                 node.style(),
@@ -736,6 +747,11 @@ mod __pui_generated {
                                 self.props.popupOpen,
                             ),
                         &["bg-flat-active"],
+                    ),
+                    (
+                        __pui_cse_2 == "close"
+                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                        &["bg-close", "text-accent-foreground"],
                     ),
                     (
                         __pui_cse_2 == "suggested",

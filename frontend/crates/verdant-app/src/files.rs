@@ -852,7 +852,7 @@ impl ScoreExportDialog {
         if self.format == verdant_exchange::Format::Ust {
             form = form.child(section("文件", th).child(div().flex().items_center().gap(px(12.)).text_sm()
                 .child(div().flex_1().child("歌词编码"))
-                .child(crate::ui::adw::linked()
+                .child(crate::ui::adw::linked("export-units")
                     .child(self.control(Utf8, "UTF-8".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Utf8), handle, authority, cx))
                     .child(self.control(Cp932, "CP932（日文 Windows）".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Cp932), handle, authority, cx)))));
         }

@@ -59,7 +59,7 @@ impl Render for Instances {
         }) {
             count += 1;
             let open = item.clone(); let weak = self.editor.clone(); let generation = self.generation;
-            rows = rows.child(div().id(SharedString::from(format!("instance-{count}"))).role(Role::ListItem).p(px(12.)).rounded(px(12.)).bg(th.card)
+            rows = rows.child(crate::ui::adw::card(SharedString::from(format!("instance-{count}")), 0.).role(Role::ListItem).child(div().p(px(12.))
                 .flex().items_center().gap(px(12.))
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{} · {}", item.bus, item.name)))
@@ -79,7 +79,7 @@ impl Render for Instances {
                                 match &open.owner { DeviceTarget::Track(t) => ed.open_insert_editor(t, open.slot, cx), DeviceTarget::Master => ed.open_master_insert_editor(open.slot, cx) }
                             }
                         });
-                    })));
+                    }))));
         }
         div().size_full().text_color(th.text).px(px(12.)).pt(px(3.)).pb(px(12.)).flex().flex_col().gap(px(12.))
             .font(crate::theme::plugin_ui_font(ed.ui_font.clone()))

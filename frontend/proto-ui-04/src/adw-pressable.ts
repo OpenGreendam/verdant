@@ -7,8 +7,8 @@ import {
   tw,
 } from '@proto.ui/core/authoring';
 
-const VARIANTS = ['bare', 'default', 'suggested', 'destructive', 'caution', 'flat', 'segment'] as const;
-const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row', 'card', 'inline', 'strip'] as const;
+const VARIANTS = ['bare', 'default', 'suggested', 'destructive', 'caution', 'flat', 'segment', 'close'] as const;
+const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row', 'card', 'inline', 'strip', 'caption', 'caption-wide'] as const;
 const ROLES = [
   'button',
   'switch',
@@ -25,9 +25,9 @@ const ROLES = [
  *
  * `variant` is what the press means, `size` is where it sits, and `selected` is whether the thing
  * it stands for is on. The `bare` choices leave paint or measure to the caller, for controls that
- * are part of a drawing.
+ * are part of a drawing. With `disc` the state shows on a round part inside the control.
  */
-export function setupPressable(def: Definition, selectable: boolean) {
+export function setupPressable(def: Definition, selectable: boolean, disc = false) {
   asTrigger();
   const props = def.props.define({
     label: { type: 'string', default: '' },
@@ -104,6 +104,10 @@ export function setupPressable(def: Definition, selectable: boolean) {
   // An icon in a bar that is only as high as a scrollbar.
   size('strip', 'size-strip rounded-inline');
 
+  size('caption', 'flex items-center justify-center w-caption h-full');
+  // The cell that Windows gives to a button of a window.
+  size('caption-wide', 'w-caption-wide h-full');
+
   def.rule({
     when: (read) => read.get(props.variant) !== 'bare',
     style: tw('flex items-center justify-center text-foreground'),
@@ -150,6 +154,10 @@ export function setupPressable(def: Definition, selectable: boolean) {
     style: tw('bg-flat-active'),
   });
   def.rule({
+    when: (read) => read.get(props.variant) === 'close' && read.get(lit),
+    style: tw('bg-close text-accent-foreground'),
+  });
+  def.rule({
     when: (read) => read.get(props.variant) === 'suggested',
     style: tw('bg-accent text-accent-foreground font-control'),
   });
@@ -171,5 +179,14 @@ export function setupPressable(def: Definition, selectable: boolean) {
   def.rule({ when: (read) => read.get(focus.focusVisible), style: tw('ring-focus') });
   def.rule({ when: (read) => read.get(props.disabled), style: tw('opacity-50') });
 
+  if (disc) {
+    const part = def.derive('part', (read) => {
+      if (read.get(held)) return tw('flex items-center justify-center size-disc rounded-full bg-disc-active');
+      if (read.get(lit)) return tw('flex items-center justify-center size-disc rounded-full bg-disc-hover');
+      return tw('flex items-center justify-center size-disc rounded-full bg-disc');
+    });
+    return (renderer) =>
+      renderer.el('button', {}, [renderer.el('div', { style: renderer.get(part) }, [renderer.slot()])]);
+  }
   return (renderer) => renderer.el('button', {}, [renderer.slot()]);
 }

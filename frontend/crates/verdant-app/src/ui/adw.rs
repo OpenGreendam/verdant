@@ -20,6 +20,12 @@ use crate::theme::{Theme, mix, with_alpha};
 /// The height of a menu item at the default font size.
 pub(crate) const MENU_ITEM: f32 = 30.;
 
+/// The thumb of a slider stops this far from the ends of its box.
+pub(crate) const SCALE_END: f32 = 8.;
+/// The same for a fader, whose trough stands at this share of the width.
+pub(crate) const FADER_END: f32 = 7.;
+pub(crate) const FADER_AT: f32 = 0.58;
+
 thread_local! {
     static THEME: Cell<Theme> = Cell::new(Theme::dark());
     static TOUCH: Cell<bool> = const { Cell::new(false) };
@@ -45,7 +51,56 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
     let rem = |px: f32| gpui::rems(px / 16.);
     let compact = rem(if TOUCH.get() { 32. } else { 28. });
     let s = std::mem::take(style);
+    // Places along a scale carry their share of the way, from 0 to 100.
+    if let Some((edge, share)) = token.strip_suffix(']').and_then(|token| token.split_once("-["))
+        && let Ok(share) = share.parse::<f32>()
+    {
+        let at = |percent: f32| gpui::relative(percent / 100.);
+        *style = match edge {
+            "scale-left" => s.left(at(share)),
+            "scale-right" => s.right(at(100. - share)),
+            "scale-top" => s.top(at(share)),
+            "scale-width" => s.w(at(share)),
+            _ => {
+                debug_assert!(false, "unknown Adwaita token {token}");
+                s
+            }
+        };
+        return;
+    }
     *style = match token {
+        "relative" => s.relative(),
+        "absolute" => s.absolute(),
+        "hidden" => s.hidden(),
+        "cursor-ew-resize" => s.cursor(gpui::CursorStyle::ResizeLeftRight),
+        "cursor-ns-resize" => s.cursor(gpui::CursorStyle::ResizeUpDown),
+        "scale-all" => s.inset_0(),
+        "scale-way-x" => s.top_0().bottom_0().left(px(SCALE_END)).right(px(SCALE_END)),
+        "scale-way-y" => s.top(px(FADER_END)).bottom(px(FADER_END)).left(gpui::relative(FADER_AT)),
+        "scale-trough-x" => s.left_0().right_0().top(gpui::relative(0.5)).mt(px(-3.)).h(px(6.)),
+        "scale-trough-y" => s.top(px(FADER_END)).bottom(px(FADER_END)).left(gpui::relative(FADER_AT)).ml(px(-3.)).w(px(6.)),
+        "scale-fill-x" => s.top(gpui::relative(0.5)).mt(px(-3.)).h(px(6.)),
+        "scale-lead-x" => s.left(px(-SCALE_END)),
+        "scale-fill-y" => s.bottom_0().left(px(-3.)).w(px(6.)),
+        "scale-thumb-x" => s.top(gpui::relative(0.5)).mt(px(-8.)).ml(px(-8.)).size(px(16.)),
+        "scale-thumb-y" => s.left(px(-10.)).mt(px(-10.)).size(px(20.)),
+        "scale-bar" => s.top(px(4.)).bottom(px(4.)).rounded_full(),
+        "scale-line-x" => s.top_0().bottom_0().left(gpui::relative(0.5)).w(px(1.)),
+        "scale-line-x-active" => s.top_0().bottom_0().left(gpui::relative(0.5)).ml(px(-1.)).w(px(2.)),
+        "scale-line-y" => s.left_0().right_0().top(gpui::relative(0.5)).h(px(1.)),
+        "scale-line-y-active" => s.left_0().right_0().top(gpui::relative(0.5)).mt(px(-1.)).h(px(2.)),
+        "rounded-trough" => s.rounded(px(3.)),
+        "rounded-full" => s.rounded_full(),
+        "bg-trough" => s.bg(fill(0.15)),
+        "text-trough" => s.text_color(fill(0.15)),
+        "text-knob" => s.text_color(fill(0.10)),
+        "text-accent" => s.text_color(th.accent),
+        "bg-thumb" => s.bg(gpui::rgb(0xffffff)).shadow_sm(),
+        "bg-scrollbar" => s.bg(th.surface),
+        "bg-bar" => s.bg(fill(0.25)),
+        "bg-bar-hover" => s.bg(fill(0.40)),
+        "bg-bar-active" => s.bg(fill(0.55)),
+        "bg-line" => s.bg(th.shade),
         "flex" => s.flex(),
         "items-center" => s.items_center(),
         "justify-center" => s.justify_center(),
@@ -94,6 +149,7 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-destructive-hover" => s.bg(mix(th.destructive, th.accent_text, 0.10)),
         "bg-destructive-active" => s.bg(mix(th.destructive, gpui::rgb(0), 0.20)),
         "size-full" => s.size_full(),
+        "h-full" => s.h_full(),
         "bg-scrim" => s.bg(gpui::rgba(if th.dark { 0x00000080 } else { 0x00000040 })),
         "bg-popover" => s.bg(th.popover),
         "bg-field" => s.bg(fill(0.10)),
@@ -120,6 +176,32 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-card" => s.bg(th.card),
         "bg-card-selected" => s.bg(mix(th.card, th.accent, 0.14)),
         "text-disabled" => s.text_color(th.text_tertiary),
+        "w-caption" => s.w(px(34.)),
+        "w-caption-wide" => s.w(px(46.)),
+        "size-disc" => s.size(px(24.)),
+        "bg-disc" => s.bg(fill(0.10)),
+        "bg-disc-hover" => s.bg(fill(0.16)),
+        "bg-disc-active" => s.bg(fill(0.26)),
+        // The colour that Windows gives to the button that closes a window.
+        "bg-close" => s.bg(gpui::rgb(0xc42b1c)),
+        "px-hint" => s.px(px(10.)),
+        "py-hint" => s.py(px(6.)),
+        "bg-hint" => s.bg(gpui::rgba(0x000000cc)),
+        "text-on-hint" => s.text_color(gpui::rgb(0xffffff)),
+        "clip" => s.overflow_hidden(),
+        "text-secondary" => s.text_color(th.text_secondary),
+        "bg-error" => s.bg(th.error),
+        "px-badge" => s.px(px(5.)),
+        "py-badge" => s.py(px(1.)),
+        "p-linked" => s.p(px(3.)),
+        "size-check" => s.size(px(20.)),
+        "bg-check" => s.bg(fill(0.15)),
+        "bg-key-white" => s.bg(th.key_white),
+        "bg-key-black" => s.bg(th.key_black),
+        "edge-key" => s.border_1().border_color(th.shade),
+        "rounded-key" => s.rounded(px(4.)),
+        "shadow-window" => s.shadow(window_shadow(th, 0.22)),
+        "shadow-window-front" => s.shadow(window_shadow(th, 0.36)),
         "h-menu-item" => s.h(rem(MENU_ITEM)),
         "px-menu-item" => s.px(px(10.)),
         "w-switch" => s.w(px(46.)),
@@ -141,6 +223,14 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
     };
 }
 
+/// An outline in place of a border, which would take room, and the shade it casts.
+fn window_shadow(th: Theme, strength: f32) -> Vec<BoxShadow> {
+    let shade = |color, y, blur, spread| BoxShadow {
+        color, offset: gpui::point(px(0.), px(y)), blur_radius: px(blur), spread_radius: px(spread), inset: false,
+    };
+    vec![shade(gpui::hsla(0., 0., 0., strength), 6., 28., 0.), shade(th.shade.into(), 0., 0., 1.)]
+}
+
 /// Inside, as in libadwaita. An outer one would show through a translucent fill.
 fn ring(color: gpui::Rgba) -> Vec<BoxShadow> {
     vec![BoxShadow {
@@ -152,14 +242,28 @@ fn ring(color: gpui::Rgba) -> Vec<BoxShadow> {
     }]
 }
 
+/// How an area arranges what it holds.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Layout {
+    #[default]
+    Block,
+    Centre,
+    Line(f32),
+    Stack(f32),
+}
+
 /// An area that holds other content. Styles place it; its look comes from the prototype.
 #[derive(IntoElement)]
 pub(crate) struct Surface {
-    place: Div,
+    place: gpui::Stateful<Div>,
     id: ElementId,
     variant: &'static str,
+    layout: Layout,
+    /// Room at the top, right, bottom and left of the content.
+    inset: [f32; 4],
     focused: bool,
     current: bool,
+    invalid: bool,
     children: Vec<AnyElement>,
 }
 
@@ -201,6 +305,14 @@ pub(crate) fn spin(id: impl Into<ElementId>, compact: bool, focused: bool) -> Su
 }
 
 impl Surface {
+    pub(crate) fn line(self, gap: f32) -> Self { Self { layout: Layout::Line(gap), ..self } }
+
+    pub(crate) fn inset(self, top: f32, right: f32, bottom: f32, left: f32) -> Self {
+        Self { inset: [top, right, bottom, left], ..self }
+    }
+
+    pub(crate) fn stack(self, gap: f32) -> Self { Self { layout: Layout::Stack(gap), ..self } }
+
     /// A number among others in a table, whose rows already set it apart.
     pub(crate) fn plain(self, plain: bool) -> Self {
         Self { variant: if plain { "spin-plain" } else { self.variant }, ..self }
@@ -213,14 +325,55 @@ pub(crate) fn switch(on: bool) -> Surface {
         .child(div().when(on, |d| d.ml(px(20.))).size(px(20.)).rounded_full().bg(gpui::rgb(0xffffff)).shadow_sm())
 }
 
+/// Things that belong together, one under the other. The padding is the caller's.
+pub(crate) fn card(id: impl Into<ElementId>, gap: f32) -> Surface {
+    Surface { layout: Layout::Stack(gap), ..Surface::new(id, "card") }
+}
+
+/// A quiet box in a card or a bar.
+pub(crate) fn well(id: impl Into<ElementId>) -> Surface {
+    Surface::new(id, "well")
+}
+
+/// A short reading beside a title. `alarm` is for one that must not be missed.
+pub(crate) fn badge(id: impl Into<ElementId>, alarm: bool) -> Surface {
+    Surface { invalid: alarm, ..Surface::new(id, "badge") }
+}
+
+/// The ground of a window inside the main one.
+pub(crate) fn window(id: impl Into<ElementId>, maximized: bool, front: bool) -> Surface {
+    Surface { current: front, layout: Layout::Stack(0.), ..Surface::new(id, if maximized { "window-full" } else { "window" }) }
+        .size_full()
+}
+
+/// A key of a piano.
+pub(crate) fn piano_key(black: bool, pressed: bool) -> Surface {
+    Surface { current: pressed, ..Surface::new("key", if black { "key-black" } else { "key-white" }) }.size_full()
+}
+
 struct SurfaceState {
     control: Entity<adw_surface::AdwSurface>,
+    layout: Rc<Cell<(Layout, [f32; 4])>>,
     children: Rc<RefCell<Vec<AnyElement>>>,
 }
 
 impl Surface {
     fn new(id: impl Into<ElementId>, variant: &'static str) -> Self {
-        Self { place: div().flex().flex_none(), id: id.into(), variant, focused: false, current: false, children: Vec::new() }
+        let id = id.into();
+        let layout = match variant {
+            "scrim" | "check" | "radio" => Layout::Centre,
+            "spin" | "spin-compact" => Layout::Line(0.),
+            _ => Layout::Block,
+        };
+        Self {
+            place: div().id(id.clone()).flex().flex_none(),
+            id, variant, layout,
+            inset: [0.; 4],
+            focused: false,
+            current: false,
+            invalid: false,
+            children: Vec::new(),
+        }
     }
 }
 
@@ -229,6 +382,12 @@ impl Styled for Surface {
         self.place.style()
     }
 }
+
+impl InteractiveElement for Surface {
+    fn interactivity(&mut self) -> &mut gpui::Interactivity { self.place.interactivity() }
+}
+
+impl StatefulInteractiveElement for Surface {}
 
 impl ParentElement for Surface {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
@@ -243,34 +402,38 @@ impl RenderOnce for Surface {
         let props = AdwSurfaceProps {
             variant: self.variant.to_owned(),
             focused: self.focused,
-            invalid: false,
+            invalid: self.invalid,
             current: self.current,
             disabled: false,
         };
         let state = window.use_keyed_state((self.id, "surface"), cx, |_, cx| {
             let children = Rc::<RefCell<Vec<AnyElement>>>::default();
-            let content = children.clone();
-            let centred = self.variant == "scrim";
-            let row = matches!(self.variant, "spin" | "spin-compact" | "spin-plain");
+            let content_of = children.clone();
+            let layout = Rc::new(Cell::new((self.layout, self.inset)));
+            let arrange = layout.clone();
             let control = AdwSurface::new(props.clone(), resolve)
                 .with_style_projection(|_, style| {
                     style.flex_grow = Some(1.);
                     style.min_size.width = Some(px(0.).into());
                 })
                 .with_content(move |_, _| {
-                    div()
-                        .size_full()
-                        .min_w_0()
-                        .when(centred, |d| d.flex().items_center().justify_center())
-                        .when(row, |d| d.flex().items_center())
-                        .children(content.take())
-                        .into_any_element()
+                    let (layout, [top, right, bottom, left]) = arrange.get();
+                    let content = div().size_full().min_w_0().pt(px(top)).pr(px(right)).pb(px(bottom)).pl(px(left));
+                    match layout {
+                        Layout::Block => content,
+                        Layout::Centre => content.flex().items_center().justify_center(),
+                        Layout::Line(gap) => content.flex().items_center().gap(px(gap)),
+                        Layout::Stack(gap) => content.flex().flex_col().gap(px(gap)),
+                    }
+                    .children(content_of.take())
+                    .into_any_element()
                 });
             let control = cx.new(|_| control);
-            SurfaceState { control, children }
+            SurfaceState { control, layout, children }
         });
         let (control, children) = {
             let state = state.read(cx);
+            state.layout.set((self.layout, self.inset));
             (state.control.clone(), state.children.clone())
         };
         control.update(cx, |control, cx| control.set_props(props, cx));
@@ -449,6 +612,139 @@ impl RenderOnce for Row {
     }
 }
 
+/// What moves along a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Shape {
+    Slider,
+    Fader,
+    Scrollbar,
+    /// The edge between two panes side by side, or one above the other.
+    Columns,
+    Rows,
+}
+
+/// The picture of a scalar control. Places are shares of the way, from the left or from the top.
+#[derive(IntoElement)]
+pub(crate) struct Scale {
+    shape: Shape,
+    at: f64,
+    fill: Option<(f64, f64)>,
+    extent: f64,
+    active: bool,
+    focused: bool,
+    printed: Vec<AnyElement>,
+}
+
+pub(crate) fn scale(shape: Shape, at: f64) -> Scale {
+    Scale { shape, at, fill: None, extent: 0., active: false, focused: false, printed: Vec::new() }
+}
+
+impl Scale {
+    /// The highlight, between two places in any order.
+    pub(crate) fn fill(self, a: f64, b: f64) -> Self { Self { fill: Some((a.min(b), a.max(b))), ..self } }
+
+    /// The length of the thumb of a scrollbar.
+    pub(crate) fn extent(self, extent: f64) -> Self { Self { extent, ..self } }
+
+    pub(crate) fn state(self, display: super::scalar::Display) -> Self {
+        Self { active: display.active, focused: display.focus_visible, ..self }
+    }
+}
+
+/// A printed scale, under the picture.
+impl ParentElement for Scale {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) { self.printed.extend(elements); }
+}
+
+struct ScaleState {
+    control: Entity<adw_scale::AdwScale>,
+    printed: Rc<RefCell<Vec<AnyElement>>>,
+}
+
+impl RenderOnce for Scale {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use adw_scale::{AdwScale, AdwScaleProps};
+        let share = |at: f64| (at.clamp(0., 1.) * 1e4).round() / 100.;
+        let (start, end) = self.fill.unwrap_or_default();
+        let props = AdwScaleProps {
+            shape: match self.shape {
+                Shape::Slider => "horizontal",
+                Shape::Fader => "vertical",
+                Shape::Scrollbar => "scrollbar",
+                Shape::Columns => "splitter-x",
+                Shape::Rows => "splitter-y",
+            }.to_owned(),
+            at: share(self.at),
+            start: share(start),
+            end: share(end),
+            extent: share(self.extent),
+            active: self.active,
+            focused: self.focused,
+        };
+        let state = window.use_keyed_state("scale", cx, |_, cx| {
+            thread_local! {
+                static SCOPE: adw_scale::ContextScope = adw_scale::ContextScope::new(resolve);
+            }
+            let control = SCOPE
+                .with(|scope| AdwScale::mount(props.clone(), scope, cx))
+                .unwrap_or_else(|_| unreachable!("the scope has a style resolver"));
+            let printed = Rc::<RefCell<Vec<AnyElement>>>::default();
+            let content = printed.clone();
+            control.update(cx, |control, cx| {
+                control.set_content(move |_, _| div().absolute().inset_0().children(content.take()).into_any_element(), cx);
+            });
+            ScaleState { control, printed }
+        });
+        let (control, printed) = {
+            let state = state.read(cx);
+            (state.control.clone(), state.printed.clone())
+        };
+        control.update(cx, |control, cx| control.set_props(props, cx));
+        printed.replace(self.printed);
+        div().size_full().child(control)
+    }
+}
+
+/// The picture of a knob at `at`, with the highlight from `zero`. Both are shares of its turn.
+#[derive(IntoElement)]
+pub(crate) struct Dial {
+    /// The side at the default font size.
+    pub size: f32,
+    pub at: f64,
+    pub zero: f64,
+    pub focused: bool,
+}
+
+impl RenderOnce for Dial {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use adw_dial::{AdwDial, AdwDialProps};
+        use gpui::AppContext as _;
+        const RADIUS: f64 = 29.;
+        let angle = |share: f64| 135. + 270. * share.clamp(0., 1.);
+        let arc = |a: f64, z: f64| {
+            let point = |share: f64| {
+                let (sin, cos) = angle(share).to_radians().sin_cos();
+                (32. + RADIUS * cos, 32. + RADIUS * sin)
+            };
+            let ((x0, y0), (x1, y1)) = (point(a), point(z));
+            let large = u8::from((z - a) * 270. > 180.);
+            format!("M{x0:.3} {y0:.3}A{RADIUS} {RADIUS} 0 {large} 1 {x1:.3} {y1:.3}")
+        };
+        let (a, z) = (self.at.min(self.zero), self.at.max(self.zero));
+        let props = AdwDialProps {
+            trough: arc(0., 1.),
+            fill: if z - a > 0.002 { arc(a, z) } else { String::new() },
+            turn: format!("rotate({:.2} 32 32)", angle(self.at)),
+            size: f64::from(gpui::rems(self.size / 16.).to_pixels(window.rem_size()).as_f32()),
+            focused: self.focused,
+        };
+        let dial = window.use_keyed_state("dial", cx, |_, cx| cx.new(|_| AdwDial::new(props.clone(), resolve)));
+        let dial = dial.read(cx).clone();
+        dial.update(cx, |dial, cx| dial.set_props(props, cx));
+        div().size(gpui::rems(self.size / 16.)).child(dial)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Variant {
     #[default]
@@ -460,6 +756,8 @@ pub(crate) enum Variant {
     Flat,
     /// One of a linked group; the chosen one is raised out of the trough.
     Segment,
+    /// Red under the pointer, as Windows closes a window.
+    Close,
     /// No paint of its own, for a control whose content shows its state.
     Bare,
 }
@@ -473,6 +771,7 @@ impl Variant {
             Self::Caution => "caution",
             Self::Flat => "flat",
             Self::Segment => "segment",
+            Self::Close => "close",
             Self::Bare => "bare",
         }
     }
@@ -495,6 +794,10 @@ pub(crate) enum Size {
     Inline,
     /// An icon in the bar beside a scrollbar.
     Strip,
+    /// A button of the window, with a disc inside an area as high as the title bar.
+    Caption,
+    /// The same as a plain cell, for Windows.
+    CaptionWide,
 }
 
 /// The prototype's name for a native role.
@@ -551,10 +854,11 @@ struct Props {
     tab_stop: bool,
 }
 
-/// The two generated controls differ only in what they tell assistive technology.
+/// The generated controls differ in what they tell assistive technology and where the state shows.
 enum Control {
     Button(Entity<adw_button::AdwButton>),
     Toggle(Entity<adw_toggle::AdwToggle>),
+    Caption(Entity<adw_caption::AdwCaption>),
 }
 
 struct State {
@@ -624,6 +928,10 @@ impl State {
             let (control, presses) =
                 mount!(adw_toggle, AdwToggle, AdwToggleProps, AdwToggleSignal, props, shared, window, cx);
             (Control::Toggle(control), presses)
+        } else if props.size == "caption" {
+            let (control, presses) =
+                mount!(adw_caption, AdwCaption, AdwCaptionProps, AdwCaptionSignal, props, shared, window, cx);
+            (Control::Caption(control), presses)
         } else {
             let (control, presses) =
                 mount!(adw_button, AdwButton, AdwButtonProps, AdwButtonSignal, props, shared, window, cx);
@@ -637,6 +945,7 @@ impl State {
         match &self.control {
             Control::Button(control) => control.update(cx, |control, cx| control.actions(cx).focusSelf(window)),
             Control::Toggle(control) => control.update(cx, |control, cx| control.actions(cx).focusSelf(window)),
+            Control::Caption(control) => control.update(cx, |control, cx| control.actions(cx).focusSelf(window)),
         }
     }
 
@@ -647,6 +956,10 @@ impl State {
         match &self.control {
             Control::Button(control) => {
                 let next = generated!(adw_button, AdwButtonProps, props);
+                control.update(cx, |control, cx| control.set_props(next, cx));
+            }
+            Control::Caption(control) => {
+                let next = generated!(adw_caption, AdwCaptionProps, props);
                 control.update(cx, |control, cx| control.set_props(next, cx));
             }
             Control::Toggle(control) => {
@@ -728,16 +1041,8 @@ pub(crate) fn segment(id: impl Into<ElementId>, text: impl Into<SharedString>, s
 }
 
 /// The trough that joins segments into one control (AdwToggleGroup).
-pub(crate) fn linked() -> Div {
-    let th = THEME.get();
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(2.))
-        .p(px(3.))
-        .rounded(px(9.))
-        .bg(with_alpha(th.text, 0.10))
+pub(crate) fn linked(id: impl Into<ElementId>) -> Surface {
+    Surface { layout: Layout::Line(2.), ..Surface::new(id, "linked") }
 }
 
 /// The colour that stands for a band or a source.
@@ -746,31 +1051,15 @@ pub(crate) fn dot(color: gpui::Rgba) -> Div {
 }
 
 /// The box of a check button (GtkCheckButton).
-pub(crate) fn check(on: bool) -> Div {
-    let th = THEME.get();
-    div()
-        .flex_none()
-        .size(px(20.))
-        .rounded(px(6.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(if on { th.accent } else { with_alpha(th.text, 0.15) })
-        .when(on, |d| d.child(svg().path(crate::assets::icon("check")).size(px(14.)).text_color(th.accent_text)))
+pub(crate) fn check(on: bool) -> Surface {
+    Surface { current: on, ..Surface::new("check", "check") }
+        .when(on, |d| d.child(svg().path(crate::assets::icon("check")).size(px(14.)).text_color(THEME.get().accent_text)))
 }
 
 /// The dot of a radio button (a grouped GtkCheckButton).
-pub(crate) fn radio(on: bool) -> Div {
-    let th = THEME.get();
-    div()
-        .flex_none()
-        .size(px(20.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(if on { th.accent } else { with_alpha(th.text, 0.15) })
-        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(th.accent_text)))
+pub(crate) fn radio(on: bool) -> Surface {
+    Surface { current: on, ..Surface::new("radio", "radio") }
+        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(THEME.get().accent_text)))
 }
 
 /// A control that shows its state in its content, such as a switch.
@@ -975,6 +1264,8 @@ impl RenderOnce for Button {
                 (Size::Card, _) => "card",
                 (Size::Inline, _) => "inline",
                 (Size::Strip, _) => "strip",
+                (Size::Caption, _) => "caption",
+                (Size::CaptionWide, _) => "caption-wide",
             },
             selected: self.selected.unwrap_or(false),
             disabled: self.disabled,
@@ -1041,6 +1332,7 @@ impl RenderOnce for Button {
         let control = match &state.read(cx).control {
             Control::Button(control) => control.clone().into_any_element(),
             Control::Toggle(control) => control.clone().into_any_element(),
+            Control::Caption(control) => control.clone().into_any_element(),
         };
         let pointer = shared.clone();
         let released = shared.clone();
@@ -1118,15 +1410,40 @@ pub(crate) fn tooltip(text: SharedString, cx: &mut App) -> gpui::AnyView {
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().pt(px(6.)).child(
-            div()
-                .px(px(10.))
-                .py(px(6.))
-                .rounded(px(9.))
-                .bg(gpui::rgba(0x000000cc))
-                .text_sm()
-                .text_color(gpui::rgb(0xffffff))
-                .child(self.0.clone()),
-        )
+        div().pt(px(6.)).child(Surface::new("hint", "hint").child(self.0.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A token that `resolve` does not know stops a debug build only once its rule applies, which
+    /// for a caption button is on Wayland alone.
+    #[test]
+    fn every_token_of_the_prototypes_resolves() {
+        let sources = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../proto-ui-04/src");
+        let mut seen = std::collections::BTreeSet::new();
+        for file in std::fs::read_dir(sources).unwrap().map(|entry| entry.unwrap().path()) {
+            if !file.file_name().unwrap().to_string_lossy().starts_with("adw-") { continue; }
+            let text = std::fs::read_to_string(&file).unwrap();
+            for line in text.lines().filter(|line| !line.trim_start().starts_with(['*', '/'])) {
+                let parts: Vec<_> = line.split('\'').collect();
+                for (before, quoted) in parts.iter().zip(&parts[1..]).step_by(2) {
+                    let style = before.ends_with("tw(") || quoted.contains(' ');
+                    if style && !quoted.starts_with(|c: char| c.is_ascii_digit()) {
+                        seen.extend(quoted.split_whitespace().map(str::to_owned));
+                    }
+                }
+            }
+        }
+        assert!(seen.len() > 80, "the prototypes were not read: {seen:?}");
+        for token in seen {
+            let token = match token.split_once("[var(") {
+                Some((edge, _)) => format!("{edge}[50]"),
+                None => token,
+            };
+            resolve(&token, &mut StyleRefinement::default());
+        }
     }
 }

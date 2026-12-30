@@ -2201,7 +2201,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-adw-caption"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-dial"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-adw-row"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-scale"
 version = "0.1.0"
 dependencies = [
  "gpui",
@@ -6937,7 +6961,10 @@ dependencies = [
  "chrono",
  "env_logger",
  "generated-gpui-adw-button",
+ "generated-gpui-adw-caption",
+ "generated-gpui-adw-dial",
  "generated-gpui-adw-row",
+ "generated-gpui-adw-scale",
  "generated-gpui-adw-surface",
  "generated-gpui-adw-toggle",
  "generated-gpui-verdant-collection-control",

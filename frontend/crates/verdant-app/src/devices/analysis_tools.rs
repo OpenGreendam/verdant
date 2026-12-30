@@ -267,7 +267,7 @@ impl Render for ReferenceWindow {
     let reference=Target{track:owner.clone(),slot,key:handle.key()};let reference_id=workflow::workspace_id(ed,&reference);
     let name=format!("{bus} · {}",spec.name);let overlay_name=name.clone();let overlay_target=self.target.clone();let weak=self.editor.clone();
     let reference_target=reference.clone();let destination=self.target.clone();let generation=self.generation;
-    rows=rows.child(div().p(px(10.)).rounded(px(8.)).bg(th.card).flex().items_center().gap(px(8.)).child(div().flex_1().text_sm().child(name))
+    rows=rows.child(crate::ui::adw::card(SharedString::from(format!("reference-{}",handle.key().0)),0.).line(8.).inset(10.,10.,10.,10.).child(div().flex_1().text_sm().child(name))
       .child(crate::ui::adw::button(format!("overlay-{}",handle.key().0), "叠加频谱").on_click(move|_,_,cx|{
         let _=weak.update(cx,|ed,cx|{if ed.document_generation!=generation{return}let mut state=workflow::read_workspace(ed,&overlay_target);
           state.reference=reference_id.clone().map(|identity|workflow::Reference{identity,name:overlay_name.clone()});workflow::write_workspace(ed,&overlay_target,&state);cx.notify();});

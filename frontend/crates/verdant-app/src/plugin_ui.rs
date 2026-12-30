@@ -216,7 +216,7 @@ impl PluginBrowserWindow {
         #[cfg(not(target_os = "android"))]
         let choices=[("全部",None),("CLAP",Some(verdant_plugins::PluginFormat::Clap)),("VST3",Some(verdant_plugins::PluginFormat::Vst3)),
             ("AUv2",Some(verdant_plugins::PluginFormat::Au)),("内置",Some(verdant_plugins::PluginFormat::Builtin))];
-        let mut formats=crate::ui::adw::linked().id("plugin-browser-formats").role(gpui::Role::TabList);
+        let mut formats=crate::ui::adw::linked("plugin-browser-formats").role(gpui::Role::TabList);
         for(index,(label,format))in choices.into_iter().enumerate(){
             let view=cx.entity();
             formats=formats.child(crate::ui::adw::segment(label,label,self.browser.format==format).role(gpui::Role::Tab)

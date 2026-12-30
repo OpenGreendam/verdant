@@ -5,9 +5,9 @@
 //! Inserts and stereo peak/clip metering shared with offline WAV export.
 
 use gpui::{
-    BorderStyle, Context, Entity, FontWeight,
+    Context, Entity, FontWeight,
     IntoElement, MouseButton, Role,
-    SharedString, canvas, div, fill, point, prelude::*, px, quad,
+    SharedString, div, point, prelude::*, px,
 };
 #[cfg(test)]
 use gpui::{App, DispatchPhase, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
@@ -17,7 +17,6 @@ use verdant_plugins::{InsertSlot, InsertSpec, InsertStatus};
 use crate::commands::{AppCommand, CommandArg, NumericId};
 use crate::editor::{Editor, MixerControl};
 use crate::menu::MenuItem;
-use crate::paint::{Texts, b, flush_texts};
 use crate::theme::Theme;
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
@@ -261,14 +260,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
         let busy = ed.inserts_loading || matches!(runtime, Some(InsertSlot::Live(handle)) if ed.plugin_busy.contains(&handle.key()));
         slots = slots.child(
-            div()
-                .id(SharedString::from(format!("master-insert-{slot}")))
-                .flex_none()
-                .flex()
-                .flex_col()
-                .gap(px(3.0))
-                .rounded(px(9.0))
-                .bg(th.control)
+            crate::ui::adw::well(SharedString::from(format!("master-insert-{slot}"))).stack(3.0)
                 .child(
                     crate::ui::adw::bare("master-insert-parameters", format!("主总线插入 {}，{}，{}", slot + 1, spec.name, state))
                         .flat().size(Size::Card).fill()
@@ -304,17 +296,10 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无主总线插入"));
     }
 
-    div()
-        .id("mixer-master")
+    crate::ui::adw::card("mixer-master", 6.0)
         .w(px(STRIP_W + 12.0))
-        .flex_none()
         .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .p(px(10.0))
-        .rounded(px(12.0))
-        .bg(th.card)
+        .inset(10.0, 10.0, 10.0, 10.0)
         .child(
             div()
                 .flex()
@@ -325,14 +310,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 .child(div().id("master-title").text_sm().font_weight(FontWeight::BOLD).child("主总线")
                     .tooltip(|_, cx| crate::ui::adw::tooltip("立体声输出 · 软削波保护".into(), cx)))
                 .child(
-                    div()
-                        .px(px(5.0))
-                        .py(px(1.0))
-                        .rounded(px(6.0))
-                        .bg(if clipped { th.error } else { th.control })
-                        .text_xs()
-                        .font_features(crate::theme::tabular_figures())
-                        .text_color(if clipped { th.accent_text } else { th.text_secondary })
+                    crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
                         .child(peak_str),
                 ),
         )
@@ -477,14 +455,7 @@ fn strip(
                 .child(div().size(px(10.0)).flex_none().rounded(px(5.0)).bg(color))
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(header.name.clone()))
                 .child(
-                    div()
-                        .px(px(4.0))
-                        .py(px(1.0))
-                        .rounded(px(6.0))
-                        .bg(if clipped { th.error } else { th.control })
-                        .text_xs()
-                        .font_features(crate::theme::tabular_figures())
-                        .text_color(if clipped { th.accent_text } else { th.text_secondary })
+                    crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())
                         .child(peak_str),
                 )
                 .child(
@@ -529,27 +500,17 @@ fn route_button(key: &'static str, label: &'static str, selected: bool) -> Butto
     crate::ui::adw::button(key, label).compact().selected(selected)
 }
 
-fn paint_fader_surface(window: &mut gpui::Window, cx: &mut gpui::App, bounds: gpui::Bounds<gpui::Pixels>, th: Theme, mdb: i32) {
-    let o = bounds.origin;
-    let (w, h) = (bounds.size.width.as_f32() as f64, bounds.size.height.as_f32() as f64);
-    let x = w * 0.58;
-    let usable = (h - 14.0).max(1.0);
-    let mut texts = Texts::new();
-    for (db, lbl) in [(6.0_f64, "+6"), (0.0, " 0"), (-6.0, "-6"), (-12.0, "-12"), (-24.0, "-24"), (-48.0, "-48")] {
-        let y = 7.0 + (1.0 - fader_pos((db * 1000.0) as i32)) * usable;
-        let is_zero = db.abs() < 1e-6;
-        window.paint_quad(fill(b(x - 15.0, y, if is_zero { 9.0 } else { 6.0 }, if is_zero { 1.5 } else { 1.0 }, o), if is_zero { th.text_secondary } else { th.text_tertiary }));
-        if h >= 110.0 {
-            texts.push((lbl.into(), point(o.x + px((x - 38.0).max(1.0) as f32), o.y + px((y - 5.5) as f32)), 8.5, if is_zero { th.text_secondary } else { th.text_tertiary }));
-        }
-    }
-    // GtkScale: a rounded trough, the accent highlight up to the value, a
-    // round white slider with a hairline outline.
-    window.paint_quad(quad(b(x - 3.0, 7.0, 6.0, usable, o), px(3.0), th.control_pressed, px(0.0), th.control_pressed, BorderStyle::Solid));
-    let y = 7.0 + (1.0 - fader_pos(mdb)) * usable;
-    window.paint_quad(quad(b(x - 3.0, y, 6.0, (7.0 + usable - y).max(0.0), o), px(3.0), th.accent, px(0.0), th.accent, BorderStyle::Solid));
-    window.paint_quad(quad(b(x - 10.0, y - 10.0, 20.0, 20.0, o), px(10.0), gpui::rgb(0xffffff), px(1.0), th.shade, BorderStyle::Solid));
-    flush_texts(window, cx, bounds, texts);
+/// The decibels beside a fader.
+fn fader_scale(way: impl Fn(f64) -> f64, th: Theme) -> impl IntoElement {
+    use crate::ui::adw::{FADER_AT, FADER_END};
+    div().absolute().top(px(FADER_END)).bottom(px(FADER_END)).left_0().w(gpui::relative(FADER_AT))
+        .children([("+6", 6.0), ("0", 0.0), ("−6", -6.0), ("−12", -12.0), ("−24", -24.0), ("−48", -48.0)].map(|(label, db)| {
+            div().absolute().top(gpui::relative(way(db * 1000.0) as f32)).right(px(14.0)).mt(px(-6.0)).h(px(12.0))
+                .flex().items_center().gap(px(4.0)).text_size(px(9.0)).line_height(px(12.0))
+                .text_color(if db == 0.0 { th.text_secondary } else { th.text_tertiary })
+                .child(label)
+                .child(div().w(px(if db == 0.0 { 8.0 } else { 5.0 })).h(px(1.0)).bg(if db == 0.0 { th.text_secondary } else { th.text_tertiary }))
+        }))
 }
 
 /// Fader/pan geometry is native; the compiled control owns every edit phase,
@@ -583,23 +544,16 @@ fn mixer_scalar(editor: Entity<Editor>, track: Option<TrackId>, control: MixerCo
             }
         },
         move |display, _, _, cx| {
-            let th = visual_editor.read(cx).theme;
-            canvas(|_, _, _| {}, move |bounds, _, window, cx| {
-                if !pan { paint_fader_surface(window, cx, bounds, th, (display.value * 1000.0).round() as i32); }
-                else {
-                    let o = bounds.origin;
-                    let (w, h) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-                    window.paint_quad(quad(b(0.0, h / 2.0 - 3.0, w, 6.0, o), px(3.0), th.control_pressed, px(0.0), th.control_pressed, BorderStyle::Solid));
-                    window.paint_quad(fill(b(w / 2.0 - 0.5, h / 2.0 - 6.0, 1.0, 12.0, o), th.text_tertiary));
-                    let x = (display.value / 100.0 + 1.0) / 2.0 * (w - 16.0) + 8.0;
-                    let (a, z) = if x < w / 2.0 { (x, w / 2.0) } else { (w / 2.0, x) };
-                    window.paint_quad(quad(b(a, h / 2.0 - 3.0, z - a, 6.0, o), px(3.0), th.accent, px(0.0), th.accent, BorderStyle::Solid));
-                    window.paint_quad(quad(b(x - 8.0, h / 2.0 - 8.0, 16.0, 16.0, o), px(8.0), gpui::rgb(0xffffff), px(1.0), th.shade, BorderStyle::Solid));
-                }
-                if display.focus_visible {
-                    window.paint_quad(quad(bounds, px(4.0), gpui::rgba(0), px(1.5), th.accent, BorderStyle::Solid));
-                }
-            }).size_full().into_any_element()
+            use crate::ui::adw::{Shape, scale};
+            if pan {
+                let at = (display.value / 100.0 + 1.0) / 2.0;
+                scale(Shape::Slider, at).fill(at, 0.5).state(display).into_any_element()
+            } else {
+                let way = |mdb: f64| 1.0 - fader_pos(mdb.round() as i32);
+                let at = way(display.value * 1000.0);
+                scale(Shape::Fader, at).fill(at, 1.0).state(display)
+                    .child(fader_scale(way, visual_editor.read(cx).theme)).into_any_element()
+            }
         },
         move |ed, event, _, cx| {
             let raw = (event.value * if pan { 10.0 } else { 1000.0 }).round() as i32;
@@ -674,7 +628,7 @@ mod pointer_boundary_tests {
                 (true, MixerControl::Fader) => master_fader(self.editor.clone(), raw).into_any_element(),
             };
             div().size_full().child(div().w(px(140.0)).h(px(120.0)).child(control))
-                .child(canvas(|_, _, _| {}, |_, _, window, _| {
+                .child(gpui::canvas(|_, _, _| {}, |_, _, window, _| {
                     window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Bubble { cx.stop_propagation(); }
                     });

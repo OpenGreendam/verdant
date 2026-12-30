@@ -303,7 +303,7 @@ pub(super) fn toolbar(
         .flex()
         .items_center()
         .gap(gpui::rems(2.0 / 16.0))
-        .child(crate::ui::adw::linked().children(compare))
+        .child(crate::ui::adw::linked("compare").children(compare))
         .child(semantic_click(
             crate::ui::adw::icon_button(format!("compare-copy-{slot}"), "copy", copy_label).compact()
                 .authority(action_authority(ed, &target))
@@ -1141,7 +1141,7 @@ fn band_tabs(
         .items_center()
         .gap(gpui::rems(8.0 / 16.0))
         .child(div().text_sm().text_color(th.text_secondary).child(prefix.to_owned()))
-        .child(crate::ui::adw::linked().children(segments))
+        .child(crate::ui::adw::linked("segments").children(segments))
         .into_any_element()
 }
 

@@ -55,7 +55,7 @@ pub fn tools(ed:&Editor,cx:&mut Context<Editor>)->[gpui::AnyElement;3]{
         }));
     let range=ed.integrations.audio_edit.range_tool;
     [
-        crate::ui::adw::linked()
+        crate::ui::adw::linked("audio-tools")
             .child(tool("选择","音频选择工具 · Shift 点击多选",AudioUiAction::SelectTool).variant(Variant::Segment).selected(!range))
             .child(tool("范围","拖动选择时间与轨道范围",AudioUiAction::RangeTool).variant(Variant::Segment).selected(range)).into_any_element(),
         // Splitting is the first item of this menu.

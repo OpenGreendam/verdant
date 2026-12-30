@@ -45,7 +45,7 @@ pub(super) fn tabs(ed: &Editor, target: &Target, cx: &mut Context<Editor>) -> gp
         .id(format!("device-pages-{}", target.slot))
         .role(Role::TabList)
         .aria_label("插件工作区")
-        .child(crate::ui::adw::linked().children([(0u8, "编辑"), (1, "高级"), (2, "计量")].into_iter().map(|(index, label)| {
+        .child(crate::ui::adw::linked("editor-pages").children([(0u8, "编辑"), (1, "高级"), (2, "计量")].into_iter().map(|(index, label)| {
             let active = selected == index;
             let auth = UiAuthority::for_editor(ed)
                 .with_scope(format!("page:{:?}:{}:{index}", target.key.0, target.slot));

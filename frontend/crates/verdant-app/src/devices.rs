@@ -492,7 +492,7 @@ fn choice(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
                 target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![ParamWrite::new(id.clone(), i as f64)] }).checked(i == current)).collect()
         }, cx).into_any_element();
     }
-    crate::ui::adw::linked().children(labels.iter().enumerate().map(|(i, label)| {
+    crate::ui::adw::linked(SharedString::from(format!("choice-{slot}-{id}"))).children(labels.iter().enumerate().map(|(i, label)| {
         let (target, id_owned) = (target.clone(), id.to_string());
         let on = i == current;
         let navigate: Vec<_> = (0..labels.len()).map(|index| parameter_command(target.clone(), vec![(id_owned.clone(), index as f64)], cx)).collect();
@@ -772,12 +772,12 @@ fn eq_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: u
     div().flex().flex_col().gap(gpui::rems(10.0/16.))
         .child(graph(editor.clone(), target(), params.to_vec(), "eq-graph", "均衡器频率响应：拖动频段点调频率和增益，右键换形状，双击空白处添加频段", th, painter, handles, Some(menu), Some(double)).h(gpui::rems(320.0/16.)).w_full())
         .child(bands)
-        .child(div().flex().flex_col().gap(gpui::rems(12./16.)).p(gpui::rems(12./16.)).rounded(gpui::rems(10./16.)).bg(th.card).border_1().border_color(th.shade)
+        .child(crate::ui::adw::card("eq-band", 0.0).child(div().flex().flex_col().gap(gpui::rems(12./16.)).p(gpui::rems(12./16.))
             .child(controls_row)
             .child(div().flex().flex_wrap().items_center().gap(gpui::rems(12.0/16.)).child(knobs).child(div().flex_1())
             .child(div().flex().flex_col().gap(gpui::rems(4.0/16.)).items_end()
                 .child(div().text_xs().text_color(th.text_secondary).child("立体声位置"))
-                .child(choice(ed, track, slot, params, &dsp::eq_param_id(selected, "place"), &place_labels, cx)))))
+                .child(choice(ed, track, slot, params, &dsp::eq_param_id(selected, "place"), &place_labels, cx))))))
         .into_any_element()
 }
 
@@ -1330,10 +1330,9 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
             .child(if handle.is_some() { "正在读取参数…" } else { "插件未载入（标识与状态已保留）" }).into_any_element(),
     };
     let width = builtin.and_then(card_width).or(Some(480.));
-    div().id(SharedString::from(format!("device-{slot}"))).flex_none().flex().flex_col().gap(gpui::rems(10.0/16.)).p(gpui::rems(14.0/16.))
-        .rounded(gpui::rems(12.0/16.)).bg(th.card).shadow_sm().when(!on, |d| d.opacity(0.72))
+    crate::ui::adw::card(SharedString::from(format!("device-{slot}")), 0.0).when(!on, |d| d.opacity(0.72))
         .when_some(width, |d, w| d.w(px(w)))
-        .child(header).child(body)
+        .child(div().flex().flex_col().gap(gpui::rems(10.0/16.)).p(gpui::rems(14.0/16.)).child(header).child(body))
         .into_any_element()
 }
 

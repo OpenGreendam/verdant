@@ -13,7 +13,7 @@ struct DragLabel { label: String, theme: Theme, lease: Option<crate::ui::drag::D
 impl Drop for DragLabel { fn drop(&mut self) { if let Some(lease)=self.lease.take() { lease.end(); } } }
 impl gpui::Render for DragLabel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().px(gpui::rems(12./16.)).py(gpui::rems(8./16.)).rounded(gpui::rems(8./16.)).bg(self.theme.control_pressed).text_color(self.theme.text).child(self.label.clone())
+        crate::ui::adw::menu("drag-label").text_color(self.theme.text).child(div().px(gpui::rems(12./16.)).py(gpui::rems(8./16.)).child(self.label.clone()))
     }
 }
 fn source_authority(ed:&Editor,target:&Target)->UiAuthority {
@@ -39,7 +39,7 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
             let payload=SourceDrag{key,generation,source,authority:draw_authority.clone(),lease};
             let target=draw_target.clone();let editor=draw_editor.clone();let caption=caption.clone();
             div().id(SharedString::from(format!("mod-source-{key:?}-{source}-{docked}"))).size_full().cursor_pointer()
-                .px(px(10.)).py(px(6.)).rounded(px(6.)).bg(th.control).text_size(px(12.)).child(caption.clone())
+                .child(crate::ui::adw::well("chip").size_full().child(div().px(px(10.)).py(px(6.)).text_size(px(12.)).child(caption.clone())))
                 .on_drag(payload,move |payload,_,window,cx| {
                     let current=editor.upgrade().is_some_and(|entity| {
                         let ed=entity.read(cx);
@@ -234,11 +234,11 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         let source = format!("mod{index}_source");
         let target_id = format!("mod{index}_target");
         let amount = format!("mod{index}_amount"); let curve = format!("mod{index}_curve");
-        panel = panel.child(div().flex().flex_wrap().items_center().gap(gpui::rems(8./16.)).p(gpui::rems(8./16.)).rounded(gpui::rems(8./16.)).bg(th.card)
+        panel = panel.child(crate::ui::adw::card(SharedString::from(format!("mod-{index}")),0.).child(div().flex().flex_wrap().items_center().gap(gpui::rems(8./16.)).p(gpui::rems(8./16.))
             .child(div().text_xs().child(format!("{index}")))
             .child(source_picker(ed, &target, params, &source, cx))
             .child(target_picker(ed, &target, effect, params, &target_id, cx))
-            .child(knob_row(editor, || target.clone(), params, &[&amount, &curve], th, 32.)));
+            .child(knob_row(editor, || target.clone(), params, &[&amount, &curve], th, 32.))));
     }
     for lfo in 1..=2 {
         let rate = format!("mlfo{lfo}_rate"); let shape = format!("mlfo{lfo}_shape"); let sync = format!("mlfo{lfo}_sync");
