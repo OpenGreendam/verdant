@@ -15,7 +15,7 @@ use crate::editor::{ActiveInteraction, Editor};
 use crate::theme::Theme;
 use crate::ui::{Activation, UiAuthority};
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
-use crate::ui::scroll::{Engine, EngineBinding, region};
+use crate::ui::scroll::{ScrollAxis, viewport};
 use crate::ui_controls::{format_gain_db, format_pan_percent};
 
 pub const NOTE_ROOT_NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -610,23 +610,15 @@ pub fn modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, _cx: &mut Contex
     };
     let draw_editor = entity.clone();
     let draw_auth = authority.clone();
-    let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle: &OverlayHandle, focus: &gpui::FocusHandle, window: &mut Window, cx: &mut gpui::App| {
-        let viewport = window.use_keyed_state("modal-form-viewport", cx, |_, _| gpui::ScrollHandle::new());
+    let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle: &OverlayHandle, focus: &gpui::FocusHandle, _: &mut Window, cx: &mut gpui::App| {
         let entity = draw_editor.clone();
         let handle = handle.clone();
         let focus = focus.clone();
         let auth = draw_auth.clone();
-        let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, _, cx| {
-            entity.update(cx, |ed, cx| {
-                ed.focus_dialog = focus.clone();
-                native_modal_dialog_layer(ed, &cx.entity(), handle.clone(), auth.clone(), engine.expect("modal viewport binding"), cx)
-                    .unwrap_or_else(|| div().into_any_element())
-            })
-        });
-        region("compiled-modal-scroll", "对话框设置", content)
-            .tab_stop(false)
-            .scroll_engine(Engine::Native(viewport))
-            .into_any_element()
+        entity.update(cx, |ed, cx| {
+            ed.focus_dialog = focus;
+            native_modal_dialog_layer(ed, &cx.entity(), handle, auth, cx).unwrap_or_else(|| div().into_any_element())
+        })
     });
     let editor = entity.downgrade();
     let resp_auth = authority;
@@ -639,7 +631,7 @@ pub fn modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, _cx: &mut Contex
 }
 
 fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: OverlayHandle,
-    authority: UiAuthority, engine: EngineBinding, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
+    authority: UiAuthority, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
     let dialog = ed.interaction.modal().cloned()?;
     let th = ed.theme;
     let (title, body): (&str, Div) = match dialog {
@@ -685,9 +677,7 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: Overl
                                     .on_click(move |_, w, cx| handle.choose(1, &authority, w, cx)))),
                         )
                         .child(
-                            div().id("modal-dialog-body").flex_1().min_h_0()
-                                .overflow_y_scroll().track_scroll(&engine.handle(cx))
-                                .on_scroll(move |_, window, cx| engine.notify_input(window, cx))
+                            viewport("modal-dialog-body", "对话框设置", ScrollAxis::Vertical).flex_1().min_h_0()
                                 .px(px(18.0)).pt(px(6.0)).pb(px(20.0))
                                 .child(body),
                         ),

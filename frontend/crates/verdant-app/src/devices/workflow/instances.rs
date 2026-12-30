@@ -51,7 +51,7 @@ impl Render for Instances {
         if ed.document_generation != self.generation { self.frame.close(window, cx); return div().into_any_element() }
         let th = self.th;
         let query = self.search.read(cx).value(cx).to_lowercase();
-        let mut rows = crate::ui::scroll::viewport("instance-list", "工程插件实例", crate::ui::scroll::ScrollAxis::Vertical).role(Role::List).flex_1().min_h_0().flex().flex_col().gap(px(8.));
+        let mut rows = crate::ui::scroll::viewport("instance-list", "工程插件实例", crate::ui::scroll::ScrollAxis::Vertical).list().flex_1().min_h_0().flex().flex_col().gap(px(8.));
         let mut count = 0;
         for item in instances(ed).into_iter().filter(|i| {
             let haystack = format!("{} {} {} {}", i.name, i.bus, i.id, i.status).to_lowercase();

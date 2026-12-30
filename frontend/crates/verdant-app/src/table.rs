@@ -19,7 +19,7 @@ use crate::ui::collection::{
     Collection, CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation,
     CollectionProps,
 };
-use crate::ui::scroll::{Engine, EngineBinding};
+use crate::ui::scroll::{Engine};
 use crate::commands::CommandArg;
 
 const PITCH_W: f32 = 148.0;
@@ -121,12 +121,12 @@ pub fn note_table(ed: &mut Editor, entity: Entity<Editor>, _window: &mut Window,
     };
     let draw_editor = entity.clone();
     let basis = authority.clone();
-    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &FocusHandle, engine: Option<EngineBinding>, window: &mut Window, cx: &mut gpui::App| {
+    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &FocusHandle, _: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
         draw_editor.update(cx, |ed, cx| {
             let was_focused = ed.focus_table.is_focused(window);
             ed.focus_table = focus.clone();
             if was_focused { window.focus(focus, cx); }
-            native_note_table(ed, cx.entity(), handle.clone(), basis.clone(), engine.clone().expect("note viewport binding"), window, cx)
+            native_note_table(ed, cx.entity(), handle.clone(), basis.clone(), window, cx)
         })
     });
     let editor = entity.downgrade();
@@ -167,7 +167,7 @@ pub fn note_table(ed: &mut Editor, entity: Entity<Editor>, _window: &mut Window,
 }
 
 fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: CollectionHandle,
-    authority: UiAuthority, engine: EngineBinding, window: &mut Window, cx: &mut Context<Editor>) -> gpui::AnyElement {
+    authority: UiAuthority, window: &mut Window, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let project = ed.store().snapshot();
     let note = project.track(&ed.session.track).and_then(|t| t.notes.get(ed.table_cursor));
     let project_revision = ed.revision().get();
@@ -194,7 +194,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
             .child(div().w(px(LENGTH_W)).text_right().child("长度（拍）")))
         .child(uniform_list(SharedString::from(format!("note-rows-{track}")), count, move |range, _, cx| {
             notes.update(cx, |ed, cx| range.filter_map(|i| note_row(ed, i, &handle, &authority, cx)).collect::<Vec<_>>())
-        }).track_scroll(&ed.table_scroll).on_scroll(move |_,window,cx| engine.notify_input(window,cx)).flex_1().min_h_0())
+        }).track_scroll(&ed.table_scroll).flex_1().min_h_0())
         .when(point_count > 0, |table| table
             .child(div().flex_none().h(px(30.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
                 .edge("note-table-curve-line", crate::ui::adw::Edge::Top).child(format!("所选音符的曲线 · {point_count} 点")))
@@ -278,14 +278,13 @@ fn point_collection(ed: &Editor, entity: Entity<Editor>, note: NoteId) -> Collec
         ..Default::default()
     };
     let draw_editor = entity.clone(); let draw_note = note.clone(); let basis = authority.clone();
-    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, _focus: &FocusHandle, engine: Option<EngineBinding>, window: &mut Window, cx: &mut gpui::App| {
+    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, _focus: &FocusHandle, _: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
         let handle = handle.clone(); let editor = draw_editor.clone(); let note = draw_note.clone(); let authority = basis.clone();
-        let engine = engine.expect("point viewport binding");
         draw_editor.update(cx, |ed, cx| {
             crate::ui::collection::reveal_uniform_item("curve-point-reveal", ed.table_focus.cursor_index, &authority, count, &ed.point_scroll, window, cx);
             uniform_list(SharedString::from(format!("compiled-point-rows-{note}")), count, move |range, _, cx| {
                 editor.update(cx, |ed, cx| range.filter_map(|index| point_row(ed, &note, index, &handle, &authority, cx)).collect::<Vec<_>>())
-            }).track_scroll(&ed.point_scroll).on_scroll(move |_,window,cx| engine.notify_input(window,cx)).size_full().into_any_element()
+            }).track_scroll(&ed.point_scroll).size_full().into_any_element()
         })
     });
     let editor = entity.downgrade();
@@ -380,19 +379,18 @@ mod native_reveal_tests {
             let auth = UiAuthority::new("test", 1, "native-table");
             let draw_auth = auth.clone();
             let captured = self.handle.clone();
-            let draw: crate::ui::collection::Draw = Rc::new(move |source, _, engine, window, cx| {
+            let draw: crate::ui::collection::Draw = Rc::new(move |source, _, _, window, cx| {
                 *captured.borrow_mut() = Some(source.clone());
                 let auth = draw_auth.clone();
                 draw_entity.update(cx, |host, cx| {
                     crate::ui::collection::reveal_uniform_item("uniform-test-reveal", host.cursor, &auth, 64, &host.scroll, window, cx);
-                    let engine = engine.expect("same uniform engine");
                     let last_row = host.last_row.clone();
                     uniform_list("measured-native-rows", 64, move |range, _, _| range.map(|index| div().relative().h(px(32.)).child(format!("Row {index}"))
                         .when(index == 63, |row| {
                             let measured = last_row.clone();
                             row.child(gpui::canvas(move |bounds, _, _| { *measured.borrow_mut() = Some(bounds); }, |_, _, _, _| {}).absolute().inset_0().size_full())
                         })).collect::<Vec<_>>())
-                        .track_scroll(&host.scroll).on_scroll(move |_, window, cx| engine.notify_input(window, cx)).size_full().into_any_element()
+                        .track_scroll(&host.scroll).size_full().into_any_element()
                 })
             });
             let sink: crate::ui::collection::Sink = Rc::new(move |event, _, cx| {

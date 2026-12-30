@@ -2353,7 +2353,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "generated-gpui-verdant-scroll-region"
+name = "generated-gpui-verdant-scroll-both"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-verdant-scroll-horizontal"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-verdant-scroll-vertical"
 version = "0.1.0"
 dependencies = [
  "gpui",
@@ -7020,7 +7036,9 @@ dependencies = [
  "generated-gpui-verdant-overlay-control",
  "generated-gpui-verdant-performance-key",
  "generated-gpui-verdant-runtime-status",
- "generated-gpui-verdant-scroll-region",
+ "generated-gpui-verdant-scroll-both",
+ "generated-gpui-verdant-scroll-horizontal",
+ "generated-gpui-verdant-scroll-vertical",
  "generated-gpui-verdant-text-field",
  "gpui",
  "gpui_android",

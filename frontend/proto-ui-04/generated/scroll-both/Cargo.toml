@@ -1,5 +1,5 @@
 [package]
-name = "generated-gpui-verdant-scroll-region"
+name = "generated-gpui-verdant-scroll-both"
 version = "0.1.0"
 edition = "2021"
 publish = false

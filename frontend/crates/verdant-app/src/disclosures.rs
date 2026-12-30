@@ -126,18 +126,10 @@ impl Disclosures {
 }
 
 impl Render for Disclosures {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = i18n::current(cx); let semantics = Surface::Disclosures.semantics(locale);
-        let entity = cx.entity();
-        let draw: crate::ui::scroll::Draw = std::rc::Rc::new(move |focus: &FocusHandle, engine: Option<crate::ui::scroll::EngineBinding>, window: &mut Window, cx: &mut App| {
-            let handle = engine.expect("scroll region engine").handle(cx);
-            entity.update(cx, |view, cx| {
-                view.focus = focus.clone();
-                div().id("disclosures-scroll").size_full().overflow_y_scroll().track_scroll(&handle)
-                    .child(view.native_content(window, cx)).into_any_element()
-            })
-        });
-        crate::ui::scroll::region("compiled-disclosures-scroll", semantics.label, draw)
+        crate::ui::scroll::viewport("disclosures-scroll", semantics.label, crate::ui::scroll::ScrollAxis::Vertical)
+            .size_full().track_focus(&self.focus).child(self.native_content(window, cx))
     }
 }
 

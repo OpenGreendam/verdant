@@ -112,7 +112,7 @@ pub fn phoneme_panel(ed: &Editor, editor: Entity<Editor>, cx: &App) -> impl Into
     }
     let durations = preview.as_deref().unwrap_or(&budget.durations_seconds);
     let rows_height = (budget.labels.len() as f32 * 22.0).min(180.0).max(22.0);
-    let mut rows = scroll::viewport("phoneme-duration-rows", "音素时长", "vertical").h(px(rows_height)).flex_none()
+    let mut rows = scroll::viewport("phoneme-duration-rows", "音素时长", crate::ui::scroll::ScrollAxis::Vertical).h(px(rows_height)).flex_none()
         .flex().flex_col().gap(px(3.0));
     for (index, (label, duration)) in budget.labels.iter().zip(durations).enumerate() {
         let scheduled = schedule.as_ref().and_then(|s| s.durations.get(index)).copied()

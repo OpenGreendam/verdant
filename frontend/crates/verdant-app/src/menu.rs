@@ -11,7 +11,7 @@ use crate::editor::Editor;
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
 use crate::ui::popover::{Anchor, popover};
-use crate::ui::scroll::{Engine, EngineBinding};
+use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
 use std::path::{Path, PathBuf};
 use verdant_exchange::Format;
 
@@ -259,7 +259,7 @@ enum MenuAnchor {
     Point(Point<Pixels>),
     Bounds(Bounds<Pixels>),
     Control { owner_id: usize, accepted: Bounds<Pixels> },
-    Item { viewport: gpui::ScrollHandle, index: usize },
+    Item { viewport: Port, index: usize },
 }
 
 impl OpenMenu {
@@ -290,9 +290,8 @@ impl MenuAnchor {
             Self::Point(at) => Anchor::Point(*at),
             Self::Bounds(target) | Self::Control { accepted: target, .. } => Anchor::Control(*target),
             Self::Item { viewport, index } => {
-                let mut row = viewport.bounds_for_item(*index)?;
-                row.origin += viewport.offset();
-                let list = viewport.bounds();
+                let mut row = viewport.drawn_item(*index)?;
+                let list = viewport.handle().bounds();
                 row.origin.y = row.top().max(list.top()).min(list.bottom());
                 Anchor::Row(row)
             }
@@ -313,8 +312,7 @@ pub struct OpenMenu {
     branch_revision: u64,
     child: Option<Box<OpenMenu>>,
     origin: MenuAnchor,
-    viewport: gpui::ScrollHandle,
-    scroll_engine: gpui::Entity<gpui::ScrollHandle>,
+    viewport: Port,
     focus_pending: bool,
     label: SharedString,
     #[cfg(test)]
@@ -337,13 +335,12 @@ impl OpenMenu {
     }
 
     fn contains(&self, position: Point<Pixels>) -> bool {
-        self.viewport.bounds().contains(&position) || self.child.as_ref().is_some_and(|child| child.contains(position))
+        self.viewport.handle().bounds().contains(&position) || self.child.as_ref().is_some_and(|child| child.contains(position))
     }
 
     fn new(origin: MenuAnchor, items: Vec<MenuItem>, window: &Window, label: SharedString, cx: &mut Context<Editor>) -> Self {
         let selected = items.iter().position(|item| item.enabled && item.command.is_some()).unwrap_or(0);
-        let viewport = gpui::ScrollHandle::new();
-        let scroll_engine = cx.new(|_| viewport.clone());
+        let viewport = Port::new(ScrollAxis::Vertical, cx);
         Self {
             instance: verdant_domain::TrackId::generate().to_string(),
             window: window.window_handle(),
@@ -355,7 +352,6 @@ impl OpenMenu {
             branch_revision: 0,
             child: None,
             viewport,
-            scroll_engine,
             focus_pending: true,
             label,
             #[cfg(test)]
@@ -819,7 +815,7 @@ type CollectionSource = Rc<RefCell<Option<CollectionHandle>>>;
 fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, parent: Option<CollectionSource>,
     leaf_source: CollectionSource, _window: &mut Window, cx: &mut Context<Editor>) -> (impl IntoElement, CollectionSource) {
     let authority = menu_authority(ed, menu, menu.branch_revision);
-    let viewport = menu.scroll_engine.clone();
+    let viewport = menu.viewport.clone();
     let interactive = menu.items.iter().map(|item| {
         let (enabled, _) = item.state(ed);
         enabled && item.command.is_some()
@@ -844,7 +840,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
     let draw_path = path.clone();
     let outside = path.is_empty().then(|| root.clone());
     let id: SharedString = if path.is_empty() { "compiled-context-menu".into() } else { format!("compiled-submenu-{}", menu.instance).into() };
-    let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &gpui::FocusHandle, engine: Option<EngineBinding>, window: &mut Window, cx: &mut gpui::App| {
+    let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &gpui::FocusHandle, engine: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
         let engine = engine.expect("menu viewport binding");
         *source_draw.borrow_mut() = Some(handle.clone());
         #[cfg(test)]
@@ -916,7 +912,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
         });
     });
     let collection = crate::ui::collection::collection(id, props, draw, sink)
-        .scroll_engine(Engine::Native(viewport))
+        .scroll_engine(Engine::Port(viewport))
         .unhandled_key(Rc::new(move |event, window, cx| {
             if event.keystroke.key == "left" && let Some(parent) = &parent
                 && let Some(source) = parent.borrow().as_ref() {
@@ -927,7 +923,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
 }
 
 fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outside: Option<&OpenMenu>, handle: CollectionHandle,
-    leaf_source: &CollectionSource, authority: UiAuthority, engine: EngineBinding, window: &Window, cx: &mut Context<Editor>) -> impl IntoElement {
+    leaf_source: &CollectionSource, authority: UiAuthority, engine: Engine, window: &Window, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
     let win = window.viewport_size();
     let cascade = matches!(menu.origin, MenuAnchor::Item { .. }) || menu.items.iter().any(|item| item.is_submenu(ed));
@@ -963,10 +959,9 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         })
     };
     let dismiss_auth = authority.clone();
-    let list = div().id("context-menu")
+    let list = viewport("context-menu", menu.label.clone(), ScrollAxis::Vertical).port(engine.port())
         .key_context("ContextMenu").occlude()
-        .size_full().overflow_y_scroll().track_scroll(&engine.handle(cx))
-        .on_scroll(move |_,window,cx| engine.notify_input(window,cx))
+        .size_full()
         .p(px(6.0))
         .children(menu.items.iter().enumerate().map(|(i, item)| {
             if item.is_separator() {
@@ -1086,12 +1081,10 @@ mod native_menu_tests {
     }
 
     /// The popover, whose edge is around its list.
-    fn outside(menu: &OpenMenu) -> Bounds<Pixels> { menu.viewport.bounds().dilate(px(1.)) }
+    fn outside(menu: &OpenMenu) -> Bounds<Pixels> { menu.viewport.handle().bounds().dilate(px(1.)) }
 
     fn row_geometry(menu: &OpenMenu, index: usize) -> Bounds<Pixels> {
-        let mut row = menu.viewport.bounds_for_item(index).unwrap();
-        row.origin = row.origin + menu.viewport.offset();
-        row
+        menu.viewport.drawn_item(index).unwrap()
     }
 
     fn hover_menu(cx: &mut TestAppContext) -> (WindowHandle<Harness>, [Point<Pixels>; 4]) {
@@ -1424,7 +1417,7 @@ mod native_menu_tests {
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
             let menu = host.editor.read(cx).interaction.menu().unwrap();
-            assert!(menu.viewport.offset().y < px(0.));
+            assert!(menu.viewport.handle().offset().y < px(0.));
             let row = row_geometry(menu, 32);
             let child = outside(menu.panel(&[32]).unwrap());
             assert_eq!(child.right(), row.left());
@@ -1482,11 +1475,11 @@ mod native_menu_tests {
         window.update(cx, |host, _, cx| {
             let menu = host.editor.read(cx).interaction.menu().unwrap();
             assert_eq!(menu.selected, 24);
-            assert!(menu.viewport.offset().y < px(-100.0), "arrow selection reveals a row below the menu viewport");
-            let row = menu.viewport.bounds_for_item(24).expect("selected physical menu row");
-            let viewport = menu.viewport.bounds();
-            assert!(row.top() + menu.viewport.offset().y >= viewport.top() - px(1.0));
-            assert!(row.bottom() + menu.viewport.offset().y <= viewport.bottom() + px(1.0));
+            assert!(menu.viewport.handle().offset().y < px(-100.0), "arrow selection reveals a row below the menu viewport");
+            let row = menu.viewport.item(24).expect("selected physical menu row");
+            let viewport = menu.viewport.handle().bounds();
+            assert!(row.top() + menu.viewport.handle().offset().y >= viewport.top() - px(1.0));
+            assert!(row.bottom() + menu.viewport.handle().offset().y <= viewport.bottom() + px(1.0));
         }).unwrap();
     }
 

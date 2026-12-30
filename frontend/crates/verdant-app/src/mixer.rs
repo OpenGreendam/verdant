@@ -23,7 +23,7 @@ use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, C
 use crate::ui::adw::Button;
 use crate::ui::Activation;
 use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
-use crate::ui::scroll::{Engine, EngineBinding, viewport};
+use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
 use crate::ui::adw::{Size, Variant};
 use crate::ui_controls::{numeric_pill, selectable_command_button};
 
@@ -150,21 +150,20 @@ impl gpui::RenderOnce for MixerTracks {
             authority: authority.clone(),
             ..Default::default()
         };
-        let engine = window.use_keyed_state(SharedString::from(format!("mixer-engine-{:?}",self.editor.entity_id())),cx,|_,_|gpui::ScrollHandle::new());
-        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(CollectionHandle, EngineBinding)>));
+        let engine = window.use_keyed_state(SharedString::from(format!("mixer-engine-{:?}",self.editor.entity_id())),cx,|_,cx|Port::new(ScrollAxis::Horizontal,cx));
+        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(CollectionHandle, Engine)>));
         let source_draw = source.clone(); let entity = self.editor.clone(); let draw_auth = authority.clone();
         let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle, focus, engine, _, cx| {
             let engine = engine.expect("mixer collection viewport");
             *source_draw.borrow_mut() = Some((handle.clone(), engine.clone()));
-            let physical = engine.handle(cx); let keyboard = handle.clone();
+            let keyboard = handle.clone();
             entity.update(cx, |ed, cx| {
                 let rows = ed.project().tracks.iter().enumerate().map(|(index,track)| {
                     let header = ed.interaction.mixer_drag().filter(|drag|drag.track==track.id).map(|drag|drag.header.clone()).unwrap_or_else(||track.header());
                     strip(ed,&entity,index,track.id.clone(),header,handle,&draw_auth,cx).into_any_element()
                 }).collect::<Vec<_>>();
-                div().id("mixer-strips").size_full().overflow_x_scroll().track_scroll(&physical).track_focus(focus).flex().gap(px(8.0))
-                    .on_key_down(move |event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx))
-                    .on_scroll(move |_,window,cx|engine.notify_input(window,cx)).children(rows).into_any_element()
+                viewport("mixer-strips", "混音轨道", ScrollAxis::Horizontal).port(engine.port()).size_full().track_focus(focus).flex().gap(px(8.0))
+                    .on_key_down(move |event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx)).children(rows).into_any_element()
             })
         });
         let entity = self.editor.downgrade(); let basis = authority;
@@ -196,9 +195,9 @@ impl gpui::RenderOnce for MixerTracks {
                             return;
                         }
                         let anchor = if keyboard {
-                            let physical = engine.handle(cx); let viewport = physical.bounds();
-                            physical.bounds_for_item(index).map(|bounds| {
-                                let x = (bounds.center().x + physical.offset().x).clamp(viewport.left(), viewport.right());
+                            let viewport = engine.handle().bounds();
+                            engine.port().drawn_item(index).map(|bounds| {
+                                let x = bounds.center().x.clamp(viewport.left(), viewport.right());
                                 point(x, viewport.top() + px(24.))
                             }).unwrap_or_else(|| window.mouse_position())
                         } else {
@@ -212,7 +211,7 @@ impl gpui::RenderOnce for MixerTracks {
             }
         });
         crate::ui::collection::collection("mixer-track-list", props, draw, sink)
-            .scroll_engine(Engine::Native(engine))
+            .scroll_engine(Engine::Port(engine.read(cx).clone()))
     }
 }
 
@@ -251,7 +250,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
-    let mut slots = viewport("master-insert-slots", "主总线插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("master-insert-slots", "主总线插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.master_insert_slots().get(slot);
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -387,7 +386,7 @@ fn strip(
     let select = source.clone(); let select_auth = authority.clone();
     let menu = source.clone(); let menu_auth = authority.clone();
     let specs = ed.insert_specs(&id);
-    let mut slots = viewport("insert-slots", "轨道插入效果器", "vertical").h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("insert-slots", "轨道插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.inserts.get(&id).and_then(|s| s.get(slot));
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);

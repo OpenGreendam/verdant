@@ -180,11 +180,10 @@ impl PluginBrowserWindow {
             Err(_)=>{self.message="工程窗口已关闭".into();cx.notify();},
         }
     }
-    fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,_:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
+    fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::Engine,_:&mut Context<Self>)->gpui::AnyElement {
         self.collection=Some(handle.clone());
         let th=crate::ui::adw::theme(); let keyboard=handle.clone();
-        let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(2.))
-            .on_scroll(move|_,window,cx|engine.notify_input(window,cx))
+        let mut rows=crate::ui::scroll::viewport("plugin-browser-rows","插件目录",crate::ui::scroll::ScrollAxis::Vertical).port(engine.port()).size_full().flex().flex_col().gap(px(2.))
             .on_key_down(move|event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx));
         let entries=self.browser.entries(); let count=entries.len();
         for (index,desc) in entries.into_iter().enumerate() {
@@ -225,8 +224,8 @@ impl PluginBrowserWindow {
         }
         let count=self.browser.entries().len(); self.selected=self.selected.min(count.saturating_sub(1));
         let authority=self.catalog_authority(); let basis=authority.clone(); let view=cx.entity();
-        let viewport=window.use_keyed_state("plugin-catalog-viewport",cx,|_,_|gpui::ScrollHandle::new());
-        let draw:crate::ui::collection::Draw=std::rc::Rc::new(move|handle,_,engine,window,cx|view.update(cx,|view,cx|view.rows(handle,&basis,engine.expect("catalog viewport"),window,cx)));
+        let viewport=window.use_keyed_state("plugin-catalog-viewport",cx,|_,cx|crate::ui::scroll::Port::new(crate::ui::scroll::ScrollAxis::Vertical,cx));
+        let draw:crate::ui::collection::Draw=std::rc::Rc::new(move|handle,_,engine,_,cx|view.update(cx,|view,cx|view.rows(handle,&basis,engine.expect("catalog viewport"),cx)));
         let view=cx.entity().downgrade();
         let event_auth=authority.clone();
         let sink:crate::ui::collection::Sink=std::rc::Rc::new(move|event,window,cx|{let _=view.update(cx,|view,cx|{
@@ -260,7 +259,7 @@ impl PluginBrowserWindow {
             authority,
             ..Default::default()
         }, draw, sink)
-            .scroll_engine(crate::ui::scroll::Engine::Native(viewport));
+            .scroll_engine(crate::ui::scroll::Engine::Port(viewport.read(cx).clone()));
         div().id("plugin-browser").size_full().px(px(12.)).pt(px(3.)).pb(px(12.)).text_color(th.text)
             .font(crate::theme::window_font())
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")

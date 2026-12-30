@@ -120,7 +120,6 @@ fn active_drag_editor(target: &PointTarget, _cx: &App) -> Option<EntityId> {
 #[derive(IntoElement)]
 struct Point {
     target: PointTarget,
-    theme: Theme,
 }
 
 impl RenderOnce for Point {
@@ -437,7 +436,6 @@ impl RenderOnce for Frame {
                     .size(px(26.0))
                     .child(Point {
                         target,
-                        theme: self.theme,
                     })
             })
             .collect();

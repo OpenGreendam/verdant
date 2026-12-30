@@ -1412,7 +1412,7 @@ impl Render for HistoryPanel {
 
         let draw = move |handle: &CollectionHandle,
                          focus: &gpui::FocusHandle,
-                         engine: Option<crate::ui::scroll::EngineBinding>,
+                         _: Option<crate::ui::scroll::Engine>,
                          window: &mut Window,
                          cx: &mut App| {
             reveal_uniform_item(
@@ -1428,7 +1428,6 @@ impl Render for HistoryPanel {
             let keyboard = handle.clone();
             let panel = panel.clone();
             let auth = draw_authority.clone();
-            let engine = engine.expect("history virtual list engine");
             div()
                 .id("history-list-content")
                 .track_focus(focus)
@@ -1441,8 +1440,7 @@ impl Render for HistoryPanel {
                         panel.update(cx, |view, cx| view.rows(range, &h, &auth, cx))
                     })
                     .track_scroll(&scroll)
-                    .size_full()
-                    .on_scroll(move |_, window, cx| engine.notify_input(window, cx)),
+                    .size_full(),
                 )
                 .into_any_element()
         };

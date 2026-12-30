@@ -552,7 +552,7 @@ impl Editor {
             .edge("rail-line", Edge::Left);
 
         let open = self.layout.right_panel_order.into_iter().rev().filter(|tab| self.layout.panel_open(*tab));
-        let mut viewport = scroll::viewport("right-dock-scroll", "右侧面板", "horizontal")
+        let mut viewport = scroll::viewport("right-dock-scroll", "右侧面板", crate::ui::scroll::ScrollAxis::Horizontal)
             .flex().flex_1().min_w_0().h_full();
         if let Some(index) = open.clone().position(|tab| tab == self.layout.right_dock_tab) {
             viewport = viewport.reveal_item(index, format!("{:?}", self.layout.right_dock_tab));
@@ -565,7 +565,7 @@ impl Editor {
                     .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(tab.label()))
                     .child(crate::ui::adw::icon_button(SharedString::from(format!("close-panel-{tab:?}")), "x", format!("关闭{}面板", tab.label())).compact()
                         .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))))
-                .child(scroll::viewport(SharedString::from(format!("right-panel-scroll-{tab:?}")), format!("{}面板", tab.label()), "vertical")
+                .child(scroll::viewport(SharedString::from(format!("right-panel-scroll-{tab:?}")), format!("{}面板", tab.label()), crate::ui::scroll::ScrollAxis::Vertical)
                     .flex_1().min_h_0().child(div().pb(px(18.0)).child(content)))
                 .edge(SharedString::from(format!("panel-line-{tab:?}")), Edge::Left)
         });
@@ -608,7 +608,7 @@ impl Editor {
             .child(div().px(px(10.0)).pb(px(8.0)).flex_none().edge("sheet-tabs-line", Edge::Bottom)
                 .child(div().id("sheet-tabs").role(Role::TabList).aria_label("面板").relative().flex()
                     .child(crate::ui::sheet::indicator(index, TABS.len())).children(tabs)))
-            .child(scroll::viewport("property-sheet-scroll", format!("{}面板", shown.label()), "vertical")
+            .child(scroll::viewport("property-sheet-scroll", format!("{}面板", shown.label()), crate::ui::scroll::ScrollAxis::Vertical)
                 .flex_1().min_h_0().child(div().pb(px(18.0)).child(self.panel_content(shown, project, cx))))
             .into_any_element()
     }
@@ -1010,7 +1010,7 @@ impl Editor {
         let ppq = self.project().ppq.max(1);
         let grid = crate::ui_controls::format_musical_ticks(self.session.snap.grid_ticks, ppq, true);
 
-        let tools = scroll::viewport("editor-header-scroll", "钢琴卷帘工具栏", "horizontal")
+        let tools = scroll::viewport("editor-header-scroll", "钢琴卷帘工具栏", crate::ui::scroll::ScrollAxis::Horizontal)
             .h_full()
             .w_full()
             .min_w_0()
@@ -1063,7 +1063,7 @@ impl Editor {
         let th = self.theme;
         let route = self.route();
         let caps = self.scheduler.capabilities.as_ref();
-        let mut tabs = scroll::viewport("lane-tabs-scroll", "参数泳道标签", "horizontal")
+        let mut tabs = scroll::viewport("lane-tabs-scroll", "参数泳道标签", crate::ui::scroll::ScrollAxis::Horizontal)
             .h_full()
             .w_full()
             .min_w_0()
@@ -1258,7 +1258,7 @@ impl Editor {
                     ),
             )
             .child(
-                scroll::viewport("arrangement-scroll", "编曲区", "vertical")
+                scroll::viewport("arrangement-scroll", "编曲区", crate::ui::scroll::ScrollAxis::Vertical)
                     .flex_1()
                     .min_h_0()
                     .child(
@@ -1312,7 +1312,7 @@ impl Editor {
         let strip = if self.layout.show_phoneme_lane { PHONEME_LANE_H } else { 0.0 };
         let bottom = match self.bottom {
             Bottom::Editor => Some({
-                let lanes = scroll::viewport("parameter-lanes-scroll", "参数泳道", "vertical")
+                let lanes = scroll::viewport("parameter-lanes-scroll", "参数泳道", crate::ui::scroll::ScrollAxis::Vertical)
                         .reveal_item(self.integrations.active_panel, format!("{}:{}:{:?}:{:?}",
                             self.project().project_id, self.document_generation, self.integrations.lanes, self.param))
                         .when(phone, |d| d.flex_1().w_full())

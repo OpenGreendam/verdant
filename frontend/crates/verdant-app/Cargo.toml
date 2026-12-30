@@ -39,7 +39,9 @@ verdant-graph-point = { package = "generated-gpui-verdant-graph-point", path = "
 verdant-normalized-knob = { package = "generated-gpui-verdant-normalized-knob", path = "../../proto-ui-04/generated/normalized-knob" }
 verdant-overlay-control = { package = "generated-gpui-verdant-overlay-control", path = "../../proto-ui-04/generated/overlay-control" }
 verdant-performance-key = { package = "generated-gpui-verdant-performance-key", path = "../../proto-ui-04/generated/performance-key" }
-verdant-scroll-region = { package = "generated-gpui-verdant-scroll-region", path = "../../proto-ui-04/generated/scroll-region" }
+verdant-scroll-both = { package = "generated-gpui-verdant-scroll-both", path = "../../proto-ui-04/generated/scroll-both" }
+verdant-scroll-horizontal = { package = "generated-gpui-verdant-scroll-horizontal", path = "../../proto-ui-04/generated/scroll-horizontal" }
+verdant-scroll-vertical = { package = "generated-gpui-verdant-scroll-vertical", path = "../../proto-ui-04/generated/scroll-vertical" }
 verdant-text-field = { package = "generated-gpui-verdant-text-field", path = "../../proto-ui-04/generated/text-field" }
 verdant-domain = { path = "../verdant-domain" }
 verdant-session = { path = "../verdant-session" }
