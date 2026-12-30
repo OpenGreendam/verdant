@@ -85,14 +85,14 @@ impl Editor {
             crate::windows::embed(editor.clone(), InnerOptions::new(format!("plugin-browser/{generation}/{track}/{slot}"),
                 format!("插入效果 · 槽位 {}", slot + 1), 720., 580.), cx, move |frame, window, cx| {
                 cx.new(|cx| {
-                    let search = TextField::with_options("按名称、厂商或标识搜索插件", "", crate::ui::adw::theme(),
+                    let search = TextField::with_options("按名称、厂商或标识搜索插件", "",
                         TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
                     cx.subscribe_in(&search, window, |view: &mut PluginBrowserWindow, _, event, window, cx| {
                         match event {
                             TextEvent::Cancel => view.frame.close(window, cx),
                             TextEvent::Navigation { key, value, shift, command } => {
                                 let field = view.search.read(cx);
-                                if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
+                                if field.value(cx) != *value || field.is_composing(cx) || !field.has_focus(cx) || view.browser.query != *value { return; }
                                 if let Some(source) = view.collection.clone() {
                                     source.filter_key_str(key, *shift, *command, true, &view.catalog_authority(), window, cx);
                                 }
@@ -210,7 +210,7 @@ impl PluginBrowserWindow {
     fn native_content(&mut self,window:&mut Window,cx:&mut Context<Self>)->gpui::AnyElement {
         use crate::ui::collection::{CollectionEvent, CollectionMode, CollectionProps};
         let th=crate::ui::adw::theme();
-        self.browser.query=self.search.read(cx).value().to_owned();
+        self.browser.query=self.search.read(cx).value(cx);
         #[cfg(target_os = "android")]
         let choices = [("全部", None), ("内置", Some(verdant_plugins::PluginFormat::Builtin))];
         #[cfg(not(target_os = "android"))]
@@ -230,11 +230,11 @@ impl PluginBrowserWindow {
         let view=cx.entity().downgrade();
         let event_auth=authority.clone();
         let sink:crate::ui::collection::Sink=std::rc::Rc::new(move|event,window,cx|{let _=view.update(cx,|view,cx|{
-            if view.search.read(cx).value() != view.browser.query || view.catalog_authority() != event_auth { return; }
+            if view.search.read(cx).value(cx) != view.browser.query || view.catalog_authority() != event_auth { return; }
             match event {
                 CollectionEvent::Close => view.frame.close(window, cx),
                 CollectionEvent::Command { key, .. } => match key.as_ref() {
-                    "focus-filter" => view.search.update(cx, |field, cx| { window.focus(&field.focus, cx); }),
+                    "focus-filter" => view.search.update(cx, |field, cx| { field.focus(window, cx); }),
                     "reveal" => {
                         if let Some(source) = &view.collection {
                             source.reveal_item(source.cursor(cx), window, cx);

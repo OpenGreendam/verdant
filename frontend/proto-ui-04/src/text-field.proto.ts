@@ -1,13 +1,28 @@
-import { definePrototype } from '@proto.ui/core/authoring';
+import {
+  asAccessible,
+  asFocusable,
+  definePrototype,
+  type KeyFacts,
+  type TextEditFacts,
+  tw,
+} from '@proto.ui/core/authoring';
 
+/**
+ * One line of text that the user writes, in the style of libadwaita.
+ *
+ * `label` names the field and stands in it while it is empty. The host keeps the caret, the
+ * selection, the clipboard, the undo history and the input method; the field says what a key means
+ * here. A `plain` field has no box of its own, for a place that already draws one.
+ *
+ * The keys of a composition belong to the input method, so none of them is taken while it runs.
+ */
 export default definePrototype({
   name: 'verdant-text-field',
   setup(def) {
     const props = def.props.define({
       label: { type: 'string', default: '' },
       initialValue: { type: 'string', default: '' },
-      readOnly: { type: 'boolean', default: false },
-      disabled: { type: 'boolean', default: false },
+      plain: { type: 'boolean', default: false },
       submitOnEnter: { type: 'boolean', default: false },
       cancelOnEscape: { type: 'boolean', default: false },
       advanceOnTab: { type: 'boolean', default: false },
@@ -20,41 +35,31 @@ export default definePrototype({
       initialize: (read) => read.get(props.initialValue),
     });
     const composing = def.state.define<boolean>('composing', { initialize: () => false });
-    const selStartUtf16 = def.state.define<number>('selStartUtf16', { initialize: () => 0 });
-    const selEndUtf16 = def.state.define<number>('selEndUtf16', { initialize: () => 0 });
-    const selectionReversed = def.state.define<boolean>('selectionReversed', {
-      initialize: () => false,
+    // A response to a key reads states and not props. What a field is for does not change.
+    const takesTab = def.state.define<boolean>('takesTab', {
+      initialize: (read) => read.get(props.advanceOnTab),
     });
-    const focused = def.state.define<boolean>('focused', { initialize: () => false });
-    const typingCoalescing = def.state.define<boolean>('typingCoalescing', {
-      initialize: () => false,
+    const takesFind = def.state.define<boolean>('takesFind', {
+      initialize: (read) => read.get(props.searchNavigation),
     });
+    const takesArrows = def.state.define<boolean>('takesArrows', {
+      initialize: (read) => read.get(props.searchNavigation) || read.get(props.hasNumeric),
+    });
+    const focus = asFocusable();
 
-    const isEmpty = def.derive('isEmpty', (read) => read.get(value) === '');
-    const hasSelection = def.derive(
-      'hasSelection',
-      (read) => read.get(selStartUtf16) !== read.get(selEndUtf16)
-    );
-
-    def.expose.state('label', props.label);
-    def.expose.state('readOnly', props.readOnly);
-    def.expose.state('disabled', props.disabled);
     def.expose.state('value', value);
     def.expose.state('composing', composing);
-    def.expose.state('selStartUtf16', selStartUtf16);
-    def.expose.state('selEndUtf16', selEndUtf16);
-    def.expose.state('selectionReversed', selectionReversed);
-    def.expose.state('focused', focused);
-    def.expose.state('typingCoalescing', typingCoalescing);
-    def.expose.state('isEmpty', isEmpty);
-    def.expose.state('hasSelection', hasSelection);
+    def.expose.state('focused', focus.focused);
+    def.expose.method('focusSelf', focus.focusSelf);
 
     const changed = def.expose.event<{ value: string; composing: boolean }>('changed');
     const compositionEnded = def.expose.event<{ value: string }>('compositionEnded');
     const submitted = def.expose.event<{ value: string }>('submitted');
     const canceled = def.expose.event<{ value: string }>('canceled');
     const advanced = def.expose.event<{ value: string; forward: boolean }>('advanced');
+    const entered = def.expose.event<{ value: string }>('entered');
     const blurred = def.expose.event<{ value: string }>('blurred');
+    const stepped = def.expose.event<{ value: string; up: boolean }>('stepped');
     const navigated = def.expose.event<{
       key: string;
       value: string;
@@ -62,104 +67,109 @@ export default definePrototype({
       command: boolean;
     }>('navigated');
 
-    const syncValue = def.action(
-      'syncValue',
-      (
-        run,
-        nextValue: string,
-        selStart: number,
-        selEnd: number,
-        isComposing: boolean,
-        coalescing: boolean
-      ) => {
-        run.set(value, nextValue);
-        run.set(selStartUtf16, selStart);
-        run.set(selEndUtf16, selEnd);
-        run.set(selectionReversed, false);
-        run.set(composing, isComposing);
-        run.set(typingCoalescing, coalescing);
+    const onEdit = def.action<[TextEditFacts], void>('onEdit', (run, facts) => {
+      const ended = run.get(composing) && !facts.composing;
+      run.set(value, facts.value);
+      run.set(composing, facts.composing);
+      if (ended) run.emit(compositionEnded, { value: facts.value });
+      if (facts.type === 'input') {
+        run.emit(changed, { value: facts.value, composing: facts.composing });
       }
+    });
+    const control = def.native.textControl({
+      lineMode: 'single',
+      value,
+      placeholder: props.label,
+      onEdit,
+    });
+    def.expose.method('select', control.setSelection);
+
+    const accessible = asAccessible();
+    accessible.role('textbox');
+    accessible.name(props.label);
+
+    // The caller writes another text, which is not an edit of the user.
+    def.expose.action(
+      'replace',
+      def.action('replace', (run, next: string) => run.set(value, next))
     );
-
-    const editText = def.action(
-      'editText',
-      (
-        run,
-        nextValue: string,
-        selStart: number,
-        selEnd: number,
-        isComposing: boolean,
-        endedComposition: boolean,
-        coalescing: boolean
-      ) => {
-        if (run.get(props.disabled) || run.get(props.readOnly)) return;
-        run.set(value, nextValue);
-        run.set(selStartUtf16, selStart);
-        run.set(selEndUtf16, selEnd);
-        run.set(selectionReversed, false);
-        run.set(composing, isComposing);
-        run.set(typingCoalescing, coalescing);
-        if (endedComposition) {
-          run.emit(compositionEnded, { value: nextValue });
-        }
-        run.emit(changed, { value: nextValue, composing: isComposing });
-      }
+    const submit = def.action('submit', (run) => run.emit(submitted, { value: run.get(value) }));
+    const cancel = def.action('cancel', (run) => run.emit(canceled, { value: run.get(value) }));
+    const advance = def.action('advance', (run, forward: boolean) =>
+      run.emit(advanced, { value: run.get(value), forward })
     );
-
-    const endComposition = def.action('endComposition', (run) => {
-      if (!run.get(composing)) return;
-      run.set(composing, false);
-      run.emit(compositionEnded, { value: run.get(value) });
-    });
-
-    const setSelection = def.action(
-      'setSelection',
-      (run, selStart: number, selEnd: number, reversed: boolean) => {
-        run.set(selStartUtf16, selStart);
-        run.set(selEndUtf16, selEnd);
-        run.set(selectionReversed, reversed);
-      }
-    );
-
-    const setFocused = def.action('setFocused', (run, nextFocused: boolean) => {
-      run.set(focused, nextFocused);
-    });
-
-    const submit = def.action('submit', (run) => {
-      run.emit(submitted, { value: run.get(value) });
-    });
-
-    const cancel = def.action('cancel', (run) => {
-      run.emit(canceled, { value: run.get(value) });
-    });
-
-    const advance = def.action('advance', (run, forward: boolean) => {
-      run.emit(advanced, { value: run.get(value), forward });
-    });
-
-    const blur = def.action('blur', (run) => {
-      run.set(focused, false);
-      run.set(composing, false);
-      if (run.get(props.commitOnBlur)) {
-        run.emit(blurred, { value: run.get(value) });
-      }
-    });
-
-    const navigate = def.action('navigate', (run, key: string, shift: boolean, command: boolean) => {
-      run.emit(navigated, { key, value: run.get(value), shift, command });
-    });
-
-    def.expose.action('syncValue', syncValue);
-    def.expose.action('editText', editText);
-    def.expose.action('endComposition', endComposition);
-    def.expose.action('setSelection', setSelection);
-    def.expose.action('setFocused', setFocused);
     def.expose.action('submit', submit);
     def.expose.action('cancel', cancel);
     def.expose.action('advance', advance);
-    def.expose.action('blur', blur);
-    def.expose.action('navigate', navigate);
 
-    return (renderer) => renderer.el('div', {}, [renderer.get(value)]);
+    def.observe(
+      focus.focused,
+      def.action('focusMoved', (run) => {
+        if (run.get(focus.focused)) {
+          run.emit(entered, { value: run.get(value) });
+          return;
+        }
+        run.set(composing, false);
+        if (run.get(props.commitOnBlur)) run.emit(blurred, { value: run.get(value) });
+      })
+    );
+
+    const onKey = def.action<[KeyFacts], void>('onKey', (run, facts) => {
+      if (run.get(composing)) return;
+      const command = facts.ctrlKey || facts.metaKey;
+      const search = run.get(props.searchNavigation);
+      const arrow = facts.key === 'ArrowUp' || facts.key === 'ArrowDown';
+      const find = command && !facts.shiftKey && (facts.key === 'f' || facts.key === 'F');
+      if (arrow && run.get(props.hasNumeric)) {
+        run.emit(stepped, { value: run.get(value), up: facts.key === 'ArrowUp' });
+        return;
+      }
+      if (search && (arrow || find || facts.key === 'Enter' || facts.key === 'Escape')) {
+        run.emit(navigated, {
+          key: find ? 'f' : facts.key,
+          value: run.get(value),
+          shift: facts.shiftKey,
+          command,
+        });
+      }
+      if (facts.key === 'Enter' && run.get(props.submitOnEnter)) {
+        run.emit(submitted, { value: run.get(value) });
+      }
+      if (facts.key === 'Escape' && run.get(props.cancelOnEscape)) {
+        run.emit(canceled, { value: run.get(value) });
+      }
+      if (facts.key === 'Tab' && run.get(props.advanceOnTab)) {
+        run.emit(advanced, { value: run.get(value), forward: !facts.shiftKey });
+      }
+    });
+    def.event.on('key.down', onKey, {
+      preventDefault: (read, event) =>
+        !read.get(composing) &&
+        (event.key === 'Enter' ||
+          event.key === 'Escape' ||
+          (event.key === 'Tab' && read.get(takesTab)) ||
+          ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && read.get(takesArrows)) ||
+          (read.get(takesFind) &&
+            (event.ctrlKey || event.metaKey) &&
+            !event.shiftKey &&
+            (event.key === 'f' || event.key === 'F'))),
+    });
+
+    def.rule({
+      when: (read) => read.get(props.plain),
+      style: tw('flex items-center size-full text-foreground text-body'),
+    });
+    def.rule({
+      when: (read) => !read.get(props.plain),
+      style: tw(
+        'flex items-center w-full h-control px-field bg-field text-foreground rounded-control text-body'
+      ),
+    });
+    def.rule({
+      when: (read) => !read.get(props.plain) && read.get(focus.focused),
+      style: tw('ring-field'),
+    });
+
+    return (renderer) => renderer.nativeControl();
   },
 });

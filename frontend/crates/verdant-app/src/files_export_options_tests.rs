@@ -137,7 +137,7 @@ fn native_export_options_numeric_source_and_default_response_reach_exporter(cx: 
     });
     window.update(cx, |_, window, _| window.activate_window()).unwrap(); crate::native_test_support::frames(window, cx);
     cx.simulate_input(window.into(), "1920"); crate::native_test_support::frames(window, cx);
-    window.update(cx, |dialog, _, cx| assert_eq!(dialog.ppq.read(cx).value(), "1920")).unwrap();
+    window.update(cx, |dialog, _, cx| assert_eq!(dialog.ppq.read(cx).value(cx), "1920")).unwrap();
     cx.simulate_keystrokes(window.into(), "enter"); cx.run_until_parked();
     assert_eq!(receive.try_recv().expect("source default response").midi_ppq, Some(1920));
 }
@@ -165,7 +165,7 @@ fn native_export_dialog_uses_compiled_text_selection_radio_and_submit(cx: &mut g
     window.update(cx, |_, window, _| window.activate_window()).unwrap();
     crate::native_test_support::frames(window, cx);
     window.update(cx, |view, window, cx| {
-        let focus = view.ppq.read(cx).focus.clone(); window.focus(&focus, cx);
+        view.ppq.update(cx, |field, cx| field.focus(window, cx));
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     cx.simulate_input(window.into(), "1920");
@@ -173,7 +173,7 @@ fn native_export_dialog_uses_compiled_text_selection_radio_and_submit(cx: &mut g
     cx.simulate_keystrokes(window.into(), "up");
     crate::native_test_support::frames(window, cx);
     window.update(cx, |view, _, cx| {
-        assert_eq!(view.ppq.read(cx).value(), "1921");
+        assert_eq!(view.ppq.read(cx).value(cx), "1921");
     }).unwrap();
     cx.update_window(window.into(), |_, window, cx| {
         let bounds = crate::ui::test_press::bounds(window, "第 2 轨 · selected", cx)
@@ -189,7 +189,7 @@ fn native_export_dialog_uses_compiled_text_selection_radio_and_submit(cx: &mut g
     crate::native_test_support::frames(window, cx);
     window.update(cx, |view, window, cx| {
         assert_eq!(view.options.track, Some(1));
-        let focus = view.ppq.read(cx).focus.clone(); window.focus(&focus, cx);
+        view.ppq.update(cx, |field, cx| field.focus(window, cx));
     }).unwrap();
     crate::native_test_support::frames(window, cx);
     cx.simulate_keystrokes(window.into(), "enter");
@@ -213,13 +213,13 @@ fn native_export_text_submit_cannot_bypass_a_disabled_overlay_owner(cx: &mut gpu
     window.update(cx, |dialog, window, cx| {
         let (handle, _) = dialog.overlay.as_ref().expect("mounted overlay");
         handle.test_retire();
-        let focus = dialog.ppq.read(cx).focus.clone(); window.focus(&focus, cx);
+        dialog.ppq.update(cx, |field, cx| field.focus(window, cx));
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "enter escape");
     crate::native_test_support::frames(window, cx);
     assert!(receive.try_recv().is_err(), "text submit must consult OverlayHandle before invoking the export domain action");
     window.update(cx, |dialog, _, cx| {
-        assert_eq!(dialog.ppq.read(cx).value(), "1920");
+        assert_eq!(dialog.ppq.read(cx).value(cx), "1920");
         assert!(dialog.error.is_none(), "the rejected UI intent never enters export validation");
     }).expect("retired overlay rejects cancellation as well as submission");
 }
@@ -238,7 +238,7 @@ fn native_export_invalid_text_keeps_form_open_and_source_cancel_sends_nothing(cx
     crate::native_test_support::frames(window, cx);
     assert!(receive.try_recv().is_err());
     window.update(cx, |dialog, _, cx| {
-        assert_eq!(dialog.ppq.read(cx).value(), "32768");
+        assert_eq!(dialog.ppq.read(cx).value(cx), "32768");
         assert!(dialog.error.is_some(), "the business validator rejects the unrepresentable MIDI division");
     }).expect("failed validation retains the form and draft");
     cx.simulate_keystrokes(window.into(), "escape"); cx.run_until_parked();

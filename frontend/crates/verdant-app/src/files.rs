@@ -710,7 +710,7 @@ impl ScoreExportDialog {
         controls.extend((0..tracks.len()).map(|i|Track(Some(i))));
         controls.extend([Cancel, Export]);
         let text = options.midi_ppq.map(|p|p.to_string()).unwrap_or_default();
-        let ppq = Field::with_options("MIDI PPQ（留空自动）", &text, crate::ui::adw::theme(),
+        let ppq = Field::with_options("MIDI PPQ（留空自动）", &text,
             Options { auto_focus: format == verdant_exchange::Format::Midi, select_all: true, submit_on_enter: true, cancel_on_escape: true,
                 numeric: Some(Numeric { min:1., max:32767., step:1., default:480. }), ..Default::default() }, window, cx);
         cx.subscribe_in(&ppq, window, |view, _, event, window, cx| {
@@ -743,7 +743,7 @@ impl ScoreExportDialog {
         if self.completed
             || self.overlay.as_ref().is_some_and(|(h, _)| h.is_retired())
             || &self.authority(cx) != basis
-            || self.ppq.read(cx).is_composing()
+            || self.ppq.read(cx).is_composing(cx)
         {
             return;
         }
@@ -776,14 +776,14 @@ impl ScoreExportDialog {
                 if matches!(self.options.ust_encoding, verdant_exchange::UstEncoding::Cp932) { return; }
                 self.options.ust_encoding = verdant_exchange::UstEncoding::Cp932; self.options_generation += 1;
             },
-            Ppq => { self.ppq.update(cx, |field, cx| { window.focus(&field.focus, cx); }); },
+            Ppq => { self.ppq.update(cx, |field, cx| { field.focus(window, cx); }); },
             Preserve => return, // Controlled selection arrives with its source value.
             Track(track) => {
                 if self.options.track == track { return; }
                 self.options.track = track; self.options_generation += 1;
             },
             Cancel => { self.complete(window, cx); return; },
-            Export => match resolve_score_options(self.format, self.options.clone(), self.ppq.read(cx).value()) {
+            Export => match resolve_score_options(self.format, self.options.clone(), &self.ppq.read(cx).value(cx)) {
                 Ok(options) => { if self.send.try_send(options).is_ok() { self.complete(window, cx); return; } self.error = Some("原工程窗口已关闭，请重新导出".into()); },
                 Err(error) => self.error = Some(error),
             },
@@ -911,7 +911,7 @@ impl Render for ScoreExportDialog {
         let entity = cx.entity().downgrade(); let basis = authority;
         let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index:usize, window:&mut Window, cx:&mut gpui::App| {
             let _ = entity.update(cx, |view,cx| {
-                if view.completed || view.authority(cx) != basis || view.ppq.read(cx).is_composing() { return; }
+                if view.completed || view.authority(cx) != basis || view.ppq.read(cx).is_composing(cx) { return; }
                 if let Some(control) = view.controls.get(index).copied() { view.activate(control,window,cx); }
             });
         });

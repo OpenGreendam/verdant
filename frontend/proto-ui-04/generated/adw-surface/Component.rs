@@ -146,18 +146,6 @@ mod __pui_generated {
                         ],
                     ),
                     (
-                        __pui_cse_0 == "field",
-                        &[
-                            "w-full",
-                            "h-control",
-                            "px-field",
-                            "bg-field",
-                            "text-foreground",
-                            "rounded-control",
-                            "text-body",
-                        ],
-                    ),
-                    (
                         __pui_cse_0 == "toast",
                         &[
                             "bg-toast",
@@ -395,7 +383,7 @@ mod __pui_generated {
                         __pui_cse_0 == "entry",
                         &[
                             "size-full",
-                            "bg-field",
+                            "bg-popover",
                             "text-foreground",
                             "edge-accent",
                             "rounded-control",

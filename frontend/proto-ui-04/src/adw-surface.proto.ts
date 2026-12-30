@@ -4,7 +4,6 @@ const VARIANTS = [
   'scrim',
   'dialog',
   'alert',
-  'field',
   'toast',
   'menu',
   'spin',
@@ -61,7 +60,6 @@ export default definePrototype({
     variant('scrim', 'size-full flex items-center justify-center bg-scrim');
     variant('dialog', 'w-full bg-popover text-foreground rounded-dialog shadow-dialog');
     variant('alert', 'w-full bg-popover text-foreground rounded-dialog shadow-dialog p-alert');
-    variant('field', 'w-full h-control px-field bg-field text-foreground rounded-control text-body');
     variant('toast', 'bg-toast text-on-toast rounded-toast shadow-dialog px-toast py-toast text-body');
     variant('menu', 'size-full bg-popover text-foreground rounded-dialog shadow-popover text-body');
     // The steps sit inside the box, so it keeps the same inset on every side of them.
@@ -100,7 +98,7 @@ export default definePrototype({
     variant('pill', 'px-pill py-badge bg-accent-soft text-accent rounded-full text-label');
     // Things that float at a note: the choices, and the box that is being written in.
     variant('popup', 'w-full bg-popover text-foreground edge-all rounded-control shadow-popover');
-    variant('entry', 'size-full bg-field text-foreground edge-accent rounded-control shadow-popover');
+    variant('entry', 'size-full bg-popover text-foreground edge-accent rounded-control shadow-popover');
     variant('line', 'w-full h-line bg-line');
     def.rule({
       when: (read) =>

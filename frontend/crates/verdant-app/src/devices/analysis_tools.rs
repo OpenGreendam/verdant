@@ -229,10 +229,10 @@ fn open_references(editor: Entity<Editor>, target: Target, cx: &mut App) {
     crate::windows::embed(editor.downgrade(),InnerOptions::new(key,"参考频谱与匹配",820.,650.).min(640.,480.),cx,move|frame,window,cx|{
         cx.new(|cx|{
             cx.observe(&observed,|_,_,cx|cx.notify()).detach();
-            let minimum=TextField::new("最低匹配频率，Hz","20",th,window,cx);
-            let maximum=TextField::new("最高匹配频率，Hz","20000",th,window,cx);
-            let amount=TextField::new("匹配强度，百分比","100",th,window,cx);
-            let bands=TextField::new("最多频段，1 到 24","24",th,window,cx);
+            let minimum=TextField::new("最低匹配频率，Hz","20", window, cx);
+            let maximum=TextField::new("最高匹配频率，Hz","20000", window, cx);
+            let amount=TextField::new("匹配强度，百分比","100", window, cx);
+            let bands=TextField::new("最多频段，1 到 24","24", window, cx);
             ReferenceWindow{frame,editor:weak,target,generation,th,font,minimum,maximum,amount,bands,
                 smoothing:1,remove_level:true,busy:false,message:String::new()}
         })
@@ -246,8 +246,8 @@ struct ReferenceWindow {
 }
 impl ReferenceWindow {
     fn options(&self,sample_rate:f64,cx:&App)->Result<dsp::EqMatchOptions,String>{
-        let number=|field:&Entity<TextField>,name:&str|field.read(cx).value().trim().parse::<f64>().map_err(|_|format!("{name}请输入数字"));
-        let max_bands=self.bands.read(cx).value().trim().parse::<usize>().map_err(|_|"频段数请输入 1 到 24 的整数")?;
+        let number=|field:&Entity<TextField>,name:&str|field.read(cx).value(cx).trim().parse::<f64>().map_err(|_|format!("{name}请输入数字"));
+        let max_bands=self.bands.read(cx).value(cx).trim().parse::<usize>().map_err(|_|"频段数请输入 1 到 24 的整数")?;
         if !(1..=24).contains(&max_bands){return Err("频段数必须在 1 到 24 之间".into())}
         Ok(dsp::EqMatchOptions{max_bands,sample_rate,min_frequency:number(&self.minimum,"最低频率")?,
             max_frequency:number(&self.maximum,"最高频率")?,amount:number(&self.amount,"匹配强度")?/100.,

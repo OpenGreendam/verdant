@@ -66,14 +66,13 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
     let (x, y, w, h) = crate::roll::note_overlay_rect(ed, &lyric.note_id)?;
     let (width, height) = (w.max(180.0), h.max(26.0));
     let composing = lyric.state.is_composing();
-    let th = ed.theme;
     let owner = editor.downgrade();
     let generation = ed.document_generation;
     let track = lyric.track.clone();
     let note = lyric.note_id.clone();
     let key = SharedString::from(format!("lyric-text-{generation}-{track}-{note}"));
     let commands = Commands::default();
-    let field = text_field::inline(key, "输入歌词或读音…", lyric.state.text.clone(), th,
+    let field = text_field::inline(key, "输入歌词或读音…", lyric.state.text.clone(),
         Options { auto_focus: true, select_all: true, submit_on_enter: true, cancel_on_escape: true,
             advance_on_tab: true, commit_on_blur: true, inline: true, numeric: None, search_navigation: false },
         move |event, window, cx| {
@@ -95,7 +94,7 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
         let commands = commands.clone();
         pills.push(crate::ui::adw::button(SharedString::from(format!("lyric-cand-{index}")), label).compact().suggested().aria_label(format!("采用读音 {full}"))
             .disabled(composing)
-            .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.advance(true, window, cx); })
+            .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.advance(true, cx); })
             .into_any_element());
     }
     for (key, label, template, advance) in [
@@ -111,12 +110,12 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
                     let position = template.encode_utf16().count().saturating_sub(1);
                     commands.replace(&template, (!advance).then_some(position..position), window, cx);
                 }
-                if advance { commands.advance(true, window, cx); }
+                if advance { commands.advance(true, cx); }
             }).into_any_element());
     }
     Some(div().absolute().left(px(x as f32 - 2.)).top(px((y - (height - h) / 2.) as f32))
         .key_context("LyricEditor").track_focus(&ed.focus_lyric).flex().flex_col().gap(px(3.))
-        .child(crate::ui::adw::entry("lyric-entry", composing).w(px(width as f32)).h(px(height as f32)).child(field))
+        .child(crate::ui::adw::entry("lyric-entry", composing).inset(0., 5., 0., 7.).w(px(width as f32)).h(px(height as f32)).child(field))
         .child(crate::ui::adw::popup("lyric-choices").inset(4., 5., 4., 5.)
             .child(div().flex().flex_wrap().items_center().gap(px(4.)).children(pills))))
 }
@@ -152,11 +151,11 @@ pub fn prompt_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Ed
             native_prompt_overlay(ed, &cx.entity(), draw_commands.clone(), cx).unwrap_or_else(|| div().into_any_element())
         })
     });
-    let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index, window, cx| {
+    let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index, _, cx| {
         if index == 0 {
-            commands.cancel(window, cx);
+            commands.cancel(cx);
         } else {
-            commands.submit(window, cx);
+            commands.submit(cx);
         }
     });
     Some(overlay(props, draw, response).into_any_element())
@@ -164,7 +163,6 @@ pub fn prompt_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Ed
 
 fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Commands, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
     let prompt = ed.interaction.text_prompt()?;
-    let th = ed.theme;
     let title = prompt.title.clone();
     let generation = ed.document_generation;
     let base = prompt.base;
@@ -172,9 +170,9 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
     let key = SharedString::from(format!("prompt-text-{generation}-{instance}"));
     let owner = editor.downgrade();
     let retry_focus = commands.clone();
-    let field = text_field::inline(key, "输入文字…", prompt.state.text.clone(), th,
+    let field = text_field::inline(key, "输入文字…", prompt.state.text.clone(),
         Options { auto_focus: true, select_all: true, submit_on_enter: true, cancel_on_escape: true,
-            inline: true, ..Default::default() }, move |event, window, cx| {
+            ..Default::default() }, move |event, window, cx| {
             let current = move |ed: &Editor, instance: &str| {
                 ed.document_generation == generation
                     && ed.interaction.text_prompt().is_some_and(|p| p.base == base && p.instance == instance)
@@ -211,12 +209,12 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
         .child(adw::alert("workflow-prompt").w(px(420.)).max_w_full().child(div().flex().flex_col().gap(px(18.))
             .key_context("TextPrompt")
             .child(div().w_full().text_center().font_weight(gpui::FontWeight::SEMIBOLD).child(title)).children(ed.voice_import_details(cx))
-            .child(adw::field("workflow-prompt-field", true).w_full().child(field))
+            .child(field)
             .child(div().flex().gap(px(12.))
                 .child(adw::button("workflow-prompt-cancel", "取消").flex_1().tooltip("Esc").disabled(composing)
-                    .on_click(move |_, window, cx| cancel.cancel(window, cx)))
+                    .on_click(move |_, _, cx| cancel.cancel(cx)))
                 .child(adw::button("workflow-prompt-confirm", "应用").flex_1().tooltip("Enter").suggested().disabled(composing)
-                    .on_click(move |_, window, cx| commands.submit(window, cx))))))
+                    .on_click(move |_, _, cx| commands.submit(cx))))))
         .into_any_element())
 }
 

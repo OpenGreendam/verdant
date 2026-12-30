@@ -45,7 +45,7 @@ pub(crate) fn theme() -> Theme {
 
 /// Heights, radii and type of libadwaita. Measures follow the root font size,
 /// which is larger for touch.
-fn resolve(token: &str, style: &mut StyleRefinement) {
+pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
     let th = THEME.get();
     let fill = |alpha: f32| with_alpha(th.text, alpha);
     let rem = |px: f32| gpui::rems(px / 16.);
@@ -297,11 +297,6 @@ pub(crate) fn dialog(id: impl Into<ElementId>) -> Surface {
 /// A short question (AdwAlertDialog).
 pub(crate) fn alert(id: impl Into<ElementId>) -> Surface {
     Surface::new(id, "alert")
-}
-
-/// The box of a text input.
-pub(crate) fn field(id: impl Into<ElementId>, focused: bool) -> Surface {
-    Surface { focused, ..Surface::new(id, "field") }
 }
 
 /// A message that goes away by itself.
