@@ -1130,15 +1130,20 @@ pub(crate) fn synth_editor(ed: &Editor, editor: &Entity<Editor>, track: &TrackId
 // Device cards and the view
 // ---------------------------------------------------------------------------
 
-pub(crate) fn generic_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc]) -> gpui::AnyElement {
+pub(crate) fn generic_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
-    let shown: Vec<&ParamDesc> = params.iter().filter(|p| p.max > p.min).collect();
+    let (switches, shown): (Vec<_>, Vec<_>) = params.iter().filter(|p| p.max > p.min).partition(|p| p.step_count == 1 && p.min == 0.0 && p.max == 1.0);
     let mut grid = div().flex().flex_wrap().gap(gpui::rems(8.0/16.)).w_full();
     for d in &shown {
         grid = grid.child(knob(editor.clone(), Target { track: track.clone(), slot, key }, (*d).clone(), &d.name, th, 40.0));
     }
-    div().flex().flex_col().gap(gpui::rems(8.0/16.)).child(grid)
-        .when(params.is_empty(), |d| d.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数")))
+    let mut toggles = div().flex().flex_wrap().gap(gpui::rems(12.0/16.)).w_full();
+    for d in &switches {
+        toggles = toggles.child(toggle(ed, track, slot, params, &d.id, &d.name, cx));
+    }
+    div().flex().flex_col().gap(gpui::rems(12.0/16.))
+        .when(!switches.is_empty(), |d| d.child(toggles)).child(grid)
+        .when(params.is_empty(), |d| d.child(div().text_sm().text_color(th.text_secondary).child("此插件没有可编辑的参数")))
         .into_any_element()
 }
 
@@ -1151,6 +1156,7 @@ pub(crate) fn native_editor_size(id: &str) -> (f32, f32) {
         dsp::COMPRESSOR_ID | dsp::GATE_ID => (880., 740.),
         dsp::MULTIBAND_ID | dsp::FILTER_ID | dsp::SIMPLON_ID | dsp::SATURATION_ID => (900., 780.),
         dsp::MICRO_ID => (720., 670.),
+        verdant_plugins::BUILTIN_GAIN_ID => (520., 280.),
         _ => (800., 720.),
     }
 }
@@ -1198,7 +1204,7 @@ pub(crate) fn render_builtin_editor(ed: &Editor, editor: &Entity<Editor>, owner:
             dsp::SATURATION_ID => suite::saturation_bands(ed, editor, owner, slot, key, params, cx),
             dsp::MULTIBAND_ID => suite::multiband(ed, editor, owner, slot, key, params, cx),
             dsp::FILTER_ID | dsp::SIMPLON_ID | dsp::MICRO_ID => suite::filters(ed, editor, owner, slot, key, id, params, cx),
-            _ => generic_editor(ed, editor, owner, slot, key, params),
+            _ => generic_editor(ed, editor, owner, slot, key, params, cx),
         };
         div().flex().flex_col().gap(gpui::rems(10./16.))
             .child(signal::compact(ed, owner, slot, key)).child(body)
@@ -1319,7 +1325,7 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
             chain_command(ed, track.clone(), ChainAction::Menu { slot, expected_key }, cx)));
     let body = match params {
         Some((key, params)) if builtin.is_some() => render_builtin_editor(ed, editor, &owner, slot, key, &params, cx),
-        Some((key, params)) => generic_editor(ed, editor, &owner, slot, key, &params),
+        Some((key, params)) => generic_editor(ed, editor, &owner, slot, key, &params, cx),
         None => div().h(gpui::rems(120.0/16.)).flex().items_center().justify_center().text_sm().text_color(th.text_secondary)
             .child(if handle.is_some() { "正在读取参数…" } else { "插件未载入（标识与状态已保留）" }).into_any_element(),
     };

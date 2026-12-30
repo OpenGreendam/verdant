@@ -155,7 +155,7 @@ mod __pui_generated {
         Action15,
         Action7,
         Action16,
-        Action71(bool, bool),
+        Action77(bool, bool),
     }
 
     impl AdwToggle {
@@ -219,8 +219,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3527,
-                    end: 3604,
+                    start: 3554,
+                    end: 3631,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -302,8 +302,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3527,
-                    end: 3604,
+                    start: 3554,
+                    end: 3631,
                 });
             }
             if !self.retired && !self.ending {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwToggleCommand::Action15 => self.__pui_action_15(cx),
                 AdwToggleCommand::Action7 => self.__pui_action_7(cx),
                 AdwToggleCommand::Action16 => self.__pui_action_16(cx),
-                AdwToggleCommand::Action71(arg_0, arg_1) => self.__pui_action_71(cx, arg_0, arg_1),
+                AdwToggleCommand::Action77(arg_0, arg_1) => self.__pui_action_77(cx, arg_0, arg_1),
             }
         }
 
@@ -552,7 +552,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_71(
+        fn __pui_action_77(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +592,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwToggleCommand::Action71(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwToggleCommand::Action77(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -673,6 +673,15 @@ mod __pui_generated {
                         __pui_cse_0 == "row",
                         &["min-h-row", "px-row", "w-full", "rounded-row", "text-body"],
                     ),
+                    (
+                        __pui_cse_0 == "card",
+                        &["px-card", "py-card", "w-full", "rounded-control"],
+                    ),
+                    (
+                        __pui_cse_0 == "inline",
+                        &["px-inline", "rounded-inline", "text-body"],
+                    ),
+                    (__pui_cse_0 == "strip", &["size-strip", "rounded-inline"]),
                 ],
                 __pui_cse_2,
                 node.style(),
@@ -778,20 +787,23 @@ mod __pui_generated {
             }
             let disabled = self.props.disabled;
             if !disabled {
-                node = node.on_click(cx.listener(|view, _: &g::ClickEvent, _, cx| {
-                    if view.retired || view.ending || view.props.disabled {
-                        return;
-                    }
-                    p::dispatch_action(
-                        !view.retired && !view.ending,
-                        view,
-                        cx,
-                        move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwToggleCommand::Action7, __pui_c)
-                        },
-                        |_, _| {},
-                    );
-                }));
+                node = p::on_press(
+                    node,
+                    cx.listener(|view, _: &g::ClickEvent, _, cx| {
+                        if view.retired || view.ending || view.props.disabled {
+                            return;
+                        }
+                        p::dispatch_action(
+                            !view.retired && !view.ending,
+                            view,
+                            cx,
+                            move |__pui_v, __pui_c| {
+                                __pui_v.__pui_submit(AdwToggleCommand::Action7, __pui_c)
+                            },
+                            |_, _| {},
+                        );
+                    }),
+                );
                 node = node.on_any_mouse_down(cx.listener(
                     |view, ev: &g::MouseDownEvent, window, cx| {
                         if view.retired || view.ending || view.props.disabled {

@@ -12,10 +12,10 @@
 use crate::windows::{InnerFrame, InnerOptions};
 use super::*;
 use verdant_audio::engine::{ChainInput, MASTER_BUS};
-use verdant_plugins::{InsertHandle, InsertSlot, InsertSpec, InsertStatus, ParamDesc, PluginClient, PluginClientOpts};
+use verdant_plugins::{InsertHandle, InsertSlot, InsertSpec, InsertStatus, PluginClient, PluginClientOpts};
 #[cfg(not(target_os = "android"))]
 use gpui::Render;
-use gpui::{IntoElement, SharedString, canvas, div, fill, prelude::*, px};
+use gpui::{IntoElement, SharedString, div, prelude::*, px};
 #[cfg(not(target_os = "android"))]
 use crate::ui::text_field::{Event as TextEvent, Field as TextField, Options as TextOptions};
 #[cfg(not(target_os = "android"))]
@@ -57,81 +57,6 @@ struct PluginBrowserWindow {
 }
 
 impl Editor {
-    pub fn plugin_parameter_row(&self, track: TrackId, slot: usize, param: ParamDesc, busy: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.insert_parameter_row(InsertOwner::Track(track), slot, param, busy, cx)
-    }
-
-    pub fn master_plugin_parameter_row(&self, slot: usize, param: ParamDesc, busy: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        self.insert_parameter_row(InsertOwner::Master, slot, param, busy, cx)
-    }
-
-    fn insert_parameter_row(&self, owner: InsertOwner, slot: usize, param: ParamDesc, busy: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::ui::scalar::{Actions, EventKind, Sample, Spec, scalar};
-        let th = self.theme;
-        let valid = verdant_plugins::insert::parameter_editor_value(&param, param.value).is_ok();
-        let mut row = div().id(SharedString::from(format!("parameter-{}", param.id)))
-            .flex().flex_col().gap(px(4.)).border_b_1().border_color(th.shade).pb(px(8.))
-            .child(div().flex().items_center().justify_between().gap(px(6.))
-                .child(div().text_sm().truncate().child(param.name.clone()))
-                .child(div().text_xs().font_family("monospace").child(format!("{:.3} {}", param.value, param.unit))));
-        if !valid || param.max <= param.min {
-            return row.child(div().text_xs().text_color(th.text_secondary).child(if valid { "参数为固定值" } else { "插件返回了无效的参数范围" })).into_any_element();
-        }
-        let key = self.live_owned_insert(&owner, slot).map(|handle| handle.key());
-        let default = key.and_then(|key| self.insert_runtime.defaults.get(&key)).and_then(|defaults| defaults.get(&param.id)).copied();
-        let step = if param.step_count > 0 { (param.max-param.min) / param.step_count as f64 } else { (param.max-param.min)*0.01 };
-        let mut spec = Spec::slider(param.value, param.min, param.max, param.name.clone());
-        spec.step = step;
-        spec.fine_step = if param.step_count > 0 { step } else { step*0.1 };
-        spec.default_value = default.unwrap_or(param.value);
-        spec.double_action = if default.is_some() { "reset" } else { "none" };
-        spec.disabled = busy || key.is_none();
-        let actions: std::rc::Rc<std::cell::RefCell<Option<Actions>>> = Default::default();
-        let publish = actions.clone();
-        let (min,max) = (param.min,param.max);
-        let submit_owner = owner.clone();
-        let submit_param = param.clone();
-        let valid_owner = owner.clone();
-        let control_key = format!("plugin-parameter-{:?}-{slot}-{}-{key:?}", DeviceTarget::from(owner), param.id);
-        let control = scalar(cx.entity(), control_key, spec,
-            move |sample,bounds,initial| {
-                let width = (f64::from(bounds.size.width)-12.).max(1.);
-                let value = min+(sample.position.x-6.)/width*(max-min);
-                Sample { value, fine: initial+(value-initial)*0.1, jump: true }
-            },
-            move |display,source,_,_| {
-                *publish.borrow_mut() = Some(source);
-                canvas(|_,_,_|(), move |bounds,_,window,_| {
-                    let width = (f64::from(bounds.size.width)-12.).max(1.);
-                    let middle = f64::from(bounds.size.height)*0.5;
-                    let fraction = ((display.value-min)/(max-min)).clamp(0.,1.);
-                    let x = 6.+fraction*width;
-                    let origin = bounds.origin;
-                    window.paint_quad(gpui::quad(crate::paint::b(6.,middle-2.5,width,5.,origin),px(2.5),th.lcd,px(1.),th.separator,gpui::BorderStyle::Solid));
-                    window.paint_quad(fill(crate::paint::b(6.,middle-2.,(x-6.).max(0.),4.,origin),th.accent));
-                    window.paint_quad(gpui::quad(crate::paint::b(x-5.5,middle-5.5,11.,11.,origin),px(5.5),
-                        if display.active { th.accent } else { th.text },px(if display.focus_visible {2.} else {1.}),th.accent,gpui::BorderStyle::Solid));
-                }).size_full().into_any_element()
-            },
-            move |ed,event,_,cx| {
-                if event.kind == EventKind::Commit { ed.set_owned_plugin_param(submit_owner.clone(),slot,submit_param.clone(),event.value,cx); }
-            }).valid_when(move |ed| key.is_some_and(|key| !ed.plugin_busy.contains(&key) && ed.live_owned_insert(&valid_owner,slot).is_some_and(|handle| handle.key()==key)));
-        let down = actions.clone(); let up = actions.clone();
-        row = row.child(div().text_xs().text_color(th.text_secondary).child(format!("{min} … {max} · {}", if param.step_count > 0 { format!("步长 {step}") } else { "连续 · Shift 微调".into() })))
-            .child(div().h(px(20.)).w_full().child(control))
-            .child(div().flex().items_center().gap(px(7.))
-                .child(browser_button("decrease", "−", false).disabled(busy).aria_label(format!("减小 {}", param.name))
-                    .on_click(move |event,window,cx| { if let Some(source)=down.borrow().clone() { source.adjust(-1.0, event.modifiers().shift, window, cx); } }))
-                .child(div().flex_1().text_xs().text_color(th.text_secondary).child("拖拽滑块调节 · 双击滑块复位"))
-                .child(browser_button("increase", "+", false).disabled(busy).aria_label(format!("增大 {}", param.name))
-                    .on_click(move |event,window,cx| { if let Some(source)=up.borrow().clone() { source.adjust(1.0, event.modifiers().shift, window, cx); } })));
-        if let Some(default)=default {
-            row=row.child(browser_button("reset-default",format!("恢复默认值 {default}"),false).disabled(busy)
-                .on_click(move |_,window,cx| { if let Some(source)=actions.borrow().clone() { source.reset(window, cx); } }));
-        }
-        row.into_any_element()
-    }
-
     /// The mixer and command menu share this browser and its selected slot.
     pub fn open_plugin_browser(&mut self, track: TrackId, slot: usize, cx: &mut Context<Self>) {
         #[cfg(target_os = "android")]
@@ -258,23 +183,25 @@ impl PluginBrowserWindow {
     fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,_:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
         self.collection=Some(handle.clone());
         let th=crate::ui::adw::theme(); let keyboard=handle.clone();
-        let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(6.))
+        let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(2.))
             .on_scroll(move|_,window,cx|engine.notify_input(window,cx))
             .on_key_down(move|event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx));
         let entries=self.browser.entries(); let count=entries.len();
         for (index,desc) in entries.into_iter().enumerate() {
             let choose=handle.clone();let choose_basis=basis.clone();let select=handle.clone();let select_basis=basis.clone();
-            rows=rows.child(div().id(SharedString::from(format!("plugin-row-{index}"))).role(gpui::Role::ListBoxOption)
+            let selected=self.selected==index; let chosen=crate::theme::with_alpha(th.text,0.13);
+            rows=rows.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(format!("plugin-row-{index}"))).role(gpui::Role::ListBoxOption)
                 .aria_label(desc.name.clone()).aria_selected(self.selected==index).flex_none().flex().items_center().gap(px(10.))
-                .p(px(10.)).rounded(px(5.)).bg(if self.selected==index{th.selection}else{th.control})
-                .on_click(move|_,window,cx| {
+                .px(px(12.)).py(px(8.)).rounded(px(9.)).bg(if selected{chosen}else{gpui::rgba(0)})
+                .hover(move|s|s.bg(if selected{chosen}else{th.hover})),
+                move|_,window,cx| {
                     if window.default_prevented(){return;}
                     select.select_and_focus(index, false, &select_basis, window, cx);
                     window.prevent_default();cx.stop_propagation();
                 })
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                     .child(div().text_sm().child(desc.name.clone()))
-                    .child(div().text_xs().text_color(th.text_secondary).child(format!("{} · {} · {}",desc.vendor,desc.format.tag().to_uppercase(),desc.version))))
+                    .child(div().text_xs().text_color(th.text_secondary).child(if desc.format==verdant_plugins::PluginFormat::Builtin {format!("内置 · {}",desc.version)} else {format!("{} · {} · {}",desc.vendor,desc.format.tag().to_uppercase(),desc.version)})))
                 .child(browser_button(SharedString::from(format!("plugin-insert-{index}")),"插入",false)
                     .aria_label(format!("插入 {}",desc.name))
                     .on_click(move|_,window,cx|choose.choose(index, false, &choose_basis, window, cx))));
@@ -292,10 +219,10 @@ impl PluginBrowserWindow {
         #[cfg(not(target_os = "android"))]
         let choices=[("全部",None),("CLAP",Some(verdant_plugins::PluginFormat::Clap)),("VST3",Some(verdant_plugins::PluginFormat::Vst3)),
             ("AUv2",Some(verdant_plugins::PluginFormat::Au)),("内置",Some(verdant_plugins::PluginFormat::Builtin))];
-        let mut formats=div().id("plugin-browser-formats").role(gpui::Role::TabList).flex().gap(px(6.));
+        let mut formats=crate::ui::adw::linked().id("plugin-browser-formats").role(gpui::Role::TabList);
         for(index,(label,format))in choices.into_iter().enumerate(){
             let view=cx.entity();
-            formats=formats.child(browser_button(label,label,self.browser.format==format).role(gpui::Role::Tab).selected(self.browser.format==format)
+            formats=formats.child(crate::ui::adw::segment(label,label,self.browser.format==format).role(gpui::Role::Tab)
                 .navigation(index,choices.len(),move|index,_,cx| {if let Some((_,format))=choices.get(index){view.update(cx,|view,cx|{view.browser.format=*format;view.selected=0;cx.notify();});}})
                 .on_click(cx.listener(move|view,_,_,cx|{view.browser.format=format;view.selected=0;cx.notify();})));
         }
@@ -341,10 +268,11 @@ impl PluginBrowserWindow {
             .font(crate::theme::window_font(cx))
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
             .child(self.search.clone()).child(div().flex().items_center().gap(px(10.)).child(formats).child(div().flex_1())
+                .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个插件")))
                 .child(browser_button("rescan",if self.scanning{"扫描中…"}else{"重新扫描"},false).disabled(self.scanning)
                     .on_click(cx.listener(|view,_,_,cx|view.rescan(cx)))))
-            .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个插件 · 名称 / 厂商 / 格式")))
-            .child(div().flex_1().min_h_0().child(collection)).child(div().text_xs().text_color(th.warning).child(self.message.clone())).into_any_element()
+            .child(div().flex_1().min_h_0().child(collection))
+            .when(!self.message.is_empty(),|d|d.child(div().text_xs().text_color(th.warning).child(self.message.clone()))).into_any_element()
     }
 }
 #[cfg(not(target_os = "android"))]
@@ -910,8 +838,6 @@ impl Editor {
                 self.notice("音频链替换队列已满；保留当前插件，等待重试");
             }
             Ok(revision) => {
-                let panel_key = self.insert_panel.as_ref().and_then(|(track, slot)| self.live_insert(track, *slot)).map(|h| h.key());
-                let master_panel_key = self.master_insert_panel.and_then(|slot| self.live_master_insert(slot)).map(|handle| handle.key());
                 let active: HashSet<_> = prepared.slots.values().flatten().chain(&prepared.master_slots).filter_map(|s| match s {
                     InsertSlot::Live(h) => Some(h.key()), _ => None,
                 }).collect();
@@ -936,29 +862,6 @@ impl Editor {
                 self.plugin_busy.retain(|key| active.contains(key));
                 self.plugin_counters.retain(|key, _| active.contains(key));
                 let opening = self.insert_runtime.open_instance.take();
-                if let Some((owner, instance)) = opening.as_ref() {
-                    self.insert_panel = match owner {
-                        InsertOwner::Track(id) => self.insert_runtime.tracks.iter().find(|track| &track.id == id)
-                            .and_then(|track| track.specs.iter().position(|spec| &spec.instance_id == instance).map(|slot| (track.id.clone(), slot))),
-                        InsertOwner::Master => None,
-                    };
-                    self.master_insert_panel = match owner {
-                        InsertOwner::Master => self.insert_runtime.master.specs.iter().position(|spec| &spec.instance_id == instance),
-                        InsertOwner::Track(_) => None,
-                    };
-                } else if let Some(key) = panel_key {
-                    self.insert_panel = self.inserts.iter().find_map(|(track, slots)| slots.iter().position(|slot|
-                        matches!(slot, InsertSlot::Live(h) if h.key() == key)).map(|slot| (track.clone(), slot)));
-                } else if self.insert_panel.as_ref().is_some_and(|(track, slot)| self.inserts.get(track).is_none_or(|slots| *slot >= slots.len())) {
-                    self.insert_panel = None;
-                }
-                if opening.is_none() {
-                    if let Some(key) = master_panel_key {
-                        self.master_insert_panel = self.master_inserts.iter().position(|slot| matches!(slot, InsertSlot::Live(handle) if handle.key() == key));
-                    } else if self.master_insert_panel.is_some_and(|slot| slot >= self.master_inserts.len()) {
-                        self.master_insert_panel = None;
-                    }
-                }
                 self.inserts_loading = false;
                 if let Some(hold) = &mut self.insert_runtime.hold {
                     hold.chain_revision = revision;
@@ -967,21 +870,11 @@ impl Editor {
                 self.mark_inserts_applied();
                 self.rebuild_timeline(cx);
                 if let Some((owner, instance)) = opening {
-                    // Built-in effects already edit inline in the device chain;
-                    // only third-party plug-ins open their own window on insert.
+                    // The device chain edits a built-in effect in place. Elsewhere it opens like any other.
+                    let inline = self.bottom == Bottom::Devices;
                     let specs = self.owned_insert_specs(&owner);
-                    if let Some(slot) = specs.iter().position(|spec| spec.instance_id == instance && spec.format != "builtin") {
+                    if let Some(slot) = specs.iter().position(|spec| spec.instance_id == instance && !(inline && spec.format == "builtin")) {
                         self.open_owned_insert_editor(owner, slot, cx);
-                    }
-                }
-                if let Some((track, slot)) = self.insert_panel.clone() {
-                    if self.live_insert(&track, slot).is_some_and(|handle| !self.plugin_params.contains_key(&handle.key())) {
-                        self.show_insert_params(track, slot, cx);
-                    }
-                }
-                if let Some(slot) = self.master_insert_panel {
-                    if self.live_master_insert(slot).is_some_and(|handle| !self.plugin_params.contains_key(&handle.key())) {
-                        self.show_master_insert_params(slot, cx);
                     }
                 }
             }
@@ -1135,11 +1028,7 @@ impl Editor {
                 let name = specs[slot].name.clone();
                 let committed = self.commit_owned_inserts(&owner, specs, &format!("插入 {name}"), cx);
                 if committed {
-                    self.insert_runtime.open_instance = Some((owner.clone(), instance));
-                    match owner {
-                        InsertOwner::Track(track) => { self.insert_panel = Some((track, slot)); self.master_insert_panel = None; }
-                        InsertOwner::Master => { self.master_insert_panel = Some(slot); self.insert_panel = None; }
-                    }
+                    self.insert_runtime.open_instance = Some((owner, instance));
                 }
                 committed
             }
@@ -1210,8 +1099,6 @@ impl Editor {
         let mut specs = self.owned_insert_specs(&owner);
         if slot >= specs.len() { return; }
         specs.remove(slot);
-        self.insert_panel = None;
-        self.master_insert_panel = None;
         self.insert_runtime.open_instance = None;
         self.commit_owned_inserts(&owner, specs, "移除插件", cx);
     }
@@ -1250,42 +1137,6 @@ impl Editor {
         self.toggle_owned_insert_bypass(target.into(), slot, cx);
     }
 
-    #[allow(dead_code)]
-    pub(crate) fn show_device_params(&mut self, target: DeviceTarget, slot: usize, cx: &mut Context<Self>) {
-        self.show_owned_insert_params(target.into(), slot, cx);
-    }
-
-    /// A generic parameter panel is always available for a live plugin;
-    /// native editor availability is a separate capability.
-    pub fn show_insert_params(&mut self, track: TrackId, slot: usize, cx: &mut Context<Self>) {
-        self.show_owned_insert_params(InsertOwner::Track(track), slot, cx);
-    }
-
-    pub fn show_master_insert_params(&mut self, slot: usize, cx: &mut Context<Self>) {
-        self.show_owned_insert_params(InsertOwner::Master, slot, cx);
-    }
-
-    fn show_owned_insert_params(&mut self, owner: InsertOwner, slot: usize, cx: &mut Context<Self>) {
-        if self.inserts_loading { self.notice("插件链正在重建，请稍后读取参数"); cx.notify(); return; }
-        self.insert_runtime.open_instance = None;
-        match &owner {
-            InsertOwner::Track(track) => { self.insert_panel = Some((track.clone(), slot)); self.master_insert_panel = None; }
-            InsertOwner::Master => { self.master_insert_panel = Some(slot); self.insert_panel = None; }
-        }
-        let Some(handle) = self.live_owned_insert(&owner, slot) else { cx.notify(); return };
-        let key = handle.key();
-        if !self.plugin_busy.insert(key) { return; }
-        cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move { handle.params() }).await;
-            let _ = this.update(cx, |ed, cx| {
-                ed.plugin_busy.remove(&key);
-                match result { Ok(params) => ed.cache_editor_params(key, params), Err(e) => ed.notice(format!("读取插件参数失败：{e}")) }
-                cx.notify();
-            });
-        }).detach();
-        cx.notify();
-    }
-
     fn cache_editor_params(&mut self, key: verdant_plugins::InsertKey, descriptors: Vec<verdant_plugins::ParamDesc>) {
         let mut defaults = HashMap::new();
         for desc in &descriptors {
@@ -1298,63 +1149,7 @@ impl Editor {
         self.plugin_params.insert(key, descriptors);
     }
 
-    fn set_owned_plugin_param(&mut self, owner: InsertOwner, slot: usize, param: ParamDesc, value: f64, cx: &mut Context<Self>) {
-        let value = match verdant_plugins::insert::parameter_editor_value(&param, value) {
-            Ok(value) => value,
-            Err(error) => { self.notice(format!("参数值无效：{error}")); cx.notify(); return; }
-        };
-        if value == param.value { return; }
-        if !self.flush_insert_edits(cx) { return; }
-        let Some(handle) = self.live_owned_insert(&owner, slot) else { return };
-        let key = handle.key();
-        if !self.plugin_busy.insert(key) { return; }
-        cx.notify();
-        let before = self.owned_insert_specs(&owner);
-        cx.spawn(async move |this, cx| {
-            let h = handle.clone();
-            let result = cx.background_spawn(async move {
-                let previous = h.get_state_b64()?;
-                let changed = (|| {
-                    // Re-read the descriptor after state capture: a native editor
-                    // or program change may have changed the range since paint.
-                    let desc = h.params()?.into_iter().find(|desc| desc.id == param.id)
-                        .ok_or(verdant_plugins::AutomationError::UnknownParameter)?;
-                    let value = verdant_plugins::insert::parameter_editor_value(&desc, value)?;
-                    h.set_param(&desc.id, value)?;
-                    Ok::<_, verdant_plugins::PluginError>((h.get_state_b64()?, h.params()?))
-                })();
-                Ok::<_, verdant_plugins::PluginError>((previous, changed))
-            }).await;
-            let _ = this.update(cx, |ed, cx| {
-                ed.plugin_busy.remove(&key);
-                match result {
-                    Ok((previous, Ok((state, params)))) => {
-                        if ed.owned_insert_specs(&owner) != before || ed.live_owned_insert(&owner, slot).is_none_or(|h| h.key() != key) {
-                            ed.notice("参数编辑期间插入配置已改变；恢复本次修改前的实时状态");
-                            ed.rollback_plugin_param(handle.clone(), previous, cx);
-                        } else {
-                            let mut specs = before;
-                            if let Some(spec) = specs.get_mut(slot) { spec.state_b64 = state; }
-                            if ed.commit_live_insert_specs(&owner, specs, "插件参数", cx) {
-                                ed.cache_editor_params(key, params);
-                            } else { ed.rollback_plugin_param(handle.clone(), previous, cx); }
-                        }
-                    }
-                    Ok((previous, Err(e))) => {
-                        ed.notice(format!("插件参数未保存：{e}；正在恢复修改前的实时状态"));
-                        ed.rollback_plugin_param(handle.clone(), previous, cx);
-                    }
-                    Err(e) => {
-                        ed.notice(format!("插件参数未保存：{e}"));
-                    }
-                }
-                cx.notify();
-            });
-        }).detach();
-    }
-
-    /// Fetch a track insert's parameters for the device view, without
-    /// opening the mixer's parameter panel.
+    /// Fetch a track insert's parameters for the device view.
     /// Re-reads whenever the insert's saved state differs from the state the
     /// cache was read against (undo/redo restore state into the same live
     /// instance, so the key alone cannot tell the cache is stale).
@@ -1514,23 +1309,10 @@ impl Editor {
         if self.inserts_loading { self.notice("插件链正在重建，请稍后打开插件窗口"); cx.notify(); return; }
         let Some(handle) = self.live_owned_insert(&owner, slot) else { self.notice("插件缺失，保留了其状态"); cx.notify(); return };
         use verdant_plugins::builtin_dsp::{EditorKind, preferred_editor};
-        match preferred_editor(&handle.spec().format, &handle.spec().id, handle.has_editor()) {
-            EditorKind::Builtin => {
-                self.insert_panel = None;
-                self.master_insert_panel = None;
-                self.open_builtin_editor(owner.into(), slot, cx);
-                return;
-            }
-            EditorKind::Parameters => { self.show_owned_insert_params(owner, slot, cx); return; }
-            EditorKind::Hosted => {
-                self.insert_panel = None;
-                self.master_insert_panel = None;
-            }
-        }
-        #[cfg(target_os = "android")]
-        {
-            self.notice("移动平台仅支持内置参数界面；已打开参数面板");
-            self.show_owned_insert_params(owner, slot, cx);
+        // A plug-in without a window of its own gets the same embedded one, with a knob for each parameter.
+        if preferred_editor(&handle.spec().format, &handle.spec().id, handle.has_editor()) != EditorKind::Hosted
+            || cfg!(target_os = "android") {
+            self.open_builtin_editor(owner.into(), slot, cx);
             return;
         }
         #[cfg(not(target_os = "android"))]
@@ -1541,8 +1323,8 @@ impl Editor {
                 let _ = this.update(cx, |ed, cx| {
                     if let Err(e) = result {
                         if ed.live_owned_insert(&owner, slot).is_some_and(|live| live.key() == expected_key) {
-                            ed.notice(format!("无法打开插件窗口：{e}；已显示可编辑参数"));
-                            ed.show_owned_insert_params(owner, slot, cx);
+                            ed.notice(format!("无法打开插件自带的窗口：{e}；已改为列出参数"));
+                            ed.open_builtin_editor(owner.into(), slot, cx);
                         }
                     }
                     cx.notify();

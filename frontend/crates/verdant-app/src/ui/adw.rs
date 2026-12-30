@@ -64,6 +64,11 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "px-control-text" => s.px(px(14.)),
         "px-control-compact" => s.px(px(10.)),
         "px-row" => s.px(px(12.)),
+        "px-card" => s.px(px(8.)),
+        "py-card" => s.py(px(5.)),
+        "px-inline" => s.px(rem(4.)),
+        "rounded-inline" => s.rounded(px(4.)),
+        "size-strip" => s.size(px(16.)),
         "rounded-control" => s.rounded(px(9.)),
         "rounded-control-compact" => s.rounded(px(6.)),
         "text-body" => s.text_sm(),
@@ -302,6 +307,12 @@ pub(crate) enum Size {
     /// An icon over its label, in the panel rail.
     Tile,
     Row,
+    /// Lines of text in a panel or a strip. They set the height.
+    Card,
+    /// A value in running text.
+    Inline,
+    /// An icon in the bar beside a scrollbar.
+    Strip,
 }
 
 /// The prototype's name for a native role.
@@ -324,6 +335,7 @@ fn role_name(role: Role) -> &'static str {
 
 type Navigate = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 type Enter = Rc<dyn Fn(&mut Window, &mut App)>;
+type Context = Rc<dyn Fn(gpui::Point<Pixels>, &mut Window, &mut App)>;
 type Press = Rc<dyn Fn(&Activation, &mut Window, &mut App)>;
 
 /// What the mounted control reads back from the element that was built last.
@@ -515,6 +527,7 @@ pub(crate) struct Button {
     navigation: Option<(usize, usize, Navigate)>,
     press: Option<Press>,
     enter: Option<Enter>,
+    context: Option<Context>,
 }
 
 /// A control with visible text, which is also its name.
@@ -609,6 +622,7 @@ impl Button {
             navigation: None,
             press: None,
             enter: None,
+            context: None,
         }
     }
 
@@ -655,6 +669,11 @@ impl Button {
     pub(crate) fn row(mut self) -> Self {
         self.size = Size::Row;
         self.fill().flat()
+    }
+
+    pub(crate) fn size(mut self, size: Size) -> Self {
+        self.size = size;
+        self
     }
 
     /// The control takes the width it is given and its content starts at the left.
@@ -734,6 +753,12 @@ impl Button {
         self.enter = Some(Rc::new(enter));
         self
     }
+
+    /// Opens a menu at the pointer for the secondary button, or below the control for the menu key.
+    pub(crate) fn on_context_menu(mut self, open: impl Fn(gpui::Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        self.context = Some(Rc::new(open));
+        self
+    }
 }
 
 /// Styles place the control among its neighbours. Its look comes from the prototype.
@@ -767,6 +792,9 @@ impl RenderOnce for Button {
                 (Size::Mini, _) => "mini",
                 (Size::Tile, _) => "tile",
                 (Size::Row, _) => "row",
+                (Size::Card, _) => "card",
+                (Size::Inline, _) => "inline",
+                (Size::Strip, _) => "strip",
             },
             selected: self.selected.unwrap_or(false),
             disabled: self.disabled,
@@ -789,7 +817,8 @@ impl RenderOnce for Button {
         };
         let mut children = Vec::with_capacity(4 + self.children.len());
         children.extend(self.leading);
-        children.extend(self.icon.map(|name| glyph(name, 16.).into_any_element()));
+        let icon_size = if self.size == Size::Strip { 10. } else { 16. };
+        children.extend(self.icon.map(|name| glyph(name, icon_size).into_any_element()));
         children.extend(self.text.map(|text| {
             // The CJK face has a taller ascent than Inter, so its glyphs sit below the middle.
             let cjk = text.chars().any(|c| c >= '\u{2e80}');
@@ -834,6 +863,7 @@ impl RenderOnce for Button {
         let pointer = shared.clone();
         let released = shared.clone();
         let keyboard = shared.clone();
+        let below = shared.clone();
         #[cfg(test)]
         let (test_id, window_id) = (self.id.clone(), window.window_handle().window_id());
         self.place
@@ -867,6 +897,23 @@ impl RenderOnce for Button {
                         _ => return,
                     };
                     go(next, window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+            })
+            .when_some(self.context.filter(|_| !self.disabled), |d, open| {
+                let menu_key = open.clone();
+                d.on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
+                    open(event.position, window, cx);
+                    cx.stop_propagation();
+                })
+                .on_key_down(move |event, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    if key != "contextmenu" && !(key == "f10" && event.keystroke.modifiers.shift) {
+                        return;
+                    }
+                    let Some(bounds) = below.bounds.get() else { return };
+                    menu_key(bounds.bottom_left(), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
                 })

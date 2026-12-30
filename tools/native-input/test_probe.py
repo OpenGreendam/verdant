@@ -50,6 +50,7 @@ class ProbeHelpers(unittest.TestCase):
             {**rename, 'reference': [':1.3', '/wrong-role'], 'role': 'toggle button'},
         ]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.active_frame_reference = frame
         probe.snapshot = lambda: snapshot
         probe.args = SimpleNamespace(timeout=0)
@@ -69,6 +70,7 @@ class ProbeHelpers(unittest.TestCase):
             {**selected, 'reference': [':1.3', '/generic'], 'role': 'button'},
         ]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.active_frame_reference = main
         probe.snapshot = lambda: snapshot
         probe.args = SimpleNamespace(timeout=0)
@@ -94,6 +96,7 @@ class ProbeHelpers(unittest.TestCase):
             {**first, 'reference': [':1.3', '/other/option'], 'windowReference': other},
         ]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.active_frame_reference = current
         probe.snapshot = lambda: snapshot
         probe.args = SimpleNamespace(timeout=0)
@@ -135,6 +138,7 @@ class ProbeHelpers(unittest.TestCase):
                  'states': ['focusable'], 'windowReference': frame}
         snapshot = {'nodes': [field, cancel, decoy]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.active_frame_reference = frame
         probe.snapshot = lambda: snapshot
         probe.args = SimpleNamespace(timeout=0)
@@ -161,12 +165,18 @@ class ProbeHelpers(unittest.TestCase):
 
     def preset_probe(self, controls):
         main, native = [':1.3', '/frame/0'], [':1.3', '/frame/3']
+        # The editor is a dialog of the project window: only ancestry tells its controls apart.
+        controls = [{'reference': [':1.3', f'/control/{index}'], **node} for index, node in enumerate(controls)]
+        inside = [node['reference'] for node in controls if node['windowReference'] == native]
+        for node in controls:
+            node['windowReference'] = main if node['windowReference'] == native else node['windowReference']
         snapshot = {'nodes': [
-            {'reference': main, 'name': 'project', 'role': 'frame'},
-            {'reference': native, 'name': 'Verdant Synth — Verdant', 'role': 'frame'},
+            {'reference': main, 'name': 'project', 'role': 'frame', 'windowReference': main},
+            {'reference': native, 'name': 'Verdant Synth', 'role': 'dialog', 'windowReference': main, 'children': inside},
             *controls,
         ]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.binary = Path('verdant-gui')
         probe.observer = SimpleNamespace(snapshot=lambda _: snapshot)
         probe.args = SimpleNamespace(timeout=0)
@@ -176,7 +186,7 @@ class ProbeHelpers(unittest.TestCase):
         probe.active_frame_reference = tuple(main)
         before = {'gainDb': -8.0, 'revision': 12, 'sha256': 'unchanged'}
         probe.persisted = lambda: before
-        probe.open_native_window = lambda: setattr(probe, 'active_frame_reference', tuple(native))
+        probe.open_native_window = lambda: setattr(probe, 'panel_reference', tuple(native))
         probe.start_drag = lambda: (before, (0, 0), 1.0)
         probe.record = Mock()
         # Use the actual case, snapshot, nodes, node and wait methods. Only OS
@@ -197,7 +207,8 @@ class ProbeHelpers(unittest.TestCase):
         ])
         with self.assertRaises(PresetActionSelected):
             probe.native_preset_cancel()
-        probe.advertised_action.assert_called_once_with(selected)
+        probe.advertised_action.assert_called_once()
+        self.assertEqual(probe.advertised_action.call_args.args[0]['reference'], selected['reference'])
         self.assertEqual(probe.node('预设', 'combo box')['reference'], selected['reference'])
         self.assertEqual(len(probe.nodes('预设')), 2)
         self.assertEqual(probe.nodes('自定义', 'combo box'), [])
@@ -239,6 +250,7 @@ class ProbeHelpers(unittest.TestCase):
             {'reference': [':1.3', '/main/close'], 'name': '关闭', 'role': 'push button', 'windowReference': main},
         ]}
         probe = object.__new__(Probe)
+        probe.panel_reference = None
         probe.active_frame_reference = native
         probe.snapshot = lambda: snapshot
         self.assertEqual(len(probe.nodes('关闭')), 3)
@@ -377,12 +389,17 @@ def synthetic_control_observations():
             control['pan'].update({'reference': [':1.2', '/pan'], 'name': '轨道声像', 'role': 'slider',
                                    'interfaces': ['org.a11y.atspi.Value'], 'windowExtents': [0, 0, 100, 24]})
             nodes.append(copy.deepcopy(control['pan']))
+        panel = None
+        if label.startswith('collection-') and label != 'collection-canceled':
+            panel = [':1.2', '/library']
+            nodes.append({'name': '预设库', 'role': 'dialog', 'reference': panel,
+                          'children': [node['reference'] for node in nodes[1:]]})
         for node in nodes:
             node['windowReference'] = frame
         detail = {'label': label, 'case': case, 'control': control,
                   'pointerHeld': label in ('mixer-preview', 'mixer-canceled-while-held'),
                   'savedProject': {'sha256': hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()},
-                  'windowReference': frame, 'tree': {'nodes': nodes}}
+                  'windowReference': frame, 'panelReference': panel, 'tree': {'nodes': nodes}}
         observations.append((detail, document))
     return observations, project(4)
 

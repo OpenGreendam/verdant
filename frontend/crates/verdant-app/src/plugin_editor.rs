@@ -29,6 +29,11 @@ impl Binding {
     }
 }
 
+/// Whether the window lists the parameters of a plug-in that has no editor here.
+fn is_generic(id: &str) -> bool {
+    !verdant_plugins::builtin_dsp::has_native_editor(id) && !verdant_plugins::builtin_dsp::is_builtin_instrument(id)
+}
+
 pub(crate) struct NativePluginWindow {
     editor: WeakEntity<Editor>,
     frame: InnerFrame,
@@ -37,7 +42,6 @@ pub(crate) struct NativePluginWindow {
     target: DeviceTarget,
     binding: Binding,
     focus: FocusHandle,
-    generic: bool,
     tools_open: bool,
     keyboard_open: bool,
     held_notes: std::collections::BTreeSet<u8>,
@@ -51,7 +55,6 @@ impl gpui::Focusable for NativePluginWindow {
 #[derive(Clone, Copy)]
 enum ToolbarAction {
     Bypass { slot: usize, expected_key: Option<verdant_plugins::InsertKey>, busy: bool },
-    Generic,
     Tools,
     Keyboard,
     Close,
@@ -78,7 +81,6 @@ impl NativePluginWindow {
         let ed = editor.read(cx);
         if ed.document_generation != self.generation || ed.project().project_id != self.project { return; }
         match action {
-            ToolbarAction::Generic => { self.generic = !self.generic; cx.notify(); }
             ToolbarAction::Tools => { self.tools_open = !self.tools_open; cx.notify(); }
             ToolbarAction::Keyboard => {
                 self.keyboard_open = !self.keyboard_open;
@@ -111,7 +113,7 @@ impl NativePluginWindow {
                     ToolbarAction::ZoomReset => {
                         ed.prefs.extra.insert("plugin_ui_zoom".into(), 1.0.into()); ed.prefs_dirty = true; cx.notify();
                     }
-                    ToolbarAction::Generic | ToolbarAction::Tools | ToolbarAction::Keyboard | ToolbarAction::Close | ToolbarAction::Maximize => unreachable!(),
+                    ToolbarAction::Tools | ToolbarAction::Keyboard | ToolbarAction::Close | ToolbarAction::Maximize => unreachable!(),
                 });
             }
         }
@@ -224,8 +226,8 @@ impl Editor {
         let generation = self.document_generation;
         let owner = match &target { DeviceTarget::Track(track) => format!("track/{track}"), DeviceTarget::Master => "master".into() };
         let window_key = format!("{generation}/{project}/{owner}/{}", binding.identity());
-        let (width, height) = crate::devices::native_editor_size(binding.id());
-        let options = InnerOptions { own_header: true, owner: Some(target.clone()), ..InnerOptions::new(window_key, name, width, height).min(400., 300.) };
+        let (width, height) = if is_generic(binding.id()) { (560., 420.) } else { crate::devices::native_editor_size(binding.id()) };
+        let options = InnerOptions { own_header: true, owner: Some(target.clone()), ..InnerOptions::new(window_key, name, width, height).min(400., 260.) };
         let weak = cx.weak_entity();
         crate::windows::embed(cx.weak_entity(), options, cx, move |frame, window, cx| {
             let observed = weak.upgrade().expect("the editor opens its own window");
@@ -264,7 +266,7 @@ impl Editor {
                         });
                     }).detach();
                     let view = NativePluginWindow { editor: observed.downgrade(), frame, project, generation, target, binding, focus,
-                        generic: false, tools_open: false, keyboard_open: true, held_notes: Default::default(), preview_started: false };
+                        tools_open: false, keyboard_open: true, held_notes: Default::default(), preview_started: false };
                     view.spawn_signal_poll(cx);
                     view
                 })
@@ -286,7 +288,7 @@ impl Render for NativePluginWindow {
         let binding = &self.binding;
         let target = &self.target;
         let focus = self.focus.clone();
-        let generic = self.generic;
+        let generic = is_generic(self.binding.id());
         let tools_open = self.tools_open;
         let keyboard_open = self.keyboard_open;
         editor.update(cx, |ed, cx| {
@@ -316,7 +318,7 @@ impl Render for NativePluginWindow {
                     let body = if let Some(handle) = live.filter(|_| running) {
                         if let Some(mut params) = ed.plugin_params.get(&handle.key()).cloned() {
                             crate::devices::preview_and_animate(ed, handle.key(), &mut params, window);
-                            if generic { crate::devices::generic_editor(ed, &editor_entity, target, slot, handle.key(), &params) }
+                            if generic { crate::devices::generic_editor(ed, &editor_entity, target, slot, handle.key(), &params, cx) }
                             else { crate::devices::render_builtin_editor(ed, &editor_entity, target, slot, handle.key(), &params, cx) }
                         } else { div().p(gpui::rems(24./16.)).child("正在读取参数…").into_any_element() }
                     } else { div().p(gpui::rems(24./16.)).text_color(th.warning).child("插件未运行，工程参数已保留。请在效果器链重新加载。").into_any_element() };
@@ -332,8 +334,7 @@ impl Render for NativePluginWindow {
                     let key = crate::instrument::instrument_key_for_generation(track, id, generation);
                     let mut descs = crate::instrument::synth_descs_for(id, &params);
                     crate::devices::preview_and_animate(ed, key, &mut descs, window);
-                    let body = if generic { crate::devices::generic_editor(ed, &editor_entity, target, crate::instrument::INSTRUMENT_SLOT, key, &descs) }
-                        else { crate::devices::synth_editor(ed, &editor_entity, track, key, &descs, cx) };
+                    let body = crate::devices::synth_editor(ed, &editor_entity, track, key, &descs, cx);
                     (crate::instrument::INSTRUMENT_SLOT, verdant_plugins::builtin_dsp::instrument_name(id).unwrap_or("Verdant Synth").into(), false, false, body)
                 }
             };
@@ -386,7 +387,6 @@ impl Render for NativePluginWindow {
                     .rounded_t(px(crate::window_chrome::CORNER_RADIUS)).bg(th.headerbar).border_b_1().border_color(th.shade)
                     .when(is_insert, |header| header
                         .child(button("native-bypass", if bypassed { "启用" } else { "旁通" }, ToolbarAction::Bypass { slot, expected_key, busy }).selected(bypassed)))
-                    .child(button("native-generic", if generic { "图形界面" } else { "参数列表" }, ToolbarAction::Generic))
                     .child(self.frame.drag_handle(div()).h_full().flex_1().min_w_0().flex().flex_col().items_center().justify_center()
                         .child(div().max_w_full().truncate().text_size(px(14.)).font_weight(FontWeight::BOLD).child(name.clone()))
                         .child(div().max_w_full().truncate().text_size(px(12.)).text_color(th.text_secondary).child(bus)))
@@ -641,7 +641,7 @@ mod tests {
         // Its bottom right corner resizes it, not below its smallest size.
         drag(moved.1.bottom_right() - point(px(2.), px(2.)), moved.1.origin, cx);
         let small = placed(cx)[1].clone();
-        assert_eq!((small.1.origin, small.1.size), (moved.1.origin, gpui::size(px(400.), px(300.))));
+        assert_eq!((small.1.origin, small.1.size), (moved.1.origin, gpui::size(px(400.), px(260.))));
         // A press on the window behind brings it to the front.
         let title = point(back.1.right() - px(200.), back.1.top() + px(20.));
         drag(title, title, cx);

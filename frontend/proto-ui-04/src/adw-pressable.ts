@@ -8,7 +8,7 @@ import {
 } from '@proto.ui/core/authoring';
 
 const VARIANTS = ['bare', 'default', 'suggested', 'destructive', 'caution', 'flat', 'segment'] as const;
-const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row'] as const;
+const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row', 'card', 'inline', 'strip'] as const;
 const ROLES = [
   'button',
   'switch',
@@ -98,6 +98,11 @@ export function setupPressable(def: Definition, selectable: boolean) {
   size('mini', 'size-control-mini rounded-control-compact text-label');
   size('tile', 'w-tile py-tile rounded-control');
   size('row', 'min-h-row px-row w-full rounded-row text-body');
+  // The content of these sets the height.
+  size('card', 'px-card py-card w-full rounded-control');
+  size('inline', 'px-inline rounded-inline text-body');
+  // An icon in a bar that is only as high as a scrollbar.
+  size('strip', 'size-strip rounded-inline');
 
   def.rule({
     when: (read) => read.get(props.variant) !== 'bare',

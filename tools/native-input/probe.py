@@ -30,7 +30,6 @@ from controls import CONTROL_CASES, ControlCases
 CASES = ("keyboard", "drag", "escape", "focus", "exit", "detach",
          "set-value", "set-value-during-drag", "lease-reusable",
          "native-window-close", "native-preset-cancel")
-NATIVE_WINDOW_TITLE = "Verdant Synth — Verdant"
 NATIVE_ROOT_NAME = "Verdant Synth 原生编辑器"
 GAIN_MIN, GAIN_MAX, INITIAL_GAIN = -24.0, 6.0, -8.0
 # XTest's integer input coordinates pass through GPUI's floating-point native
@@ -54,6 +53,21 @@ def nodes_in_window(snapshot, frame_reference):
         return snapshot["nodes"]
     reference = list(frame_reference)
     return [node for node in snapshot["nodes"] if node.get("windowReference") == reference]
+
+
+def nodes_in_panel(nodes, panel_reference):
+    """An embedded editor is a dialog of the project window. Scope to its observed subtree."""
+    if panel_reference is None:
+        return nodes
+    by_reference = {tuple(node["reference"]): node for node in nodes if node.get("reference")}
+    inside, queue = set(), [tuple(panel_reference)]
+    while queue:
+        reference = queue.pop()
+        if reference in inside or reference not in by_reference:
+            continue
+        inside.add(reference)
+        queue.extend(tuple(child) for child in by_reference[reference].get("children", []))
+    return [node for node in nodes if node.get("reference") and tuple(node["reference"]) in inside]
 
 
 def weston_surface_from_scene(scene, pid, title=None, evidence="weston-scene-graph.txt"):
@@ -213,6 +227,7 @@ class Probe(ControlCases):
         self.active_frame_reference = None
         self.main_frame_reference = None
         self.main_window_title = None
+        self.panel_reference = None
         self.active_window_name = "main"
         self.scene_serial = 0
         self.current_case = None
@@ -281,8 +296,34 @@ class Probe(ControlCases):
         return snapshot
 
     def nodes(self, name, role=None):
-        return [node for node in nodes_in_window(self.snapshot(), self.active_frame_reference) if node["name"] == name
+        return [node for node in self.scoped(self.snapshot()) if node["name"] == name
                 and (role is None or node["role"] == role)]
+
+    def scoped(self, snapshot):
+        """The nodes of the active window, or of the embedded editor that is in use there."""
+        return nodes_in_panel(nodes_in_window(snapshot, self.active_frame_reference), self.panel_reference)
+
+    def menus(self):
+        # A menu floats over the whole project window, outside the editor that opened it.
+        return [node for node in nodes_in_window(self.snapshot(), self.active_frame_reference)
+                if node["name"] == "上下文菜单" and node["role"] == "menu"]
+
+    def enter_panel(self, find, description, window_name):
+        """Scope to the one dialog of the project window that `find` accepts."""
+        def dialogs():
+            nodes = nodes_in_window(self.snapshot(), self.main_frame_reference)
+            return [node for node in nodes if node["role"] == "dialog" and find(node, nodes)]
+        found = self.wait(dialogs, bool, description)
+        if len(found) != 1:
+            raise RuntimeError(f"Expected {description} exactly once, found {len(found)}")
+        self.panel_reference = tuple(found[0]["reference"])
+        self.active_window_name = window_name
+        self.knob_reference = None
+
+    def panel_gone(self, tree):
+        return all(tuple(node["reference"]) != self.panel_reference
+                   and all(tuple(child) != self.panel_reference for child in node["children"])
+                   for node in tree["nodes"])
 
     def node(self, name, role=None):
         found = self.wait(lambda: self.nodes(name, role), lambda nodes: bool(nodes), f"{name!r} in AT-SPI")
@@ -498,7 +539,7 @@ class Probe(ControlCases):
         index = len(self.report["steps"])
         stem = f"{index:02d}-{label}"
         tree = self.snapshot()
-        nodes = [n for n in nodes_in_window(tree, self.active_frame_reference)
+        nodes = [n for n in self.scoped(tree)
                  if n["name"] == self.args.gain_name and n["role"] == "slider"]
         saved = self.persisted()
         shot = capture(self.args.input_display, self.output / "steps" / f"{stem}.png")
@@ -506,6 +547,7 @@ class Probe(ControlCases):
                   "elapsedSeconds": round(time.monotonic() - self.started, 6),
                   "pointerHeld": self.held, "savedProject": saved, "target": nodes,
                   "window": self.active_window_name, "windowReference": self.active_frame_reference,
+                  "panelReference": self.panel_reference,
                   "tree": tree, "screenshot": shot, "events": list(self.observer.events), **extra}
         (self.output / "steps" / f"{stem}.json").write_text(json.dumps(detail, ensure_ascii=False, indent=2) + "\n")
         shutil.copyfile(self.project, self.output / "steps" / f"{stem}.verp")
@@ -514,7 +556,8 @@ class Probe(ControlCases):
                                      "screenshot": f"steps/{stem}.png", "savedProject": saved,
                                      "observedNormalizedValues": [n.get("value", {}).get("CurrentValue") for n in nodes],
                                      "pointerHeld": self.held, "window": self.active_window_name,
-                                     "windowReference": self.active_frame_reference, **extra})
+                                     "windowReference": self.active_frame_reference,
+                                     "panelReference": self.panel_reference, **extra})
         self.write_report()
 
     def write_report(self):
@@ -665,51 +708,40 @@ class Probe(ControlCases):
         return [node for node in self.snapshot()["nodes"] if node["name"] == NATIVE_ROOT_NAME]
 
     def open_native_window(self):
-        if self.active_frame_reference != self.main_frame_reference:
+        if self.panel_reference is not None:
             raise RuntimeError("Native editor must be opened from the observed project window")
         if self.native_roots():
             raise RuntimeError("A native plugin editor was already open before the requested UI action")
-        if self.args.backend == "wayland" and not self.args.wayland_windowed:
-            raise RuntimeError("Native-window cases require measured windowed Wayland geometry")
         self.click(self.node("打开界面"))
-        roots = self.wait(self.native_roots, bool, "the real native plugin editor subtree")
-        if len(roots) != 1 or not roots[0].get("windowReference"):
-            raise RuntimeError("Native plugin editor did not identify exactly one accessible window")
-        reference = tuple(roots[0]["windowReference"])
-        if reference == self.main_frame_reference:
-            raise RuntimeError("Open editor action did not create a distinct native window")
-        self.active_frame_reference = reference
-        self.active_window_name = "native-plugin"
-        self.knob_reference = None
-        self.wait(self.snapshot, lambda _: self.frame is not None, "the native editor's frame")
-        self.align(NATIVE_WINDOW_TITLE)
+        # The editor opens inside the project window, so the coordinates stay those of that window.
+        self.enter_panel(lambda dialog, nodes: any(node["name"] == NATIVE_ROOT_NAME
+                         for node in nodes_in_panel(nodes, dialog["reference"])),
+                         "the real native plugin editor", "native-plugin")
+        if len(self.native_roots()) != 1:
+            raise RuntimeError("Native plugin editor did not identify exactly one accessible subtree")
         self.ui_gain(self.persisted()["gainDb"])
         self.record("native-window-opened", openingRoute="XTest click on the instrument card's 打开界面 button")
 
     def close_native_window(self):
-        if self.active_frame_reference in (None, self.main_frame_reference):
+        if self.panel_reference is None:
             raise RuntimeError("Close action requires the observed native plugin window")
-        reference = self.active_frame_reference
         # The real synth editor also has radio choices named 关闭. Its window
         # close control is the distinct advertised push-button role.
         self.advertised_action(self.node("关闭", "push button"))
-        self.wait(self.snapshot, lambda tree: all(tuple(node["reference"]) != reference
-                  and all(tuple(child) != reference for child in node["children"])
-                  for node in tree["nodes"]),
-                  "the native plugin frame to leave the actual accessibility tree")
+        self.wait(self.snapshot, self.panel_gone,
+                  "the native plugin editor to leave the actual accessibility tree")
         self.knob_reference = None
 
     def return_to_main(self):
         if self.held:
             raise RuntimeError("Late pointer release must precede explicit main-window focus")
-        self.active_frame_reference = self.main_frame_reference
+        self.panel_reference = None
         self.active_window_name = "main"
         self.knob_reference = None
         self.wait(self.snapshot, lambda _: self.frame is not None, "the original project frame")
         self.align(self.main_window_title)
-        # NativePluginWindow has its own keyboard handlers. Saving must be
-        # routed to the real main surface after the child closes, not merely
-        # to the X11 host window of a nested Wayland compositor.
+        # The editor has its own keyboard handlers. Saving must reach the
+        # project itself after the editor closes.
         self.click(self.knob())
         self.wait(self.knob, lambda node: "focused" in node["states"], "main-window click focus")
 
@@ -751,11 +783,11 @@ class Probe(ControlCases):
         # The native synth toolbar owns 预设; 自定义 belongs to the main
         # instrument card. node() retains the observed native frame scope.
         self.advertised_action(self.node("预设", "combo box"))
-        self.wait(lambda: self.nodes("上下文菜单", "menu"), bool, "the actual native preset menu")
+        self.wait(self.menus, bool, "the actual native preset menu")
         self.ui_gain(before["gainDb"])
         self.record("native-preset-menu-opened", activationRoute="advertised AT-SPI native 预设 combobox click")
         self.key("Escape")
-        self.wait(lambda: self.nodes("上下文菜单", "menu"), lambda nodes: not nodes, "native preset menu dismissal")
+        self.wait(self.menus, lambda nodes: not nodes, "native preset menu dismissal")
         self.ui_gain(before["gainDb"])
         self.release()
         self.record("native-preset-menu-dismissed")

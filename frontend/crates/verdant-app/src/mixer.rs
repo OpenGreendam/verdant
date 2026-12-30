@@ -22,9 +22,10 @@ use crate::theme::{Theme, mix};
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
 use crate::ui::adw::Button;
-use crate::ui::controls::{Activation, action};
+use crate::ui::Activation;
 use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
 use crate::ui::scroll::{Engine, EngineBinding, viewport};
+use crate::ui::adw::{Size, Variant};
 use crate::ui_controls::{numeric_pill, selectable_command_button};
 
 pub const STRIP_W: f32 = 196.0;
@@ -65,7 +66,6 @@ pub fn mixer(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> 
         .gap(px(8.0))
         .child(div().flex_1().min_w_0().h_full().child(MixerTracks { editor:entity.clone() }))
         .child(master_strip(ed, entity, cx))
-        .children(parameter_panel(ed, cx))
 }
 
 
@@ -227,21 +227,27 @@ fn insert_state(loading: bool, runtime: Option<&InsertSlot>, spec: &InsertSpec) 
     }
     match runtime {
         Some(InsertSlot::Live(handle)) if handle.spec().id == spec.id && handle.spec().format == spec.format => match handle.status() {
-            InsertStatus::Running => (
-                format!(
-                    "{} · DSP {} + 传输 {} 帧 · xrun {}",
-                    if spec.bypass { "旁通" } else { "运行" },
-                    handle.plugin_latency_samples(),
-                    handle.transport_latency_samples(),
-                    handle.xruns()
-                ),
-                false,
-            ),
+            InsertStatus::Running => {
+                // What is as it should be goes without saying.
+                let mut text = String::from(if spec.bypass { "旁通" } else { "运行中" });
+                let latency = handle.plugin_latency_samples() + handle.transport_latency_samples();
+                if latency > 0 { text += &format!(" · 延迟 {latency} 帧"); }
+                let dropouts = handle.xruns();
+                if dropouts > 0 { text += &format!(" · 断音 {dropouts} 次"); }
+                (text, dropouts > 0)
+            }
             InsertStatus::Crashed { detail } => (format!("崩溃已旁通 · {detail}"), true),
         },
         Some(InsertSlot::Missing { reason, .. }) => (format!("缺失 · {reason}"), true),
         _ => ("正在载入插件…".into(), false),
     }
+}
+
+/// The name of an insert over its state.
+fn insert_label(slot: usize, name: &str, state: String, warning: bool, th: crate::theme::Theme) -> gpui::Div {
+    div().flex_1().min_w_0().flex().flex_col().gap(px(1.0)).text_xs().font_weight(FontWeight::NORMAL)
+        .child(div().truncate().child(format!("{} · {name}", slot + 1)))
+        .child(div().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
 }
 
 fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
@@ -261,18 +267,14 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
-                .rounded(px(8.0))
+                .rounded(px(9.0))
                 .bg(th.control)
-                .p(px(4.0))
                 .child(
-                    action("master-insert-parameters", format!("主总线插入 {}，{}，{}", slot + 1, spec.name, state))
+                    crate::ui::adw::bare("master-insert-parameters", format!("主总线插入 {}，{}，{}", slot + 1, spec.name, state))
+                        .flat().size(Size::Card).fill()
                         .authority(mixer_authority(ed))
-                        .aria_description("打开主总线插件原生界面")
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
-                        .child(div().text_xs().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
+                        .tooltip("打开插件界面")
+                        .child(insert_label(slot, &spec.name, state, warning, th))
                         .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                             ed.open_master_insert_editor(slot, cx);
                             cx.stop_propagation();
@@ -282,6 +284,8 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                     div()
                         .flex()
                         .gap(px(3.0))
+                        .px(px(3.0))
+                        .pb(px(3.0))
                         .child(
                             master_insert_bypass_button(ed, slot, spec, "master-insert-bypass", cx),
                         )
@@ -414,25 +418,16 @@ fn strip(
         let runtime = ed.inserts.get(&id).and_then(|s| s.get(slot));
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
         let (open_track, menu_track) = (id.clone(), id.clone());
-        let native = matches!(runtime, Some(InsertSlot::Live(h)) if (cfg!(not(target_os = "android")) && h.has_editor())
-            || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)));
+        let live = matches!(runtime, Some(InsertSlot::Live(_)));
         let spec_bypass = spec.bypass;
         let expected_key = ed.live_insert(&id, slot).map(|handle| handle.key());
         let menu_editor = entity.downgrade();
         slots = slots.child(
-            action(SharedString::from(format!("insert-{slot}")), format!("插入 {}，{}，{}", slot + 1, spec.name, state))
+            crate::ui::adw::bare(SharedString::from(format!("insert-{slot}")), format!("插入 {}，{}，{}", slot + 1, spec.name, state))
+                .variant(Variant::Default).size(Size::Card).fill()
                 .authority(mixer_authority(ed))
-                .aria_description("点击打开原生界面；右键打开旁通和移除菜单")
-                .flex_none()
-                .min_h(px(42.0))
-                .px(px(6.0))
-                .py(px(3.0))
-                .rounded(px(8.0))
-                .bg(th.control)
-                .flex()
-                .flex_col()
-                .child(div().text_xs().truncate().child(format!("{} · {}", slot + 1, spec.name)))
-                .child(div().text_xs().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
+                .tooltip("打开插件界面。右键可旁通或移除")
+                .child(insert_label(slot, &spec.name, state, warning, th))
                 .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if expected_key.is_none_or(|key| ed.live_insert(&open_track, slot).is_some_and(|handle| handle.key() == key)) && ed.select_track(open_track.clone(), cx) {
                         ed.open_insert_editor(&open_track, slot, cx);
@@ -447,7 +442,7 @@ fn strip(
                                 AppCommand::BypassInsert { track: menu_track.clone(), slot, expected_key },
                             ),
                             MenuItem::action("打开插件界面", AppCommand::OpenInsertEditor { track: menu_track.clone(), slot, expected_key })
-                                .enabled(native),
+                                .enabled(live),
                             MenuItem::separator(),
                             MenuItem::action("移除插件", AppCommand::RemoveInsert { track: menu_track.clone(), slot, expected_key }),
                         ];
@@ -546,180 +541,6 @@ fn strip(
 
 fn route_button(key: &'static str, label: &'static str, selected: bool) -> Button {
     crate::ui::adw::button(key, label).compact().selected(selected)
-}
-
-fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    if let Some(slot) = ed.master_insert_panel {
-        return master_parameter_panel(ed, slot, cx);
-    }
-    let (track, slot) = ed.insert_panel.as_ref()?;
-    let specs = ed.insert_specs(track);
-    let spec = specs.get(*slot)?;
-    let th = ed.theme;
-    let mut panel = div()
-        .id("plugin-parameters")
-        .w(px(320.0))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .p(px(12.0))
-        .bg(th.surface)
-        .border_l_1()
-        .border_color(th.shade)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(spec.name.clone()))
-                .child(route_button("close-params", "关闭", false).authority(mixer_authority(ed)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
-                    ed.insert_panel = None;
-                    cx.notify();
-                }))),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(5.0))
-                .child(selectable_command_button(ed, AppCommand::BypassInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) }, if spec.bypass { "启用" } else { "旁通" }, "bypass", None, cx))
-                .child(selectable_command_button(ed, AppCommand::RemoveInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) }, "移除", "remove", None, cx)),
-        );
-    if let Some(handle) = ed.live_insert(track, *slot) {
-        if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(selectable_command_button(ed, AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) }, "打开插件界面", "native-editor", None, cx));
-        }
-        let running = matches!(handle.status(), InsertStatus::Running);
-        let busy = ed.inserts_loading || ed.plugin_busy.contains(&handle.key()) || !running;
-        let (state, warning) = insert_state(ed.inserts_loading, ed.inserts.get(track).and_then(|slots| slots.get(*slot)), spec);
-        let (refresh_track, refresh_slot) = (track.clone(), *slot);
-        panel = panel
-            .child(
-                route_button(
-                    "refresh-params",
-                    if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
-                    false,
-                ).authority(mixer_authority(ed))
-                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
-                    if !busy {
-                        ed.show_insert_params(refresh_track.clone(), refresh_slot, cx);
-                    }
-                })),
-            )
-            .child(div().text_xs().text_color(if warning { th.warning } else { th.text_secondary }).child(state));
-        let mut list = viewport("parameter-scroll", "插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
-        if let Some(params) = ed.plugin_params.get(&handle.key()) {
-            if params.is_empty() {
-                list = list.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数"));
-            }
-            for param in params {
-                list = list.child(ed.plugin_parameter_row(track.clone(), *slot, param.clone(), busy, cx));
-            }
-        }
-        panel = panel.child(list);
-    } else {
-        let reason = match ed.inserts.get(track).and_then(|s| s.get(*slot)) {
-            Some(InsertSlot::Missing { reason, .. }) => reason.as_str(),
-            _ => "正在载入插件",
-        };
-        panel = panel
-            .child(div().text_sm().text_color(th.warning).child(reason.to_string()))
-            .child(div().text_xs().text_color(th.text_secondary).child("已保留此插入的标识、参数状态和未知字段。安装插件后可重新扫描恢复。"));
-    }
-    Some(panel.into_any_element())
-}
-
-fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
-    let specs = ed.master_insert_specs();
-    let spec = specs.get(slot)?;
-    let th = ed.theme;
-    let busy = ed.inserts_loading || ed.live_master_insert(slot).is_some_and(|handle| ed.plugin_busy.contains(&handle.key()));
-    let mut panel = div()
-        .id("master-plugin-parameters")
-        .w(px(320.0))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .p(px(12.0))
-        .bg(th.surface)
-        .border_l_1()
-        .border_color(th.shade)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("主总线 · {}", spec.name)))
-                .child(route_button("close-master-params", "关闭", false).authority(mixer_authority(ed)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
-                    ed.master_insert_panel = None;
-                    cx.notify();
-                }))),
-        )
-        .child(
-            div()
-                .flex()
-                .gap(px(5.0))
-                .child(
-                    master_insert_bypass_button(ed, slot, spec, "master-param-bypass", cx),
-                )
-                .child(
-                    route_button("master-param-remove", "移除", false).authority(mixer_authority(ed))
-                        .disabled(busy)
-                        .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
-                            if !busy { ed.remove_master_insert(slot, cx); }
-                            cx.stop_propagation();
-                        })),
-                ),
-        );
-    if let Some(handle) = ed.live_master_insert(slot) {
-        if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(route_button("master-native-editor", "打开插件界面", false).authority(mixer_authority(ed)).on_click(cx.listener(
-                move |ed, _: &Activation, _, cx| {
-                    ed.open_master_insert_editor(slot, cx);
-                    cx.stop_propagation();
-                },
-            )));
-        }
-        let running = matches!(handle.status(), InsertStatus::Running);
-        let busy = busy || !running;
-        let (state, warning) = insert_state(ed.inserts_loading, ed.master_insert_slots().get(slot), spec);
-        panel = panel
-            .child(
-                route_button(
-                    "refresh-master-params",
-                    if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
-                    false,
-                ).authority(mixer_authority(ed))
-                .disabled(busy)
-                .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
-                    if !busy { ed.show_master_insert_params(slot, cx); }
-                    cx.stop_propagation();
-                })),
-            )
-            .child(div().text_xs().text_color(if warning { th.warning } else { th.text_secondary }).child(state));
-        let mut list = viewport("master-parameter-scroll", "主总线插件参数", "vertical").flex_1().min_h_0().flex().flex_col().gap(px(8.0));
-        if let Some(params) = ed.plugin_params.get(&handle.key()) {
-            if params.is_empty() {
-                list = list.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数"));
-            }
-            for param in params {
-                list = list.child(ed.master_plugin_parameter_row(slot, param.clone(), busy, cx));
-            }
-        }
-        panel = panel.child(list);
-    } else {
-        let reason = match ed.master_insert_slots().get(slot) {
-            Some(InsertSlot::Missing { reason, .. }) => reason.as_str(),
-            _ => "正在载入插件",
-        };
-        panel = panel
-            .child(div().text_sm().text_color(th.warning).child(reason.to_string()))
-            .child(div().text_xs().text_color(th.text_secondary).child("已保留此主总线插入的标识、参数状态和未知字段。安装插件后可重新扫描恢复。"));
-    }
-    Some(panel.into_any_element())
 }
 
 fn paint_fader_surface(window: &mut gpui::Window, cx: &mut gpui::App, bounds: gpui::Bounds<gpui::Pixels>, th: Theme, mdb: i32) {

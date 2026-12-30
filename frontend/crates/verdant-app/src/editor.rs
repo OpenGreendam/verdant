@@ -657,11 +657,8 @@ pub struct Editor {
     pub plugin_busy: HashSet<verdant_plugins::InsertKey>,
     plugin_counters: HashMap<verdant_plugins::InsertKey, (u64, u32)>,
     plugin_reconfigure_pending: bool,
-    pub insert_panel: Option<(TrackId, usize)>,
     /// Live master-bus insert slots, in persisted spec order.
     pub master_inserts: Vec<verdant_plugins::InsertSlot>,
-    /// Which master slot's parameter panel is open.
-    pub master_insert_panel: Option<usize>,
     pub export_busy: bool,
     pub focus_dialog: FocusHandle,
     pub layout: crate::ui_controls::LayoutPrefs,
@@ -890,9 +887,7 @@ impl Editor {
             plugin_busy: HashSet::new(),
             plugin_counters: HashMap::new(),
             plugin_reconfigure_pending: false,
-            insert_panel: None,
             master_inserts: Vec::new(),
-            master_insert_panel: None,
             export_busy: false,
             focus_dialog: cx.focus_handle(),
             layout,
@@ -1539,8 +1534,6 @@ impl Editor {
         self.table_focus = crate::table::TableFocus::default();
         self.recovered = recovery_text(&report);
         self.insert_specs_applied.clear();
-        self.insert_panel = None;
-        self.master_insert_panel = None;
         self.index = crate::index::NoteIndex::default();
         self.language_segments = crate::index::LanguageSegments::default();
         self.sync_index();

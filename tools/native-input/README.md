@@ -269,11 +269,10 @@ map. These source checks preceded the successful recorded Weston 13 OS run;
 the actual runtime version remains part of its evidence.
 
 The observer annotates every node with the frame reference reached through
-the real tree's parent/child traversal. Main and plugin windows can both
-contain an **音量** slider, so the probe selects the observed frame before
-looking up a control. Native editor input uses its actual X11 title and
-geometry, or its matching Weston view and buffer; the main window's origin
-is never reused for the child. Every mapping and scene snapshot is retained.
+the real tree's parent/child traversal. The project and an editor that is open
+in it can both contain an **音量** slider, so the probe selects the observed
+dialog before looking up a control. The editor shares the coordinates of its
+project window. Every mapping and scene snapshot is retained.
 
 The earlier kiosk configuration is still useful for limited observations:
 its actual positive `xdg_toplevel.configure` dimensions must match the outer
@@ -308,21 +307,23 @@ windowed exit case must contain a measured outside-window motion sample.
 | Numeric accessibility | Write `Value.CurrentValue = 0.63`, read it back, save −5.1 dB as one revision, then undo once. |
 | Numeric takeover | Write the same numeric value during a pointer preview, save before up, send another move and late up, and require no second revision or document change; undo once. |
 | Lease reuse | Perform another real drag and undo after the cancellation cases, demonstrating that a new pointer edit can start and finish. |
-| Native window close | Click the instrument card's **打开界面** button, drag its native window's gain while held, invoke that window's advertised **关闭** push-button action, observe the frame disappear, send the late up, and save in the main window with identical gain/revision/hash. Reopen through the same real button, make a new 18-pixel drag, close, then save and undo once. |
-| Native preset menu | Open the native window, hold a gain preview, invoke its **预设** combobox's advertised click, observe **上下文菜单** and the restored gain, dismiss with Escape while still held, then release, close and verify the main saved document is unchanged. |
+| Native window close | Click the instrument card's **打开界面** button, drag the gain of the editor that opens inside the project window, invoke that editor's advertised **关闭** push-button action while held, observe its dialog leave the tree, send the late up, and save the project with identical gain/revision/hash. Reopen through the same real button, make a new 18-pixel drag, close, then save and undo once. |
+| Native preset menu | Open the native editor, hold a gain preview, invoke its **预设** combobox's advertised click, observe **上下文菜单** and the restored gain, dismiss with Escape while still held, then release, close and verify the main saved document is unchanged. |
 
 The fixture's native editor is opened through the actual instrument card,
-not by creating an application entity or calling an editor command. Its title
-is **Verdant Synth — Verdant** and its named root is **Verdant Synth 原生编辑器**.
+not by creating an application entity or calling an editor command. It is
+a dialog of the project window, not an operating-system window, and its named root
+is **Verdant Synth 原生编辑器**. The probe takes the one dialog that holds this root
+and then reads only that dialog's subtree (`panelReference` in the evidence). A menu
+floats over the whole project window, so it is looked for there.
 The close test calls the provider's actual `Action.DoAction`; it does not call
 the shared Rust semantic executor. The preset case likewise requires the
 real advertised action and an observed menu. Saving occurs only after a real
-click focuses the original main window, since the plugin window has separate
-keyboard handling.
+click focuses the project again, since the editor has separate keyboard handling.
 
 The current native synth toolbar exposes **预设** as a combobox. The lookup
-requires that exact name and role inside the observed native frame, where one
-match must exist; the main window also has **预设** and **自定义** controls.
+requires that exact name and role inside the observed editor, where one
+match must exist; the project itself also has **预设** and **自定义** controls.
 The retained #79 observation used the earlier native **自定义** chooser and
 keeps that original label in its historical evidence.
 

@@ -884,20 +884,13 @@ impl RenderOnce for Knob {
             )
             .child(div().text_xs().text_color(th.text_secondary).child(self.label))
             .child(
-                super::controls::action(
+                super::adw::bare(
                     SharedString::from(format!("knob-value-{}-{}", target.slot, exact_id)),
                     format!("精确输入 {exact_name}"),
                 )
-                .tab_index(-1)
-                .cursor_text()
-                .text_sm()
-                .text_color(th.text)
-                .whitespace_nowrap()
-                .rounded(gpui::rems(3.0 / 16.0))
-                .px(gpui::rems(3.0 / 16.0))
-                .hover(move |style| style.bg(th.control_pressed))
-                .active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child(value_text)
+                .flat().size(super::adw::Size::Inline)
+                .tab_stop(false)
+                .child(div().whitespace_nowrap().child(value_text))
                 .on_click(move |_, _, cx| {
                     KnobState::request(&exact_state, KnobRequest::Exact, cx);
                 }),

@@ -291,7 +291,7 @@ impl PluginClient {
         PluginDesc {
             format: PluginFormat::Builtin,
             id: crate::BUILTIN_GAIN_ID.into(),
-            name: "Verdant Gain (builtin)".into(),
+            name: "Verdant Gain".into(),
             vendor: "Verdant".into(),
             version: env!("CARGO_PKG_VERSION").into(),
             path: String::new(),
@@ -319,7 +319,7 @@ impl PluginClient {
         InsertSpec::new(
             PluginFormat::Builtin.tag(),
             crate::BUILTIN_GAIN_ID,
-            "Verdant Gain (builtin)",
+            "Verdant Gain",
             "",
         )
     }

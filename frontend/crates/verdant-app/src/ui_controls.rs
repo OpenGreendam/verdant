@@ -21,7 +21,7 @@ use crate::paint::b;
 use crate::theme::{Theme, with_alpha};
 use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
-use crate::ui::controls::{Activation, action};
+use crate::ui::Activation;
 
 pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 
@@ -99,6 +99,8 @@ pub enum RightDockTab {
     Dictionary,
     /// Render queue and pre-render diagnostics.
     RenderInserts,
+    /// Appearance, audio output and the backend. Saved layouts know it by the name it had when it
+    /// also held the undo history.
     HistorySystem,
     /// Project-wide synthesis settings.
     Synthesis,
@@ -117,7 +119,7 @@ impl RightDockTab {
             Self::Synthesis => "合成",
             Self::RenderInserts => "渲染",
             Self::Dictionary => "词典",
-            Self::HistorySystem => "历史",
+            Self::HistorySystem => "设置",
         }
     }
 
@@ -127,7 +129,7 @@ impl RightDockTab {
             Self::Synthesis => "sparkles",
             Self::RenderInserts => "audio-waveform",
             Self::Dictionary => "languages",
-            Self::HistorySystem => "history",
+            Self::HistorySystem => "settings",
         }
     }
 }
@@ -695,7 +697,7 @@ impl gpui::RenderOnce for Splitter {
                     cx.notify();
                 }
             });
-        div().id(id).flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
+        div().id(id).key_context("WorkspaceSplitter").flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
             .when(!vertical, |d| d.h(px(5.0)).w_full()).bg(th.surface).child(control)
     }
 }
@@ -885,35 +887,15 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
         .child(div().flex_1().h_full().key_context("TimelineScrollbar")
             .child(TimelineScrollbar { editor, arrange: is_arrange, theme: th }))
         .child(
-            action(SharedString::from(format!("{id_prefix}-zoom-out")), "水平缩小")
-                .w(px(20.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_l_1()
-                .border_color(th.shade)
-                .text_xs()
-                .text_color(th.text_secondary)
-                .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child("−")
+            crate::ui::adw::icon_button(SharedString::from(format!("{id_prefix}-zoom-out")), "minus", "水平缩小")
+                .size(crate::ui::adw::Size::Strip)
                 .on_click(cx.listener(move |ed, _, window, cx| {
                     crate::ui::gesture_surface::zoom(ed, is_arrange, false, window, cx);
                 })),
         )
         .child(
-            action(SharedString::from(format!("{id_prefix}-zoom-in")), "水平放大")
-                .w(px(20.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_l_1()
-                .border_color(th.shade)
-                .text_xs()
-                .text_color(th.text_secondary)
-                .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child("+")
+            crate::ui::adw::icon_button(SharedString::from(format!("{id_prefix}-zoom-in")), "plus", "水平放大")
+                .size(crate::ui::adw::Size::Strip)
                 .on_click(cx.listener(move |ed, _, window, cx| {
                     crate::ui::gesture_surface::zoom(ed, is_arrange, true, window, cx);
                 })),

@@ -187,34 +187,27 @@ pub fn caption_buttons(chrome: ChromeState, height: f32, th: crate::theme::Theme
         };
         let close = caption == Caption::Close;
         let fg = if enabled { th.text } else { th.text_tertiary };
-        let mut button = if windows {
+        let glyph = |size: f32| svg().path(icon(name)).size(px(size)).text_color(fg);
+        let button = crate::ui::adw::bare(id, label).disabled(!enabled).h_full().child(if windows {
             // Windows keeps its own caption layout: 46 px cells, red close.
             let hover = if close { gpui::rgb(0xc42b1c) } else { th.control_pressed };
-            crate::ui::controls::action(id, label).disabled(!enabled)
-                .w(px(46.0)).h_full().flex().items_center().justify_center().occlude()
-                .child(svg().path(icon(name)).size(px(if caption == Caption::Maximize { 12.0 } else { 15.0 })).text_color(fg))
+            div().w(px(46.0)).h(px(height)).flex().items_center().justify_center()
+                .child(glyph(if caption == Caption::Maximize { 12.0 } else { 15.0 }))
                 .when(enabled, |b| b.hover(move |s| s.bg(hover)))
         } else {
             // GNOME: a 24 px round button with a faint fill, darker on hover
             // and pressed, inside a larger hit area.
-            let base = crate::theme::with_alpha(th.text, 0.10);
-            let (hover, pressed) = (crate::theme::with_alpha(th.text, 0.16), crate::theme::with_alpha(th.text, 0.26));
-            crate::ui::controls::action(id, label).disabled(!enabled)
-                .w(px(34.0)).h_full().flex().items_center().justify_center().occlude().cursor_pointer().group(id)
+            let fill = |alpha| crate::theme::with_alpha(th.text, alpha);
+            let (base, hover, pressed) = (fill(0.10), fill(0.16), fill(0.26));
+            div().w(px(34.0)).h(px(height)).flex().items_center().justify_center().group(id)
                 .child(div().id(SharedString::from(format!("{id}-disc"))).size(px(24.0)).rounded(px(12.0)).flex().items_center().justify_center().bg(base)
                     .group_hover(id, move |s| s.bg(hover)).group_active(id, move |s| s.bg(pressed))
-                    .child(svg().path(icon(name)).size(px(16.0)).text_color(fg)))
-        };
-        if windows {
-            // Native hit-testing performs the action (and shows snap layouts).
-            if enabled {
-                button = button.window_control_area(area);
-            }
-        }
+                    .child(glyph(16.0)))
+        });
         // Windows retains non-client mouse hit testing (including snap layouts).
         // GPUI keyboard and assistive routes, and every non-Windows click, pass
         // through the compiled action before this native window command.
-        button = button.on_click(cx.listener(move |ed, event: &crate::ui::Activation, window, cx| {
+        let button = button.on_click(cx.listener(move |ed, event: &crate::ui::Activation, window, cx| {
             if windows && event.is_mouse() { return; }
             match caption {
                 Caption::Minimize => window.minimize_window(),
@@ -222,7 +215,10 @@ pub fn caption_buttons(chrome: ChromeState, height: f32, th: crate::theme::Theme
                 Caption::Close => ed.close_window(window, cx),
             }
         }));
-        row = row.child(button);
+        row = row.child(div().occlude()
+            // Native hit-testing performs the action (and shows snap layouts).
+            .when(windows && enabled, |cell| cell.window_control_area(area))
+            .child(button));
     }
     Some(row.into_any_element())
 }

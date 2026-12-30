@@ -4,7 +4,6 @@ use super::text_field::TextField;
 use gpui::{App, AppContext, Render, WeakEntity};
 use std::rc::Rc;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection};
-use crate::ui::controls::action;
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
 use crate::ui::scroll::{Engine, EngineBinding, ScrollAxis, viewport};
 use crate::ui::text_field::{Event as TextEvent, Options as TextOptions};
@@ -406,20 +405,16 @@ impl Library {
         for (index, row) in rows.iter().enumerate() {
             let selected = !rows.is_empty() && cursor == index;
             let pick = handle.clone(); let pick_auth = authority.clone();
-            let enter = handle.clone(); let enter_auth = authority.clone();
-            let keys = handle.clone();
             let favorite = row.id.clone();
-            list = list.child(div().id(SharedString::from(row.id.clone())).flex_none()
-                .rounded(px(8.)).border_1().border_color(if selected { with_alpha(th.accent, 0.5) } else { with_alpha(th.text, 0.) })
-                .bg(if selected { th.checked } else { th.card }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
-                .pr(px(12.)).flex().items_center().gap(px(10.))
-                .child(action(format!("preset-option-{}", row.id), row.preset.name.clone())
-                    .authority(authority.clone().with_scope(format!("opt-{index}")))
-                    .role(Role::ListBoxOption).aria_selected(selected).flex_1().min_w_0().px(px(12.)).py(px(9.))
-                    .flex().items_center().gap(px(10.)).cursor_pointer()
-                    .on_click(move |_, window, cx| pick.select_and_focus(index, false, &pick_auth, window, cx))
-                    .on_enter(move |window, cx| enter.choose(index, false, &enter_auth, window, cx))
-                    .on_key_down(move |event, window, cx| { keys.handle_key(Some(index), event, window, cx); })
+            list = list.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(row.id.clone())).flex_none()
+                .role(Role::ListBoxOption).aria_label(row.preset.name.clone()).aria_selected(selected)
+                .rounded(px(9.)).bg(if selected { th.checked } else { gpui::rgba(0) }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
+                .px(px(12.)).py(px(8.)).flex().items_center().gap(px(10.)),
+                move |_, window, cx| {
+                    if window.default_prevented() { return; }
+                    pick.select_and_focus(index, false, &pick_auth, window, cx);
+                    window.prevent_default(); cx.stop_propagation();
+                })
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(row.preset.name.clone()))
                         .child(div().text_xs().truncate().text_color(th.text_secondary).child(
@@ -427,9 +422,9 @@ impl Library {
                             std::iter::once(row.preset.category.as_str()).filter(|category| !category.is_empty())
                                 .chain(row.preset.tags.iter().map(String::as_str).filter(|tag| !tag.eq_ignore_ascii_case(&row.preset.category)))
                                 .collect::<Vec<_>>().join(" · "))))
-                    .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" })))
-                .child(crate::ui::adw::button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "★" } else { "☆" }).flat().compact().selected(row.preset.favorite)
-                    .aria_label(if row.preset.favorite { "取消收藏预设" } else { "收藏预设" })
+                    .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" }))
+                .child(crate::ui::adw::icon_button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "star-filled" } else { "star" },
+                    if row.preset.favorite { "取消收藏预设" } else { "收藏预设" }).compact()
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(row) = view.rows.iter().find(|row| row.id == favorite).cloned() { view.favorite(row, cx); }
                         cx.stop_propagation();
@@ -494,7 +489,7 @@ impl Library {
                 source.filter_key(event, composing, from_filter, &authority, window, cx);
             })
             .when(!self.save_open, |d| d.child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(self.search.clone()))
-                .child(crate::ui::adw::button("preset-favorites-only", "★ 收藏").flat().compact().selected(self.favorites_only)
+                .child(crate::ui::adw::button("preset-favorites-only", "收藏").icon("star").flat().compact().selected(self.favorites_only)
                     .on_click(cx.listener(|view, _, _, cx| { view.favorites_only = !view.favorites_only; cx.notify(); }))))
             .child(div().flex().items_center().gap(px(8.)).child(source)
                 .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个预设"))).child(div().flex_1())

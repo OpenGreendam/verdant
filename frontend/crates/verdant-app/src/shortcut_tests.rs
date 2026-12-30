@@ -22,6 +22,8 @@ fn shortcut_table_is_conflict_free_dispatchable_and_exactly_rendered() {
         vec!["Verdant"],
         vec!["Verdant", "Arrange"],
         vec!["Verdant", "PianoRoll"],
+        vec!["Verdant", "EditorLane"],
+        vec!["Verdant", "WorkspaceSplitter"],
         vec!["Verdant", "Mixer"],
         vec!["Verdant", "NoteTable"],
         vec!["Verdant", "NoteTable", "NoteTablePoint"],

@@ -155,7 +155,7 @@ mod __pui_generated {
         Action14,
         Action7,
         Action15,
-        Action70(bool, bool),
+        Action76(bool, bool),
     }
 
     impl AdwButton {
@@ -219,8 +219,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3527,
-                    end: 3604,
+                    start: 3554,
+                    end: 3631,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -302,8 +302,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3527,
-                    end: 3604,
+                    start: 3554,
+                    end: 3631,
                 });
             }
             if !self.retired && !self.ending {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwButtonCommand::Action14 => self.__pui_action_14(cx),
                 AdwButtonCommand::Action7 => self.__pui_action_7(cx),
                 AdwButtonCommand::Action15 => self.__pui_action_15(cx),
-                AdwButtonCommand::Action70(arg_0, arg_1) => self.__pui_action_70(cx, arg_0, arg_1),
+                AdwButtonCommand::Action76(arg_0, arg_1) => self.__pui_action_76(cx, arg_0, arg_1),
             }
         }
 
@@ -552,7 +552,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_70(
+        fn __pui_action_76(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +592,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwButtonCommand::Action70(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwButtonCommand::Action76(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -673,6 +673,15 @@ mod __pui_generated {
                         __pui_cse_1 == "row",
                         &["min-h-row", "px-row", "w-full", "rounded-row", "text-body"],
                     ),
+                    (
+                        __pui_cse_1 == "card",
+                        &["px-card", "py-card", "w-full", "rounded-control"],
+                    ),
+                    (
+                        __pui_cse_1 == "inline",
+                        &["px-inline", "rounded-inline", "text-body"],
+                    ),
+                    (__pui_cse_1 == "strip", &["size-strip", "rounded-inline"]),
                 ],
                 __pui_cse_3,
                 node.style(),
@@ -778,20 +787,23 @@ mod __pui_generated {
             }
             let disabled = self.props.disabled;
             if !disabled {
-                node = node.on_click(cx.listener(|view, _: &g::ClickEvent, _, cx| {
-                    if view.retired || view.ending || view.props.disabled {
-                        return;
-                    }
-                    p::dispatch_action(
-                        !view.retired && !view.ending,
-                        view,
-                        cx,
-                        move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwButtonCommand::Action7, __pui_c)
-                        },
-                        |_, _| {},
-                    );
-                }));
+                node = p::on_press(
+                    node,
+                    cx.listener(|view, _: &g::ClickEvent, _, cx| {
+                        if view.retired || view.ending || view.props.disabled {
+                            return;
+                        }
+                        p::dispatch_action(
+                            !view.retired && !view.ending,
+                            view,
+                            cx,
+                            move |__pui_v, __pui_c| {
+                                __pui_v.__pui_submit(AdwButtonCommand::Action7, __pui_c)
+                            },
+                            |_, _| {},
+                        );
+                    }),
+                );
                 node = node.on_any_mouse_down(cx.listener(
                     |view, ev: &g::MouseDownEvent, window, cx| {
                         if view.retired || view.ending || view.props.disabled {

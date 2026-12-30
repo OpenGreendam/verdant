@@ -298,17 +298,20 @@ mod __pui_generated {
                 a(&self.projection(), node.style());
             }
             node = node.tab_index(0);
-            node = node.on_click(cx.listener(|view, _: &g::ClickEvent, _, cx| {
-                p::dispatch_action(
-                    !view.publication.publishing,
-                    view,
-                    cx,
-                    move |__pui_v, __pui_c| {
-                        __pui_v.__pui_submit(VerdantRuntimeStatusCommand::Action6, __pui_c)
-                    },
-                    |_, _| {},
-                );
-            }));
+            node = p::on_press(
+                node,
+                cx.listener(|view, _: &g::ClickEvent, _, cx| {
+                    p::dispatch_action(
+                        !view.publication.publishing,
+                        view,
+                        cx,
+                        move |__pui_v, __pui_c| {
+                            __pui_v.__pui_submit(VerdantRuntimeStatusCommand::Action6, __pui_c)
+                        },
+                        |_, _| {},
+                    );
+                }),
+            );
             node = node.child({
                 let mut node = g::div().flex().flex_row();
                 let tokens = Self::__pui_fn_2(self.props.tone.as_str());

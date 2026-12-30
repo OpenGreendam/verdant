@@ -33,12 +33,13 @@ impl Scope {
         match self {
             Self::App => "Verdant",
             Self::Document => "Verdant && !LyricEditor && !TextPrompt && !InnerWindow",
-            Self::Workspace => "(Arrange || PianoRoll || Mixer || NoteTable) && !LyricEditor && !TextPrompt",
+            // `EditorLane` is a canvas of the editor beside the roll: its ruler, phonemes or a parameter.
+            Self::Workspace => "(Arrange || PianoRoll || EditorLane || WorkspaceSplitter || Mixer || NoteTable) && !LyricEditor && !TextPrompt",
             Self::Arrange => "Arrange && !LyricEditor && !TextPrompt",
             Self::Roll => "PianoRoll && !LyricEditor && !TextPrompt",
             Self::Notes => "(PianoRoll || NoteTable) && !LyricEditor && !TextPrompt",
-            Self::Timeline => "(Arrange || PianoRoll || Mixer) && !LyricEditor && !TextPrompt",
-            Self::Escape => "(Arrange || PianoRoll || Mixer || NoteTable || TimelineScrollbar) && !NoteTablePoint && !LyricEditor && !TextPrompt",
+            Self::Timeline => "(Arrange || PianoRoll || EditorLane || Mixer) && !LyricEditor && !TextPrompt",
+            Self::Escape => "(Arrange || PianoRoll || EditorLane || Mixer || NoteTable || TimelineScrollbar || WorkspaceSplitter) && !NoteTablePoint && !LyricEditor && !TextPrompt",
             Self::Text => "LyricEditor || TextPrompt",
             Self::Lyric => "LyricEditor",
         }

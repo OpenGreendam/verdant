@@ -23,7 +23,7 @@ use crate::editor::{Bottom, Editor, LaneTool, Tool, WorkerStatus};
 use crate::phoneme_lane::{PHONEME_LANE_H, timeline_phoneme_lane};
 use crate::theme::{Theme, mix};
 use crate::ui::adw::{Button, Variant};
-use crate::ui::controls::{Activation, action};
+use crate::ui::Activation;
 use crate::ui::scroll;
 use crate::ui_controls::{
     RightDockTab, SplitterKind, WidthClass,
@@ -346,11 +346,12 @@ impl Editor {
             .and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "未命名工程".into());
         let dirty = self.store().is_dirty();
-        let window_title = action("window-title", "渲染状态与声库").flex().flex_col().items_center().justify_center().min_w_0().max_w(px(220.0)).flex_shrink(1.0)
+        let window_title = crate::ui::adw::bare("window-title", "渲染状态与声库").min_w_0().max_w(px(220.0)).flex_shrink(1.0)
+            .child(div().flex().flex_col().items_center().justify_center().min_w_0()
             .child(div().max_w_full().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(th.text)
                 .child(if dirty { format!("• {title}") } else { title }))
             // The chip beside the LCD tells of errors; this line says who sings.
-            .child(div().max_w_full().truncate().text_xs().text_color(th.text_secondary).child(subtitle))
+            .child(div().max_w_full().truncate().text_xs().text_color(th.text_secondary).child(subtitle)))
             .on_click(cx.listener(|ed, _, _, cx| ed.open_right_dock(RightDockTab::RenderInserts, cx)));
         let corners = crate::window_chrome::corner_radii(chrome);
 
@@ -541,9 +542,9 @@ impl Editor {
     fn right_synthv_dock(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let th = self.theme;
         let project = self.store().snapshot();
-        let Some(track) = project.track(&self.session.track) else {
+        if project.track(&self.session.track).is_none() {
             return div().into_any_element();
-        };
+        }
         let errors = self.plans.iter().flat_map(|p| &p.diagnostics).filter(|d| d.severity == Severity::Error).count();
         let rail = div()
             .id("dock-panels").role(Role::Toolbar).aria_label("面板")
@@ -579,9 +580,9 @@ impl Editor {
             let content = match tab {
                 RightDockTab::VoiceTimbre => self.right_dock_properties_panel(&project, cx),
                 RightDockTab::Synthesis => self.right_dock_synthesis_panel(&project, cx),
-                RightDockTab::RenderInserts => self.right_dock_render_inserts_tab(track, cx),
+                RightDockTab::RenderInserts => self.right_dock_render_tab(cx),
                 RightDockTab::Dictionary => self.right_dock_dictionary_tab(&project, cx),
-                RightDockTab::HistorySystem => self.right_dock_history_system_tab(cx),
+                RightDockTab::HistorySystem => self.right_dock_settings_tab(cx),
             };
             div().w(px(self.layout.right_dock_width.min(self.dock_column_max))).h_full().flex_none().flex().flex_col().border_l_1().border_color(th.shade)
                 .child(div().h(px(46.0)).flex_none().pl(px(12.0)).pr(px(4.0)).flex().items_center().gap(px(8.0))
@@ -930,7 +931,7 @@ impl Editor {
         div().flex().flex_col().child(phonemizer_sec).child(seg_sec).child(dict_sec)
     }
 
-    fn right_dock_render_inserts_tab(&self, track: &verdant_domain::Track, cx: &mut Context<Self>) -> Div {
+    fn right_dock_render_tab(&self, cx: &mut Context<Self>) -> Div {
         let th = self.theme;
         let total = self.scheduler.wanted().len();
         let ready = self.scheduler.summary().get("ready").copied().unwrap_or(0);
@@ -953,7 +954,7 @@ impl Editor {
         }
         let (all_diags, omitted_diags) = prioritized_diagnostics(&self.plans, 14);
         if all_diags.is_empty() {
-            diagnostics = diagnostics.child(div().text_xs().text_color(th.success).child("✓ 当前全部轨道预检通过，无阻断问题"));
+            diagnostics = diagnostics.child(div().text_xs().text_color(th.success).child("全部轨道预检通过"));
         } else {
             for (i, row) in all_diags.into_iter().enumerate() {
                 let diag_track = verdant_domain::TrackId::clone(row.track);
@@ -962,8 +963,8 @@ impl Editor {
                 let track_name = self.project().track(&diag_track).map(|t| t.name.clone()).unwrap_or_default();
                 let is_err = d.severity == Severity::Error;
                 let (message, location) = match row.approximations {
-                    Some(count) => (format!("{count} 处采用跨语言近似读音"), "点击定位首个受影响音符"),
-                    None => (d.message.clone(), "点击定位"),
+                    Some(count) => (format!("{count} 处采用跨语言近似读音"), "定位首个受影响音符"),
+                    None => (d.message.clone(), "定位"),
                 };
                 let action_label = if row.approximations.is_some() {
                     format!("{track_name}：{message}（{location}）")
@@ -971,25 +972,13 @@ impl Editor {
                     message.clone()
                 };
                 diagnostics = diagnostics.child(
-                    action(SharedString::from(format!("diagnostic-{i}")), action_label)
-                        .w_full()
-                        .p(px(7.0))
-                        .rounded(px(5.0))
-                        .bg(th.control)
-                        .border_1()
-                        .border_color(if is_err { th.error } else { th.warning })
-                        .hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.0))
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(if is_err { th.error } else { th.warning })
-                                .child(format!("{} · {track_name}（{location}）", if is_err { "错误" } else { "提示" })),
-                        )
-                        .child(div().text_xs().text_color(th.text).child(message))
+                    crate::ui::adw::bare(SharedString::from(format!("diagnostic-{i}")), action_label)
+                        .variant(crate::ui::adw::Variant::Default).size(crate::ui::adw::Size::Card).fill()
+                        .icon("circle-alert").tint(if is_err { th.error } else { th.warning })
+                        .tooltip(location)
+                        .child(div().flex_1().min_w_0().flex().flex_col().text_xs().font_weight(FontWeight::NORMAL)
+                            .child(message)
+                            .child(div().text_color(th.text_secondary).child(track_name)))
                         .on_click(cx.listener(move |ed, _, _, cx| {
                             if ed.interaction.lyric().is_some() {
                                 ed.notice("歌词编辑进行中；请先确认或取消歌词，再定位诊断");
@@ -1024,95 +1013,14 @@ impl Editor {
                 .child(div().text_xs().text_color(th.text_secondary).child(self.integrations.report.clone())));
         }
 
-        // Active Track Audio Insert FX Section (CLAP / VST3)
-        let specs = self.insert_specs(&track.id);
-        let mut fx_sec = section("本轨音频插入效果器 (CLAP / VST3)", th);
-        if specs.is_empty() {
-            fx_sec = fx_sec.child(div().text_xs().text_color(th.text_tertiary).child("当前轨道尚未挂载音频效果器插件。"));
-        } else {
-            for (slot, spec) in specs.iter().enumerate() {
-                let tid_open = track.id.clone();
-                fx_sec = fx_sec.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(4.0))
-                        .child(
-                            crate::ui::adw::button(SharedString::from(format!("dock-fx-{slot}")), format!("{} · {}", slot + 1, spec.name)).selected(!spec.bypass)
-                            .flex_1()
-                            .on_click(cx.listener(move |ed, _, _, cx| {
-                                ed.bottom = Bottom::Mixer;
-                                ed.show_insert_params(tid_open.clone(), slot, cx);
-                            })),
-                        )
-                        .child(command_button(
-                            self,
-                            AppCommand::BypassInsert { track: track.id.clone(), slot, expected_key: None },
-                            if spec.bypass { "启用" } else { "旁通" },
-                            SharedString::from(format!("dock-fx-byp-{slot}")),
-                            cx,
-                        ))
-                        .child(command_button(
-                            self,
-                            AppCommand::RemoveInsert { track: track.id.clone(), slot, expected_key: None },
-                            "×",
-                            SharedString::from(format!("dock-fx-rm-{slot}")),
-                            cx,
-                        )),
-                );
-            }
-        }
-        fx_sec = fx_sec.child(
-            icon_command_button(self, AppCommand::PluginAdd { track: track.id.clone(), slot: specs.len() }, "plus", "添加插入效果器…", "dock-add-fx", None, cx),
-        );
-
-        div().flex().flex_col().child(diagnostics).child(fx_sec)
+        div().flex().flex_col().child(diagnostics)
     }
 
-    fn right_dock_history_system_tab(&self, cx: &mut Context<Self>) -> Div {
+    fn right_dock_settings_tab(&self, cx: &mut Context<Self>) -> Div {
         let th = self.theme;
         let caps = self.scheduler.capabilities.as_ref();
 
-        let hist_snap = self.store().history();
-        let total_steps = hist_snap.entries.len();
-        let cur_pos = hist_snap.position;
-        let proj_id = self.project().project_id.clone();
-        let base_rev = self.revision();
-        let mut history = section("编辑历史（点击任意步直接回溯）", th).child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .text_xs()
-                .child(div().text_color(th.text_secondary).child(format!("当前步：{cur_pos} / {total_steps}")))
-                .child(crate::ui::adw::button("open-history-win", "在窗口中打开…").on_click(cx.listener(|ed, _, w, cx| ed.show_history_panel(w, cx)))),
-        );
-        let start_pos = (total_steps + 1).saturating_sub(10);
-        for pos in (start_pos..=total_steps).rev() {
-            let lbl = if pos == 0 { "初始状态".to_string() } else { hist_snap.entries[pos - 1].label.to_string() };
-            let is_cur = pos == cur_pos;
-            let is_future = pos > cur_pos;
-            let pid = proj_id.clone();
-            history = history.child(
-                crate::ui::adw::bare(SharedString::from(format!("insp-hist-{pos}")), format!("历史 {pos}：{lbl}"))
-                    .variant(Variant::Flat)
-                    .compact()
-                    .fill()
-                    .selected(is_cur)
-                    .text_xs()
-                    .text_color(if is_future { th.text_tertiary } else { th.text })
-                    .child(div().w(px(22.0)).flex_none().text_color(th.text_secondary).child(format!("#{pos}")))
-                    .child(div().flex_1().min_w_0().truncate().text_color(if is_future { th.text_tertiary } else { th.text }).child(lbl))
-                    .child(div().text_xs().text_color(th.text_secondary).child(
-                        if is_cur { "当前" } else if is_future { "重做" } else { "" },
-                    ))
-                    .on_click(cx.listener(move |ed, _, _, cx| {
-                        ed.jump_history(&pid, base_rev, pos, cx);
-                    })),
-            );
-        }
-
-        let appearance = section("界面外观", th)
+        let appearance = section("外观", th)
             .child(generated_select_button(self, SelectId::AppearanceMode, Arg::None, "dock-appearance-select", cx))
             .child(crate::theme::pride_controls(self, cx));
 
@@ -1120,10 +1028,7 @@ impl Editor {
             OutputKind::Device { name, .. } => name.clone(),
             OutputKind::SilentClock { .. } => "静默时钟（不发声）".into(),
         };
-        let audio = section("音频输出设备", th)
-            .child(row("当前输出", output_text(self), th))
-            .child(row("工程", format!("{}{} · {} 轨 · {} 音符", self.revision(), if self.store().is_dirty() { " · 未保存" } else { "" },
-                self.project().tracks.len(), self.project().note_count()), th))
+        let audio = section("音频输出", th)
             .child(
                 select_button("choose-device", Some("volume-2"), dev_summary, "选择音频输出设备").on_click(cx.listener(
                     |ed, ev: &Activation, window, cx| {
@@ -1132,13 +1037,16 @@ impl Editor {
                     },
                 )),
             )
-            .child(div().text_xs().text_color(th.text_secondary).child(device_status_text(self.engine.device_status())))
+            .child(div().text_xs().text_color(th.text_secondary).child(output_text(self)))
+            .when(!matches!(self.engine.device_status(), DeviceStatus::Running(_)), |card| card
+                .child(div().text_xs().text_color(th.warning).child(device_status_text(self.engine.device_status()))))
             .child(command_button(self, AppCommand::ReopenDevice, "重新连接音频设备", "recover-device", cx));
 
-        let mut backend = section("合成后端与资产状态", th)
+        let mut backend = section("合成后端", th)
             .child(command_button(self, AppCommand::StartWorker, "重启合成后端", "restart-worker", cx));
         if let Some(caps) = caps {
             backend = backend.child(row("后端进程", caps.engine.clone(), th));
+            let (mut bank_total, mut bank_ok) = (0usize, 0usize);
             let mut internal_total = 0usize;
             let mut internal_ok = 0usize;
             for (name, file) in &caps.files {
@@ -1155,16 +1063,24 @@ impl Editor {
                     "token" => "词表资产",
                     "onnxruntime" => "ONNX 运行时",
                     "worker_binary" => "合成守护进程",
-                    other => other,
+                    // A voice consists of a dozen files. Their names say nothing to a musician.
+                    _ => {
+                        bank_total += 1;
+                        bank_ok += usize::from(file.available);
+                        continue;
+                    }
                 };
-                backend = backend.child(row(display_name, if file.available { "✓ 已就绪" } else { "✕ 未配置" }, th));
+                backend = backend.child(row(display_name, if file.available { "已就绪" } else { "未配置" }, th));
+            }
+            if bank_total > 0 {
+                backend = backend.child(row("声库文件", format!("{bank_ok}/{bank_total} 项已就绪"), th));
             }
             if internal_total > 0 {
-                backend = backend.child(row("内置管线契约", format!("✓ {internal_ok}/{internal_total} 项通过"), th));
+                backend = backend.child(row("内置管线契约", format!("{internal_ok}/{internal_total} 项通过"), th));
             }
         }
 
-        div().flex().flex_col().child(history).child(appearance).child(audio).child(backend)
+        div().flex().flex_col().child(appearance).child(audio).child(backend)
     }
 
     fn editor_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1524,6 +1440,7 @@ impl Editor {
                                             .h(px(RULER_H))
                                             .flex_none()
                                             .relative()
+                                            .key_context("EditorLane")
                                             .child(crate::roll::ruler(entity.clone(), false))
                                             .child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::EditorRuler))),
                                     )
@@ -1577,6 +1494,7 @@ impl Editor {
                                         .flex_1()
                                         .min_w_0()
                                         .relative()
+                                        .key_context("EditorLane")
                                         .child(timeline_phoneme_lane(entity.clone()))
                                         .child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::PhonemeLane))),
                                 ),
@@ -1647,6 +1565,7 @@ impl Editor {
                                     .flex_1()
                                     .min_w_0()
                                     .relative()
+                                    .key_context("EditorLane")
                                     .child(crate::lanes::lane(self, entity.clone(), param, slot))
                                     .when(slot == 0, |d| d.child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::Lane)))),
                             )
