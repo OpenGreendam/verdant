@@ -304,6 +304,12 @@ impl Theme {
         rgb(if self.dark { d } else { l })
     }
 
+    /// Text on a note: dark or white, whichever stands out more. A note that
+    /// has no sound yet is darker than its track colour in the dark theme.
+    pub fn on_note(&self, body: Rgba) -> Rgba {
+        if luminance(body) > 0.18 { self.on_track() } else { white() }
+    }
+
     /// Text that sits on a track-coloured fill.
     pub fn on_track(&self) -> Rgba {
         rgb(0x111113)
@@ -384,6 +390,12 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_pride_preference(preference, window, cx)))
         }))))
         .child(div().text_color(theme.text_secondary).child("自动：5 月 17 日、6 月 28 日、10 月 11 日"))
+}
+
+/// Relative luminance (WCAG 2).
+fn luminance(c: Rgba) -> f32 {
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
 pub fn with_alpha(c: Rgba, a: f32) -> Rgba {
