@@ -511,11 +511,10 @@ pub fn export_score_with(ed:&mut Editor,format:verdant_exchange::Format,track:Op
         let tracks=project.tracks.iter().map(|t|t.name.clone()).collect();
         let (send,receive)=async_channel::bounded(1);
         let bounds=Bounds::centered(None,gpui::size(px(580.),px(620.)),cx);
-        let opened=cx.open_window(WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
+        crate::windows::open_for(cx.weak_entity(),"导出选项",cx,WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
             window.set_window_title(&format!("{} 导出选项 — Verdant",score_format_name(format)));
             cx.new(|cx|ScoreExportDialog::new(format,options,tracks,send,window,cx))
         });
-        if let Err(error)=opened{ed.notice(format!("无法打开导出选项：{error}"));cx.notify();return;}
         cx.spawn_in(window,async move|this,cx|{
             if let Ok(options)=receive.recv().await{
                 let _=cx.update(|window,cx|this.update(cx,|ed,cx|continue_score_export(ed,format,project,options,generation,window,cx)));

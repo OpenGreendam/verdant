@@ -237,7 +237,7 @@ impl Editor {
             let (width, height) = crate::devices::native_editor_size(binding.id());
             let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
             let observed = editor.clone();
-            let result = cx.open_window(WindowOptions {
+            crate::windows::open(cx, WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(400.), px(300.))),
                 app_id: Some("verdant".into()), ..Default::default()
@@ -287,7 +287,7 @@ impl Editor {
                     view.spawn_signal_poll(cx);
                     view
                 })
-            });
+            }, move |result, cx| {
             editor.update(cx, |ed, cx| {
                 ed.native_plugin_windows.retain(|_, handle| handle.entity(cx).is_ok());
                 match result {
@@ -295,6 +295,7 @@ impl Editor {
                     Err(error) => ed.notice(format!("无法打开内置插件界面：{error}")),
                 }
                 cx.notify();
+            });
             });
         });
     }

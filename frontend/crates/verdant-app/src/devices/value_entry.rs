@@ -47,7 +47,10 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
     let generation = editor.read(cx).document_generation;
     let owner = editor.downgrade();
     let bounds = Bounds::centered(None, size(px(440.0), px(224.0)), cx);
-    if let Err(error) = cx.open_window(
+    crate::windows::open_for(
+        editor.downgrade(),
+        "数值输入",
+        cx,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             app_id: Some("verdant".into()),
@@ -99,12 +102,7 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
                 }
             })
         },
-    ) {
-        editor.update(cx, |ed, cx| {
-            ed.notice(format!("无法打开数值输入：{error}"));
-            cx.notify();
-        });
-    }
+    );
 }
 
 struct ValueEntry {

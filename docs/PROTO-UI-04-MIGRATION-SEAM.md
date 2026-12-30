@@ -32,7 +32,7 @@ Consequently, Wave 2 (`verdant-app/src/ui/`) should build **clean, typed native 
 
 ### 2.2 `proto-ui-gpui-support` (`0.4.0`)
 
-Located at `packages/compiler/support/gpui/`, with Cargo feature:
+Located at `packages/compiler/support/gpui/`. The Cargo feature below was removed upstream when it moved to GPUI 0.3.0, and Verdant no longer sets it:
 - `gpui-blanket-into-element`: must be enabled for GPUI forks (such as Verdant's pinned `cyjin-yl/z3rm@28f0728`) that already provide `impl<T: Element> IntoElement for T`.
 
 Core primitives provided by `proto-ui-gpui-support`:

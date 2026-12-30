@@ -51,8 +51,12 @@ impl Render for AndroidExample {
 fn android_main(app: gpui_android::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("gpui"));
     gpui_android::application(app).run(|cx| {
-        if let Err(error) = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| AndroidExample { tap_count: 0 })) {
-            log::error!("failed to open the window: {error:#}");
-        }
+        let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| AndroidExample { tap_count: 0 }));
+        cx.spawn(async move |_| {
+            if let Err(error) = window.await {
+                log::error!("failed to open the window: {error:#}");
+            }
+        })
+        .detach();
     });
 }

@@ -242,6 +242,7 @@ fn submit_vsqx_options(
     window.update(cx, |harness, window, cx| harness.0.update(cx, |ed, cx| {
         export_score_dialog(ed, verdant_exchange::Format::Vsqx, window, cx);
     })).unwrap();
+    cx.run_until_parked();
     let dialog = cx.update(|cx| cx.windows().into_iter().find_map(|w| w.downcast::<ScoreExportDialog>())).expect("VSQX options window");
     dialog.update(cx, |_, window, _| window.activate_window()).unwrap();
     frames(dialog, cx);

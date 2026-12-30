@@ -96,7 +96,7 @@ fn open_sketch(editor: Entity<Editor>, target: Target, cx: &mut App) {
     let weak = editor.downgrade();
     let font = crate::theme::plugin_ui_font(editor.read(cx).ui_font.clone());
     let bounds = Bounds::centered(None, size(px(800.), px(480.)), cx);
-    let _ = cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default() }, move |window, cx| {
+    crate::windows::open_for(editor.downgrade(), "EQ 绘制", cx, WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default() }, move |window, cx| {
         window.set_window_title("绘制 EQ — Verdant");
         cx.new(|_| Sketch { editor: weak, target, generation, points: [None; 128], stroke: None, last: None, fitted: None, busy: false, th, font, message: String::new() })
     });
@@ -225,7 +225,7 @@ fn open_references(editor: Entity<Editor>, target: Target, cx: &mut App) {
     let th=editor.read(cx).theme; let generation=editor.read(cx).document_generation;let weak=editor.downgrade();let observed=editor.clone();
     let font=crate::theme::plugin_ui_font(editor.read(cx).ui_font.clone());
     let bounds=Bounds::centered(None,size(px(820.),px(650.)),cx);
-    let _=cx.open_window(WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),window_min_size:Some(size(px(640.),px(480.))),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
+    crate::windows::open_for(editor.downgrade(),"参考频谱",cx,WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),window_min_size:Some(size(px(640.),px(480.))),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
         window.set_window_title("参考频谱与匹配 — Verdant");
         cx.new(|cx|{
             cx.observe(&observed,|_,_,cx|cx.notify()).detach();

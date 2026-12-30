@@ -412,7 +412,8 @@ pub fn open(cx: &mut App) {
     }
     let font: gpui::SharedString = crate::theme::system_ui_font(&cx.text_system().all_font_names()).into();
     let bounds = Bounds::centered(None, size(px(760.0), px(700.0)), cx);
-    if let Ok(h) = cx.open_window(
+    crate::windows::open(
+        cx,
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             app_id: Some("verdant".into()),
@@ -425,9 +426,12 @@ pub fn open(cx: &mut App) {
                 rows: cheat_sheet(cfg!(target_os = "macos")),
             })
         },
-    ) {
-        OPEN.with(|o| *o.borrow_mut() = Some(h));
-    }
+        |result, _| {
+            if let Ok(h) = result {
+                OPEN.with(|o| *o.borrow_mut() = Some(h));
+            }
+        },
+    );
 }
 
 impl Render for Shortcuts {

@@ -33,7 +33,7 @@ pub(crate) fn open(editor: Entity<Editor>, cx: &mut App) {
     let th = editor.read(cx).theme; let generation = editor.read(cx).document_generation;
     let weak = editor.downgrade(); let observed = editor.clone();
     let bounds = Bounds::centered(None, size(px(800.), px(600.)), cx);
-    if let Err(error) = cx.open_window(WindowOptions {
+    crate::windows::open_for(editor.downgrade(), "插件实例", cx, WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)), window_min_size: Some(size(px(440.), px(300.))),
         app_id: Some("verdant".into()), ..Default::default()
     }, move |window, cx| {
@@ -45,7 +45,7 @@ pub(crate) fn open(editor: Entity<Editor>, cx: &mut App) {
             cx.observe(&observed, |_, _, cx| cx.notify()).detach();
             Instances { editor: weak, generation, search, th }
         })
-    }) { editor.update(cx, |ed, cx| { ed.notice(format!("无法打开插件实例：{error}")); cx.notify(); }); }
+    });
 }
 struct Instances { editor: WeakEntity<Editor>, generation: u64, search: Entity<TextField>, th: Theme }
 impl Render for Instances {

@@ -2288,7 +2288,7 @@ mod native_tests {
             assert!(host.editor.read(cx).interaction.device_drag().is_none());
         }).unwrap();
         crate::native_test_support::frames(second, cx);
-        second.update(cx, |host, window, cx| {
+        second.update(cx, |_, window, cx| {
             assert!(window.captured_hitbox().is_none());
             up(window, cx);
         }).unwrap();

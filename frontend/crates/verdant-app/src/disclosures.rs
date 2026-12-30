@@ -133,7 +133,8 @@ fn open_window(editor: Option<WeakEntity<Editor>>, cx: &mut App) {
     if cx.try_global::<Locale>().is_none() { i18n::initialize(&crate::files::load_prefs(), cx); }
     let font: gpui::SharedString = crate::theme::system_ui_font(&cx.text_system().all_font_names()).into();
     let bounds = Bounds::centered(None, size(px(680.), px(700.)), cx);
-    if let Ok(h) = cx.open_window(
+    crate::windows::open(
+        cx,
         WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default() },
         |window, cx| {
             window.set_window_title(i18n::current(cx).text(Key::DisclosuresWindowTitle));
@@ -143,9 +144,12 @@ fn open_window(editor: Option<WeakEntity<Editor>>, cx: &mut App) {
                 Disclosures { font, focus, editor, save_error: None }
             })
         },
-    ) {
-        OPEN.with(|o| *o.borrow_mut() = Some(h));
-    }
+        |result, _| {
+            if let Ok(h) = result {
+                OPEN.with(|o| *o.borrow_mut() = Some(h));
+            }
+        },
+    );
 }
 
 impl Disclosures {

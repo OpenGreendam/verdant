@@ -34,7 +34,7 @@ pub(in crate::devices) fn open(editor: Entity<Editor>, target: Target, device: S
     let factory = factory_rows(&device, &favorites);
     let weak = editor.downgrade();
     let bounds = Bounds::centered(None, size(px(900.), px(710.)), cx);
-    if let Err(error) = cx.open_window(WindowOptions {
+    crate::windows::open_for(editor.downgrade(), "预设库", cx, WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)), window_min_size: Some(size(px(640.), px(480.))),
         app_id: Some("verdant".into()), ..Default::default()
     }, move |window, cx| {
@@ -44,7 +44,7 @@ pub(in crate::devices) fn open(editor: Entity<Editor>, target: Target, device: S
             view.reload(cx);
             view
         })
-    }) { editor.update(cx, |ed, cx| { ed.notice(format!("无法打开预设库：{error}")); cx.notify(); }); }
+    });
 }
 
 struct Library {

@@ -34,13 +34,13 @@ pub(super) fn inspect(path: &Path, device: &str, params: &[ParamDesc]) -> Result
 
 pub(super) fn open(library: WeakEntity<Library>, items: Vec<Imported>, th: Theme, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(800.), px(650.)), cx);
-    let _ = cx.open_window(WindowOptions {
+    crate::windows::open(cx, WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)), window_min_size: Some(size(px(460.), px(360.))),
         app_id: Some("verdant".into()), ..Default::default()
     }, move |window, cx| {
         window.set_window_title("预设参数映射 — Verdant");
         cx.new(|_| Preview { library, items, th })
-    });
+    }, |result, _| { if let Err(error) = result { eprintln!("verdant: preset import preview did not open: {error}"); } });
 }
 
 struct Preview { library: WeakEntity<Library>, items: Vec<Imported>, th: Theme }

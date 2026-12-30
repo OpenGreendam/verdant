@@ -1318,13 +1318,15 @@ impl Editor {
                 }
             }
             let bounds = Bounds::centered(None, size(px(440.0), px(560.0)), cx);
-            match cx.open_window(
+            let failed = owner.clone();
+            crate::windows::open(
+                cx,
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     app_id: Some("verdant".into()),
                     ..Default::default()
                 },
-                |window, cx| {
+                move |window, cx| {
                     window.set_window_title("撤销历史 — Verdant");
                     cx.new(|cx| {
                         cx.observe(&owner, |_, _, cx| cx.notify()).detach();
@@ -1336,13 +1338,14 @@ impl Editor {
                         }
                     })
                 },
-            ) {
-                Ok(handle) => HISTORY_WINDOW.with(|open| *open.borrow_mut() = Some(handle)),
-                Err(error) => owner.update(cx, |ed, cx| {
-                    ed.notice(format!("无法打开撤销历史：{error}"));
-                    cx.notify();
-                }),
-            }
+                move |result, cx| match result {
+                    Ok(handle) => HISTORY_WINDOW.with(|open| *open.borrow_mut() = Some(handle)),
+                    Err(error) => failed.update(cx, |ed, cx| {
+                        ed.notice(format!("无法打开撤销历史：{error}"));
+                        cx.notify();
+                    }),
+                },
+            );
         });
     }
 

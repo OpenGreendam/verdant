@@ -159,7 +159,7 @@ impl Editor {
             let editor = cx.entity().downgrade();
             let generation = self.document_generation;
             let bounds = Bounds::centered(None, size(px(720.), px(580.)), cx);
-            if let Err(error) = cx.open_window(WindowOptions {
+            crate::windows::open_for(editor.clone(), "插件浏览器", cx, WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default()
             }, move |window, cx| {
                 window.set_window_title("插入效果浏览器 — Verdant");
@@ -183,7 +183,7 @@ impl Editor {
                     PluginBrowserWindow { editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
                         client, track, slot, search, scanning: false, selected:0, collection:None, message: String::new() }
                 })
-            }) { self.notice(format!("无法打开插件浏览器：{error}")); cx.notify(); }
+            });
         }
     }
 

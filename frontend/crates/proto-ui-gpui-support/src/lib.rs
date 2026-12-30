@@ -19,6 +19,8 @@ mod press;
 pub mod roving;
 mod source;
 pub mod svg;
+pub mod text_control;
+mod text_support;
 mod transition;
 pub mod view_axis;
 pub mod view_epoch;
@@ -27,7 +29,8 @@ pub use action_values::{queue_value, ValueCompletion, ValueOutcome, ValueReceipt
 pub use focus::FocusEvents;
 pub use key::portable_key;
 pub use list_support::{
-    list_append, list_contains, list_copy, list_take, list_unique, list_without,
+    list_append, list_concat, list_contains, list_copy, list_retain, list_take, list_unique,
+    list_without, list_without_all,
 };
 pub use number_format::format_number;
 pub use preferences::{reduced_motion, ColorScheme};
@@ -38,6 +41,7 @@ pub use roving::{
     roving_shared_group, roving_tab_stop, RovingConfig, RovingGroup,
 };
 pub use svg::SvgBuilder;
+pub use text_support::{slice_utf16, trim_text};
 pub use transition::{transition, Timing};
 
 use gpui::{accesskit as ak, *};
@@ -518,6 +522,26 @@ pub fn accessible_has_popup<E: Element>(el: E, popup: Option<ak::HasPopup>) -> i
     Wrap(el, move |n: &mut ak::Node| match popup {
         Some(popup) => n.set_has_popup(popup),
         None => n.clear_has_popup(),
+    })
+}
+/// Marks the element's accessibility autocomplete mode, or clears that fact.
+pub fn accessible_auto_complete<E: Element>(
+    el: E,
+    auto_complete: Option<ak::AutoComplete>,
+) -> impl Element {
+    Wrap(el, move |n: &mut ak::Node| match auto_complete {
+        Some(auto_complete) => n.set_auto_complete(auto_complete),
+        None => n.clear_auto_complete(),
+    })
+}
+/// Marks the element's accessibility node as allowing multiple selection, or clears that fact.
+pub fn accessible_multi_selectable<E: Element>(el: E, multi_selectable: bool) -> impl Element {
+    Wrap(el, move |n: &mut ak::Node| {
+        if multi_selectable {
+            n.set_multiselectable()
+        } else {
+            n.clear_multiselectable()
+        }
     })
 }
 fn flag<E: Element>(el: E, on: bool, set: fn(&mut ak::Node)) -> impl Element {
