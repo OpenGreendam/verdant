@@ -1491,13 +1491,9 @@ impl Render for HistoryPanel {
         )
         .scroll_engine(Engine::Uniform(self.scroll.clone()));
 
-        div()
-            .id("undo-history")
+        crate::ui::adw::pane("undo-history")
             .size_full()
-            .flex()
-            .flex_col()
-            .bg(th.surface)
-            .text_color(th.text)
+            .stack(0.)
             .font_family(font)
             .child(
                 div()

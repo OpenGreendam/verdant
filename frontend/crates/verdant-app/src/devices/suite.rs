@@ -1124,7 +1124,7 @@ fn band_tabs(
     let segments = (0..count).map(|index| {
         let navigate = navigate.clone();
         semantic_click(
-            crate::ui::adw::segment(format!("band-tab-{slot}-{index}"), format!("{}", index + 1), index == selected).aria_label(format!("{prefix} {}", index + 1)).leading(crate::ui::adw::dot(band_color(index)))
+            crate::ui::adw::segment(format!("band-tab-{slot}-{index}"), format!("{}", index + 1), index == selected).aria_label(format!("{prefix} {}", index + 1)).leading(crate::ui::adw::dot("dot", band_color(index)))
             .authority(action_authority(ed, &target()))
             .role(Role::Tab),
             command(ed, target(), SuiteCommand::SelectBand(index), cx),

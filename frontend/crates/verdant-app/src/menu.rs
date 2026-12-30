@@ -971,7 +971,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         .children(menu.items.iter().enumerate().map(|(i, item)| {
             if item.is_separator() {
                 return div().h(rem(item.row_height())).flex_none().mx(px(10.0)).flex().items_center()
-                    .child(div().w_full().h(px(1.0)).bg(th.shade)).into_any_element();
+                    .child(crate::ui::adw::line(("menu-line", i))).into_any_element();
             }
             if item.header {
                 return div().h(rem(item.row_height())).flex_none().px(px(10.0)).when(checks, |d| d.pl(px(34.0)))

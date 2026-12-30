@@ -23,6 +23,7 @@ verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", pa
 adw-button = { package = "generated-gpui-adw-button", path = "../../proto-ui-04/generated/adw-button" }
 adw-caption = { package = "generated-gpui-adw-caption", path = "../../proto-ui-04/generated/adw-caption" }
 adw-dial = { package = "generated-gpui-adw-dial", path = "../../proto-ui-04/generated/adw-dial" }
+adw-dot = { package = "generated-gpui-adw-dot", path = "../../proto-ui-04/generated/adw-dot" }
 adw-row = { package = "generated-gpui-adw-row", path = "../../proto-ui-04/generated/adw-row" }
 adw-scale = { package = "generated-gpui-adw-scale", path = "../../proto-ui-04/generated/adw-scale" }
 adw-surface = { package = "generated-gpui-adw-surface", path = "../../proto-ui-04/generated/adw-surface" }

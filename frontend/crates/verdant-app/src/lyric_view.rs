@@ -116,10 +116,9 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
     }
     Some(div().absolute().left(px(x as f32 - 2.)).top(px((y - (height - h) / 2.) as f32))
         .key_context("LyricEditor").track_focus(&ed.focus_lyric).flex().flex_col().gap(px(3.))
-        .child(div().w(px(width as f32)).h(px(height as f32)).rounded(px(9.)).bg(th.control).border_1()
-            .border_color(if composing { th.warning } else { th.accent }).shadow_md().child(field))
-        .child(div().flex().flex_wrap().items_center().gap(px(4.)).px(px(5.)).py(px(4.)).rounded(px(9.))
-            .bg(th.popover).border_1().border_color(th.shade).shadow_md().children(pills)))
+        .child(crate::ui::adw::entry("lyric-entry", composing).w(px(width as f32)).h(px(height as f32)).child(field))
+        .child(crate::ui::adw::popup("lyric-choices").inset(4., 5., 4., 5.)
+            .child(div().flex().flex_wrap().items_center().gap(px(4.)).children(pills))))
 }
 
 /// Prompt confirmation is one domain intent. Text composition and editing

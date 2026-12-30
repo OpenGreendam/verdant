@@ -53,16 +53,12 @@ fn peak_db_label(peaks: (f32, f32)) -> (String, bool) {
 }
 
 pub fn mixer(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
-    let th = ed.theme;
-    div()
-        .id("mixer")
+    // Below the strips, which are cards and would not show on the white of a view.
+    crate::ui::adw::pane("mixer")
         .size_full()
-        .flex()
-        // Below the strips, which are cards and would not show on the white of a view.
-        .bg(th.surface)
-        .rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
-        .p(px(8.0))
-        .gap(px(8.0))
+        .corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
+        .inset(8., 8., 8., 8.)
+        .line(8.)
         .child(div().flex_1().min_w_0().h_full().child(MixerTracks { editor:entity.clone() }))
         .child(master_strip(ed, entity, cx))
 }
@@ -452,7 +448,7 @@ fn strip(
                 .flex_none()
                 .items_center()
                 .gap(px(5.0))
-                .child(div().size(px(10.0)).flex_none().rounded(px(5.0)).bg(color))
+                .child(crate::ui::adw::dot("strip-dot", color))
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(header.name.clone()))
                 .child(
                     crate::ui::adw::badge("peak", clipped).font_features(crate::theme::tabular_figures())

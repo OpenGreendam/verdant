@@ -351,10 +351,10 @@ impl Render for NativePluginWindow {
                 .flat().compact().authority(crate::ui::UiAuthority::for_editor(ed)),
                 toolbar_command(editor_entity.downgrade(), native_entity.downgrade(), action));
             let key_editor = editor_entity.clone();
-            let root = div().id("builtin-native-editor").role(Role::Group)
+            let root = crate::ui::adw::pane("builtin-native-editor").role(Role::Group)
                 .aria_label(format!("{name} 原生编辑器")).size_full().relative()
-                .bg(th.surface).rounded(px(crate::window_chrome::CORNER_RADIUS)).text_color(th.text).font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
-                .flex().flex_col().track_focus(&focus)
+                .corners(gpui::Corners::all(px(crate::window_chrome::CORNER_RADIUS))).font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
+                .stack(0.).track_focus(&focus)
                 .on_key_up(move |event: &gpui::KeyUpEvent, window, cx| {
                     if instrument_window { crate::ui::performance_key::route_key(&keyboard_up,&event.keystroke.key,false,window,cx); }
                 })
@@ -383,8 +383,12 @@ impl Render for NativePluginWindow {
                 })
                 // AdwHeaderBar: start buttons, a centered two-line title, end
                 // buttons and a round close button.
-                .child(div().flex_none().h(px(crate::windows::HEADER)).px(px(9.)).flex().items_center().gap(px(6.))
-                    .rounded_t(px(crate::window_chrome::CORNER_RADIUS)).bg(th.headerbar).border_b_1().border_color(th.shade)
+                .child(crate::ui::adw::header("native-header", false).w_full().h(px(crate::windows::HEADER)).inset(0., 9., 0., 9.).line(6.)
+                    .corners(gpui::Corners {
+                        top_left: px(crate::window_chrome::CORNER_RADIUS),
+                        top_right: px(crate::window_chrome::CORNER_RADIUS),
+                        ..Default::default()
+                    })
                     .when(is_insert, |header| header
                         .child(button("native-bypass", if bypassed { "启用" } else { "旁通" }, ToolbarAction::Bypass { slot, expected_key, busy }).selected(bypassed)))
                     .child(self.frame.drag_handle(div()).h_full().flex_1().min_w_0().flex().flex_col().items_center().justify_center()

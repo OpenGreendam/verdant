@@ -31,6 +31,7 @@ ALL_CONTROLS=(
   "adw-button:AdwButton"
   "adw-caption:AdwCaption"
   "adw-dial:AdwDial"
+  "adw-dot:AdwDot"
   "adw-row:AdwRow"
   "adw-scale:AdwScale"
   "adw-surface:AdwSurface"

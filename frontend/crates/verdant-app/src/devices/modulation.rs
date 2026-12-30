@@ -70,13 +70,11 @@ fn source_chip(ed:&Editor,editor:&Entity<Editor>,target:&Target,source:usize,lab
 }
 pub(super) fn docked_sources(ed: &Editor, editor:&Entity<Editor>, target: &Target) -> gpui::AnyElement {
     if !workflow::read_workspace(ed, target).matrix_open { return div().into_any_element(); }
-    let th = ed.theme;
-    crate::ui::scroll::viewport("native-modulation-sources", "调制来源", crate::ui::scroll::ScrollAxis::Horizontal).role(Role::Group).aria_label("拖动调制来源到参数")
-        .w_full().min_w_0().h(px(42.)).flex_none()
-        .bg(th.headerbar).border_b_1().border_color(th.shade)
+    let sources = crate::ui::scroll::viewport("native-modulation-sources", "调制来源", crate::ui::scroll::ScrollAxis::Horizontal).role(Role::Group).aria_label("拖动调制来源到参数")
+        .size_full().min_w_0()
         .child(div().h_full().flex().items_center().gap(px(6.)).px(px(16.)).children(
-            dsp::MOD_SOURCE_LABELS.iter().enumerate().skip(1).map(|(source,label)|source_chip(ed,editor,target,source,label,true))))
-        .into_any_element()
+            dsp::MOD_SOURCE_LABELS.iter().enumerate().skip(1).map(|(source,label)|source_chip(ed,editor,target,source,label,true))));
+    crate::ui::adw::header("modulation-sources-bar", false).w_full().min_w_0().h(px(42.)).child(sources).into_any_element()
 }
 
 fn available_targets<'a>(effect: &str, params: &'a [ParamDesc]) -> Vec<(usize, &'a ParamDesc)> {

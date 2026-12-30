@@ -21,7 +21,7 @@ use crate::menu::MenuItem;
 use crate::disclosures::i18n::{self, Surface};
 use crate::editor::{Bottom, Editor, LaneTool, Tool, WorkerStatus};
 use crate::phoneme_lane::{PHONEME_LANE_H, timeline_phoneme_lane};
-use crate::theme::{Theme, mix};
+use crate::theme::Theme;
 use crate::ui::adw::{Button, Variant};
 use crate::ui::Activation;
 use crate::ui::scroll;
@@ -211,9 +211,8 @@ pub fn numeric_field(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString
 /// The 46 px top bar every pane shares, so pane dividers line up.
 pub(crate) const PANE_HEADER_H: f32 = 46.0;
 
-pub(crate) fn pane_header(th: Theme) -> Div {
-    div().h(px(PANE_HEADER_H)).flex_none().w_full().min_w_0().px(px(8.0)).flex().items_center().gap(px(6.0))
-        .bg(th.surface).border_b_1().border_color(th.shade)
+pub(crate) fn pane_header(id: &'static str) -> crate::ui::adw::Surface {
+    crate::ui::adw::bar(id, false).h(px(PANE_HEADER_H)).w_full().min_w_0().inset(0., 8., 0., 8.).line(6.)
 }
 
 /// libadwaita preferences group (AdwPreferencesGroup): a heading over a
@@ -355,23 +354,15 @@ impl Editor {
             .on_click(cx.listener(|ed, _, _, cx| ed.open_right_dock(RightDockTab::RenderInserts, cx)));
         let corners = crate::window_chrome::corner_radii(chrome);
 
-        div()
+        let leading = if chrome.leading_inset() > 0.0 { chrome.leading_inset() } else { 6.0 };
+        crate::ui::adw::header("header-bar", false)
             .w_full()
             .min_w_0()
             .overflow_hidden()
-            .rounded_tl(corners.top_left)
-            .rounded_tr(corners.top_right)
+            .corners(gpui::Corners { top_left: corners.top_left, top_right: corners.top_right, ..Default::default() })
             .h(px(bar_h))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .px(px(6.0))
-            .when(chrome.leading_inset() > 0.0, |bar| bar.pl(px(chrome.leading_inset())))
-            .when(captions.is_some(), |bar| bar.pr_0())
-            .bg(th.headerbar)
-            .border_b_1()
-            .border_color(th.shade)
+            .line(6.)
+            .inset(0., if captions.is_some() { 0. } else { 6. }, 0., leading as f32)
             // Start: views, history, title.
             .when(!phone, |bar| bar.child(self.view_switcher(false, cx)))
             .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", None, cx))
@@ -407,7 +398,7 @@ impl Editor {
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", Some(self.scheduler.active().is_some()), cx)
                 .relative()
                 .when(errors > 0 && !medium_up, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
-                    div().absolute().top(px(4.0)).right(px(4.0)).size(px(7.0)).rounded(px(3.5)).bg(th.error)))))
+                    crate::ui::adw::dot("render-errors", th.error).mark().absolute().top(px(4.0)).right(px(4.0))))))
             .child(crate::ui::adw::icon_button("primary-menu", "menu", "主菜单").compact()
                 .on_click(cx.listener(move |ed, ev: &Activation, w, cx| {
                     ed.main_menu(ev.position(), w, cx)
@@ -459,7 +450,7 @@ impl Editor {
                 .on_click(cx.listener(move |ed, _, w, cx| ed.show_bottom(view, w, cx)))
         }).collect::<Vec<_>>();
         let place = if bar {
-            div().w_full().flex_none().px(px(6.0)).py(px(4.0)).flex().gap(px(4.0)).bg(th.headerbar).border_t_1().border_color(th.shade).children(tabs)
+            div().child(crate::ui::adw::header("view-bar", true).w_full().inset(4., 6., 4., 6.).line(4.).children(tabs)).w_full().flex_none()
         } else {
             div().flex_none().child(crate::ui::adw::linked("views").children(tabs))
         };
@@ -483,7 +474,7 @@ impl Editor {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .child(div().size(px(10.0)).rounded(px(2.5)).bg(th.track(track.color.as_deref())))
+                    .child(crate::ui::adw::dot("inspector-track", th.track(track.color.as_deref())))
                     .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(track.name.clone()))
                     .child(
                         crate::ui::adw::button("insp-rename-track", "重命名")
@@ -540,7 +531,7 @@ impl Editor {
                         .child(div().relative()
                             .child(svg().path(icon(tab.icon())).size(px(16.0)).text_color(color))
                             .when(tab == RightDockTab::RenderInserts && errors > 0, |d| d.child(
-                                div().absolute().top(px(-2.0)).right(px(-6.0)).size(px(6.0)).rounded_full().bg(th.error))))
+                                crate::ui::adw::dot("dock-errors", th.error).mark().absolute().top(px(-2.0)).right(px(-6.0)))))
                         .child(div().text_xs().text_color(color).child(tab.label())))
                     .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))
             }));
@@ -568,12 +559,10 @@ impl Editor {
                     .flex_1().min_h_0().child(div().pb(px(18.0)).child(content)))
         });
 
-        div()
-            .id("right-property-dock")
-            .rounded_br(crate::window_chrome::corner_radii(self.window_chrome).bottom_right)
+        crate::ui::adw::pane("right-property-dock")
+            .corners(crate::window_chrome::pane_corners(self.window_chrome, false))
             .size_full()
-            .flex()
-            .bg(th.surface)
+            .fill()
             .when(self.layout.right_panels != 0, |d| d.child(viewport.children(columns)))
             .child(rail)
             .into_any_element()
@@ -976,23 +965,18 @@ impl Editor {
     }
 
     fn editor_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = self.theme;
         let ppq = self.project().ppq.max(1);
         let grid = crate::ui_controls::format_musical_ticks(self.session.snap.grid_ticks, ppq, true);
 
-        scroll::viewport("editor-header-scroll", "钢琴卷帘工具栏", "horizontal")
-            .h(px(40.0))
+        let tools = scroll::viewport("editor-header-scroll", "钢琴卷帘工具栏", "horizontal")
+            .h_full()
             .w_full()
             .min_w_0()
-            .flex_none()
             .flex()
             .items_center()
             .whitespace_nowrap()
             .gap(px(5.0))
             .px(px(8.0))
-            .bg(th.surface)
-            .border_b_1()
-            .border_color(th.shade)
             // Tools: an icon toggle group (labels are the tooltips / names).
             .child(crate::ui::adw::linked("tool-group").role(Role::RadioGroup).aria_label("编辑工具")
                 .children([
@@ -1026,7 +1010,8 @@ impl Editor {
                 .on_click(cx.listener(|ed, event: &Activation, window, cx| {
                     let items = ed.roll_view_items();
                     ed.show_menu(event.position(), items, window, cx);
-                })))
+                })));
+        crate::ui::adw::bar("editor-header", false).h(px(40.0)).w_full().min_w_0().child(tools)
     }
 
     fn lane_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1034,18 +1019,14 @@ impl Editor {
         let route = self.route();
         let caps = self.scheduler.capabilities.as_ref();
         let mut tabs = scroll::viewport("lane-tabs-scroll", "参数泳道标签", "horizontal")
-            .h(px(40.0))
+            .h_full()
             .w_full()
             .min_w_0()
-            .flex_none()
             .flex()
             .items_center()
             .whitespace_nowrap()
             .gap(px(4.0))
-            .px(px(8.0))
-            .bg(th.surface)
-            .border_t_1()
-            .border_color(th.shade);
+            .px(px(8.0));
         // Parameter lanes: one toggle group (AdwToggleGroup).
         let mut group = crate::ui::adw::linked("lane-group").role(Role::TabList).aria_label("参数泳道");
         for (index,(param, has_data)) in params::ALL.into_iter().zip(self.active_param_data()).enumerate() {
@@ -1067,7 +1048,7 @@ impl Editor {
                 .on_click(cx.listener(move|ed,_,window,cx|select_parameter_lane(ed,param,window,cx))));
         }
         tabs = tabs.child(group);
-        tabs.child(div().flex_1())
+        let tabs = tabs.child(div().flex_1())
             .when(self.param == Param::Pit, |d| {
                 d.child(generated_select_button(self, SelectId::PitchRangeCents, Arg::None, "pitch-range-select", cx).compact().flat().w(px(104.0)))
             })
@@ -1094,7 +1075,8 @@ impl Editor {
                         MenuItem::disabled(support_text(params::support(ed.param, ed.route(), ed.scheduler.capabilities.as_ref()))),
                     ];
                     ed.show_menu(event.position(), items, window, cx);
-                })))
+                })));
+        crate::ui::adw::bar("lane-tabs", true).h(px(40.0)).w_full().min_w_0().child(tabs)
     }
 
     pub fn show_bottom(&mut self, bottom: Bottom, window: &mut Window, cx: &mut Context<Self>) {
@@ -1136,7 +1118,6 @@ impl Editor {
     }
 
     fn arrangement_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let th = self.theme;
         let entity = cx.entity();
         let locale = i18n::current(cx);
         let arrangement_semantics = Surface::Arrangement.semantics(locale);
@@ -1191,7 +1172,7 @@ impl Editor {
             .size_full()
             // Pane header (AdwToolbarView top bar): its bottom line meets the
             // inspector's and the dock's.
-            .child(pane_header(th)
+            .child(pane_header("arrange-header")
                 .children(crate::editor::integrations::audio_edit_ui::tools(self, cx))
                 .child(command_icon(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
                 .child(crate::ui::adw::button("add-track", "轨道").icon("plus").compact().flat().drops().aria_label("添加轨道")
@@ -1207,7 +1188,7 @@ impl Editor {
                     .h(px(RULER_H))
                     .flex_none()
                     .flex()
-                    .child(div().w(px(crate::arrange::HEADER_W)).bg(th.surface).border_b_1().border_r_1().border_color(th.shade))
+                    .child(crate::ui::adw::corner("arrange-corner", false).w(px(crate::arrange::HEADER_W)))
                     .child(
                         div()
                             .flex_1()
@@ -1246,8 +1227,8 @@ impl Editor {
             .child(
                 div()
                     .flex()
-                    .child(div().w(px(crate::arrange::HEADER_W)).h(px(16.0)).bg(th.surface).border_t_1().border_color(th.shade))
-                    .child(div().flex_1().min_w_0().child(horizontal_timeline_bar(entity.clone(), true, th, cx))),
+                    .child(crate::ui::adw::bar("arrange-foot", true).w(px(crate::arrange::HEADER_W)).h(px(16.0)))
+                    .child(div().flex_1().min_w_0().child(horizontal_timeline_bar(entity.clone(), true, cx))),
             )
             .into_any_element()
     }
@@ -1282,19 +1263,9 @@ impl Editor {
                                 .border_b_1()
                                 .border_color(th.shade)
                                 .child(
-                                    div()
+                                    crate::ui::adw::lane("tempo-head", false).centre()
                                         .w(px(KEYS_W))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(th.surface)
-                                        .border_r_1()
-                                        .border_color(th.shade)
-                                        .text_xs()
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(th.accent)
-                                        .child("BPM"),
+                                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(th.accent).child("BPM")),
                                 )
                                 .child(
                                     div()
@@ -1318,7 +1289,7 @@ impl Editor {
                                     .flex_none()
                                     .flex()
                                     .flex_col()
-                                    .child(div().h(px(RULER_H)).bg(th.surface).border_b_1().border_r_1().border_color(th.shade))
+                                    .child(crate::ui::adw::corner("roll-corner", false).h(px(RULER_H)))
                                     .child(div().flex_1().child(crate::roll::keyboard(entity.clone()))),
                             )
                             .child(
@@ -1368,18 +1339,9 @@ impl Editor {
                                 .border_t_1()
                                 .border_color(th.shade)
                                 .child(
-                                    div()
+                                    crate::ui::adw::lane("phoneme-head", false).centre()
                                         .w(px(KEYS_W))
-                                        .flex_none()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .bg(th.surface)
-                                        .border_r_1()
-                                        .border_color(th.shade)
-                                        .text_xs()
-                                        .text_color(th.text_secondary)
-                                        .child("音素"),
+                                        .child(div().text_color(th.text_secondary).child("音素")),
                                 )
                                 .child(
                                     div()
@@ -1397,11 +1359,11 @@ impl Editor {
                         div()
                             .flex_none()
                             .flex()
-                            .child(div().w(px(KEYS_W)).h(px(16.0)).bg(th.surface).border_t_1().border_r_1().border_color(th.shade))
-                            .child(div().flex_1().min_w_0().child(horizontal_timeline_bar(entity.clone(), false, th, cx))),
+                            .child(crate::ui::adw::corner("roll-foot", true).w(px(KEYS_W)).h(px(16.0)))
+                            .child(div().flex_1().min_w_0().child(horizontal_timeline_bar(entity.clone(), false, cx))),
                     )
                     // Resizable Splitter between Roll and Parameter Lanes
-                    .child(splitter_bar(entity.clone(), SplitterKind::LaneHeight, th))
+                    .child(splitter_bar(entity.clone(), SplitterKind::LaneHeight))
                     .child(self.lane_tabs(cx))
                     .child(scroll::viewport("parameter-lanes-scroll", "参数泳道", "vertical")
                         .reveal_item(self.integrations.active_panel, format!("{}:{}:{:?}:{:?}",
@@ -1428,20 +1390,12 @@ impl Editor {
                             .border_t_1()
                             .border_color(th.shade)
                             .child(
-                                div()
+                                crate::ui::adw::lane(("lane-head", slot), active_slot)
                                     .w(px(KEYS_W))
-                                    .flex_none()
-                                    .p(px(4.0))
-                                    .flex()
-                                    .flex_col()
-                                    .items_center()
-                                    .justify_between()
-                                    .bg(if active_slot { mix(th.surface, th.accent, 0.16) } else { th.surface })
+                                    .inset(4., 4., 4., 4.)
+                                    .spread()
                                     // The last lane's label sits in the window's bottom-left corner.
-                                    .when(slot + 1 == slot_count, |d| d.rounded_bl(crate::window_chrome::corner_radii(self.window_chrome).bottom_left))
-                                    .border_r_1()
-                                    .border_color(th.shade)
-                                    .text_xs()
+                                    .when(slot + 1 == slot_count, |d| d.corners(crate::window_chrome::pane_corners(self.window_chrome, true)))
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(param.short()))
                                     .when(slot_count > 1, |d| d.child(crate::ui::adw::icon_button(("remove-lane", slot), "x", format!("移除 {} 泳道", param.short())).mini()
                                         .on_click(cx.listener(move |ed, _, _, cx| ed.remove_lane(slot, cx)))))
@@ -1503,7 +1457,7 @@ impl Editor {
                     .child(cached_view(&self.chrome.arrangement, StyleRefinement::default().size_full(), a11y)),
             )
             .when(fixed_arrangement, |d| d
-                .child(splitter_bar(entity.clone(), SplitterKind::ArrangeHeight, th))
+                .child(splitter_bar(entity.clone(), SplitterKind::ArrangeHeight))
                 .child(div().flex_1().min_w_0().min_h_0().child(cached_view(&self.static_view, StyleRefinement::default().size_full(), a11y))));
         div()
             .relative()
@@ -1512,14 +1466,7 @@ impl Editor {
             .flex_col()
             .child(cached_view(&self.chrome.control_bar, StyleRefinement::default().w_full().h(px(crate::ui_controls::bar_height(self.touch_ui))).flex_none(), a11y))
             .children(self.recovered.as_ref().map(|text| {
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .px(px(12.0))
-                    .py(px(5.0))
-                    .bg(th.control)
-                    .text_sm()
+                crate::ui::adw::banner("recovery")
                     .child(div().flex_1().child(text.clone()))
                     .child(crate::ui::adw::button("dismiss-recovery", "知道了").on_click(cx.listener(|ed, _, _, cx| {
                         ed.recovered = None;
@@ -1554,7 +1501,7 @@ impl Editor {
                     .when(docked && has_track && self.layout.show_right_dock, |d| {
                         let (columns, widest) = self.layout.dock_columns(window.viewport_size().width.as_f32());
                         let width = crate::ui_controls::PANEL_RAIL_WIDTH + columns as f32 * self.layout.right_dock_width.min(widest);
-                        d.when(columns > 0, |d| d.child(splitter_bar(entity, SplitterKind::RightDockWidth, th)))
+                        d.when(columns > 0, |d| d.child(splitter_bar(entity, SplitterKind::RightDockWidth)))
                             .child(div().w(px(width)).h_full().flex_none()
                                 .child(cached_view(&self.chrome.property_dock, StyleRefinement::default().size_full(), a11y)))
                     })

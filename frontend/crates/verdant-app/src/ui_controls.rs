@@ -17,7 +17,6 @@ use crate::commands::{
 };
 use crate::editor::Editor;
 use crate::menu::MenuItem;
-use crate::theme::Theme;
 use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
 use crate::ui::Activation;
@@ -641,18 +640,17 @@ pub enum SplitterKind {
 }
 
 #[derive(IntoElement)]
-struct Splitter { editor: Entity<Editor>, kind: SplitterKind, theme: Theme }
+struct Splitter { editor: Entity<Editor>, kind: SplitterKind }
 
 /// Layout policy (size constraints/persistence) remains in the host; input,
 /// focus, accessibility and rollback use the same authored scalar as the mixer.
-pub fn splitter_bar(editor: Entity<Editor>, kind: SplitterKind, th: Theme) -> impl IntoElement {
-    Splitter { editor, kind, theme: th }
+pub fn splitter_bar(editor: Entity<Editor>, kind: SplitterKind) -> impl IntoElement {
+    Splitter { editor, kind }
 }
 impl gpui::RenderOnce for Splitter {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
         let kind = self.kind;
-        let th = self.theme;
         let ed = self.editor.read(cx);
         let defaults = LayoutPrefs::default();
         let (columns, widest) = ed.layout.dock_columns(window.viewport_size().width.as_f32());
@@ -696,8 +694,8 @@ impl gpui::RenderOnce for Splitter {
                     cx.notify();
                 }
             });
-        div().id(id).key_context("WorkspaceSplitter").flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
-            .when(!vertical, |d| d.h(px(5.0)).w_full()).bg(th.surface).child(control)
+        crate::ui::adw::pane(id).key_context("WorkspaceSplitter").when(vertical, |d| d.w(px(5.0)).h_full())
+            .when(!vertical, |d| d.h(px(5.0)).w_full()).child(control)
     }
 }
 
@@ -708,10 +706,9 @@ mod splitter_precision_tests {
 
     struct Harness { editor: Entity<Editor>, kind: SplitterKind, _changed: Subscription }
     impl Render for Harness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let theme = self.editor.read(cx).theme;
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().size_full().child(div().w(px(200.0)).h(px(100.0))
-                .child(splitter_bar(self.editor.clone(), self.kind, theme)))
+                .child(splitter_bar(self.editor.clone(), self.kind)))
         }
     }
     fn value(layout: LayoutPrefs, kind: SplitterKind) -> f32 {
@@ -858,21 +855,14 @@ impl gpui::RenderOnce for TimelineScrollbar {
 }
 
 /// Horizontal timeline scrollbar + zoom buttons for Arrangement or Piano Roll.
-pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: Theme, cx: &mut Context<Editor>) -> impl IntoElement {
+pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, cx: &mut Context<Editor>) -> impl IntoElement {
     let _space = if is_arrange { crate::clock::Space::Arrange } else { crate::clock::Space::Editor };
     let _e_zoom_out = editor.clone();
     let _e_zoom_in = editor.clone();
     let id_prefix = if is_arrange { "arrange-scroll" } else { "roll-scroll" };
-    div()
-        .id(id_prefix)
+    crate::ui::adw::bar(id_prefix, true)
         .h(px(16.0))
         .w_full()
-        .flex_none()
-        .flex()
-        .items_center()
-        .bg(th.surface)
-        .border_t_1()
-        .border_color(th.shade)
         // The roll bar is outside the canvas's PianoRoll focus context.
         // Admit the workspace Escape route without claiming note-navigation
         // keys that belong to the authored scrollbar.

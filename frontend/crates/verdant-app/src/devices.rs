@@ -650,7 +650,7 @@ fn eq_band_tab(ed: &Editor, target: Target, index: usize, band: dsp::Band, selec
     semantic_click(crate::ui::adw::button(SharedString::from(format!("eq-band-{}-{index}", target.slot)), format!("{}", index + 1))
         .flat().compact().selected(selected).role(Role::Tab)
         .authority(suite::action_authority(ed, &target)).aria_label(format!("频段 {}：{}", index + 1, band.kind.label()))
-        .leading(crate::ui::adw::dot(if band.on { color } else { with_alpha(color, 0.3) })), command)
+        .leading(crate::ui::adw::dot("dot", if band.on { color } else { with_alpha(color, 0.3) })), command)
         .navigation(index, dsp::EQ_BANDS, move |index, window, cx| { if let Some(command) = navigate.get(index) { command(None, window, cx); } })
 }
 
@@ -1320,7 +1320,7 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
             .role(Role::Switch).selected(on).child(crate::ui::adw::switch(on)),
             chain_command(ed, track.clone(), ChainAction::Bypass { slot, expected_key }, cx)))
         .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
-        .when(keyed, |d| d.child(div().px(gpui::rems(8.0/16.)).h(gpui::rems(22.0/16.)).flex().items_center().rounded(gpui::rems(11.0/16.)).bg(with_alpha(th.accent, 0.18)).text_xs().text_color(th.accent).child("侧链")))
+        .when(keyed, |d| d.child(crate::ui::adw::pill("keyed").child("侧链")))
         .child(semantic_click(crate::ui::adw::icon_button(SharedString::from(format!("device-menu-{slot}")), "menu", "效果器菜单").compact().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))),
             chain_command(ed, track.clone(), ChainAction::Menu { slot, expected_key }, cx)));
     let body = match params {
@@ -1395,7 +1395,7 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     let th = ed.theme;
     let track = ed.session.track.clone();
     let Some(name) = ed.project().track(&track).map(|t| t.name.clone()) else {
-        return div().size_full().bg(th.view).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left).into_any_element();
+        return crate::ui::adw::pane("device-view-empty").size_full().corners(crate::window_chrome::pane_corners(ed.window_chrome, true)).into_any_element();
     };
     let count = ed.insert_specs(&track).len();
     for slot in 0..count { ed.fetch_track_insert_params(&track, slot, cx); }
@@ -1412,9 +1412,9 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     let ed = &*ed;
     let cards: Vec<gpui::AnyElement> = instrument.into_iter().chain(params.into_iter().enumerate().map(|(slot, p)| device_card(ed, editor, &track, slot, p, cx))).collect();
     let empty = cards.is_empty();
-    div().id("device-view").role(Role::Group).aria_label(format!("{name} 的效果器链"))
+    crate::ui::adw::pane("device-view").role(Role::Group).aria_label(format!("{name} 的效果器链"))
         .track_focus(&ed.focus_devices)
-        .size_full().flex().flex_col().bg(th.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
+        .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
         .child(div().h(gpui::rems(40.0/16.)).flex_none().px(gpui::rems(16.0/16.)).flex().items_center().gap(gpui::rems(8.0/16.))
             .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(name))

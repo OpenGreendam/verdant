@@ -355,7 +355,7 @@ fn region_controls(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usiz
         .selected(active);
     let toggle_editor = editor.clone();
     let delete_editor = editor.clone();
-    gpui::div().h(px(34.0)).px(px(8.0)).flex_none().flex().items_center().gap(px(4.0)).bg(th.surface).border_b_1().border_color(th.shade)
+    crate::ui::adw::bar("lane-region", false).h(px(34.0)).w_full().inset(0., 8., 0., 8.).line(4.)
         .child(gpui::div().text_xs().text_color(th.text_secondary).child("所选音符区域："))
         .child(button("enable", if enabled { "已启用" } else { "已旁路" }, enabled).on_click(move |_, window, cx| {
             toggle_editor.update(cx, |ed, cx| {

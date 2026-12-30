@@ -25,6 +25,11 @@
       "name": "AdwDial",
       "generated": "proto-ui-04/generated/adw-dial/Component.rs"
     },
+    "adw-dot": {
+      "source": "proto-ui-04/src/adw-dot.proto.ts",
+      "name": "AdwDot",
+      "generated": "proto-ui-04/generated/adw-dot/Component.rs"
+    },
     "adw-row": {
       "source": "proto-ui-04/src/adw-row.proto.ts",
       "name": "AdwRow",

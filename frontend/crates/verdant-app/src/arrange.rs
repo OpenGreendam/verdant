@@ -259,7 +259,7 @@ fn native_track_headers(
                 .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").tooltip("切换轨道颜色")
                     // The target is larger than the dot and overlaps the gaps beside it.
                     .mx(px(-4.0)).child(div().size(px(18.0)).flex().items_center().justify_center()
-                        .child(div().size(px(10.0)).rounded_full().bg(th.track(track.color.as_deref()))))
+                        .child(crate::ui::adw::dot("dot", th.track(track.color.as_deref()))))
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(track.name.clone()))
                 .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), Some(auto_expanded), cx).mini().aria_label("展开/收起自动化曲线"))

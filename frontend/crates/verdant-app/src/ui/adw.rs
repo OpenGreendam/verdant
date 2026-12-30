@@ -8,7 +8,7 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, BoxShadow, Div, ElementId, Entity, FontWeight, InteractiveElement,
+    AnyElement, App, BoxShadow, Corners, Div, ElementId, Entity, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, RenderOnce, Role, SharedString, 
     StatefulInteractiveElement, StyleRefinement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, svg,
@@ -198,7 +198,17 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-check" => s.bg(fill(0.15)),
         "bg-key-white" => s.bg(th.key_white),
         "bg-key-black" => s.bg(th.key_black),
-        "edge-key" => s.border_1().border_color(th.shade),
+        "edge-key" | "edge-all" => s.border_1().border_color(th.shade),
+        "edge-top" => s.border_t_1().border_color(th.shade),
+        "edge-bottom" => s.border_b_1().border_color(th.shade),
+        "edge-right" => s.border_r_1().border_color(th.shade),
+        "edge-accent" => s.border_1().border_color(th.accent),
+        "edge-warning" => s.border_1().border_color(th.warning),
+        "bg-header" => s.bg(th.headerbar),
+        "bg-plot" => s.bg(th.lcd),
+        "bg-accent-soft" => s.bg(with_alpha(th.accent, 0.18)),
+        "px-pill" => s.px(px(8.)),
+        "h-line" => s.h(px(1.)),
         "rounded-key" => s.rounded(px(4.)),
         "shadow-window" => s.shadow(window_shadow(th, 0.22)),
         "shadow-window-front" => s.shadow(window_shadow(th, 0.36)),
@@ -250,6 +260,10 @@ enum Layout {
     Centre,
     Line(f32),
     Stack(f32),
+    /// From the top to the bottom, with the room between them.
+    Spread,
+    /// Side by side, each as tall as the place.
+    Fill,
 }
 
 /// An area that holds other content. Styles place it; its look comes from the prototype.
@@ -261,6 +275,7 @@ pub(crate) struct Surface {
     layout: Layout,
     /// Room at the top, right, bottom and left of the content.
     inset: [f32; 4],
+    corners: Corners<Pixels>,
     focused: bool,
     current: bool,
     invalid: bool,
@@ -313,6 +328,17 @@ impl Surface {
 
     pub(crate) fn stack(self, gap: f32) -> Self { Self { layout: Layout::Stack(gap), ..self } }
 
+    pub(crate) fn current(self, current: bool) -> Self { Self { current, ..self } }
+
+    pub(crate) fn centre(self) -> Self { Self { layout: Layout::Centre, ..self } }
+
+    pub(crate) fn spread(self) -> Self { Self { layout: Layout::Spread, ..self } }
+
+    pub(crate) fn fill(self) -> Self { Self { layout: Layout::Fill, ..self } }
+
+    /// The corners it shares with the main window, which GPUI does not clip.
+    pub(crate) fn corners(self, corners: Corners<Pixels>) -> Self { Self { corners, ..self } }
+
     /// A number among others in a table, whose rows already set it apart.
     pub(crate) fn plain(self, plain: bool) -> Self {
         Self { variant: if plain { "spin-plain" } else { self.variant }, ..self }
@@ -354,6 +380,7 @@ pub(crate) fn piano_key(black: bool, pressed: bool) -> Surface {
 struct SurfaceState {
     control: Entity<adw_surface::AdwSurface>,
     layout: Rc<Cell<(Layout, [f32; 4])>>,
+    corners: Rc<Cell<Corners<Pixels>>>,
     children: Rc<RefCell<Vec<AnyElement>>>,
 }
 
@@ -369,6 +396,7 @@ impl Surface {
             place: div().id(id.clone()).flex().flex_none(),
             id, variant, layout,
             inset: [0.; 4],
+            corners: Corners::default(),
             focused: false,
             current: false,
             invalid: false,
@@ -411,10 +439,19 @@ impl RenderOnce for Surface {
             let content_of = children.clone();
             let layout = Rc::new(Cell::new((self.layout, self.inset)));
             let arrange = layout.clone();
+            let corners = Rc::new(Cell::new(self.corners));
+            let shape = corners.clone();
             let control = AdwSurface::new(props.clone(), resolve)
-                .with_style_projection(|_, style| {
+                .with_style_projection(move |_, style| {
                     style.flex_grow = Some(1.);
                     style.min_size.width = Some(px(0.).into());
+                    let corners = shape.get();
+                    if corners != Corners::default() {
+                        style.corner_radii.top_left = Some(corners.top_left.into());
+                        style.corner_radii.top_right = Some(corners.top_right.into());
+                        style.corner_radii.bottom_left = Some(corners.bottom_left.into());
+                        style.corner_radii.bottom_right = Some(corners.bottom_right.into());
+                    }
                 })
                 .with_content(move |_, _| {
                     let (layout, [top, right, bottom, left]) = arrange.get();
@@ -424,16 +461,19 @@ impl RenderOnce for Surface {
                         Layout::Centre => content.flex().items_center().justify_center(),
                         Layout::Line(gap) => content.flex().items_center().gap(px(gap)),
                         Layout::Stack(gap) => content.flex().flex_col().gap(px(gap)),
+                        Layout::Spread => content.flex().flex_col().items_center().justify_between(),
+                        Layout::Fill => content.flex(),
                     }
                     .children(content_of.take())
                     .into_any_element()
                 });
             let control = cx.new(|_| control);
-            SurfaceState { control, layout, children }
+            SurfaceState { control, layout, corners, children }
         });
         let (control, children) = {
             let state = state.read(cx);
             state.layout.set((self.layout, self.inset));
+            state.corners.set(self.corners);
             (state.control.clone(), state.children.clone())
         };
         control.update(cx, |control, cx| control.set_props(props, cx));
@@ -1045,10 +1085,88 @@ pub(crate) fn linked(id: impl Into<ElementId>) -> Surface {
     Surface { layout: Layout::Line(2.), ..Surface::new(id, "linked") }
 }
 
-/// The colour that stands for a band or a source.
-pub(crate) fn dot(color: gpui::Rgba) -> Div {
-    div().flex_none().size(px(9.)).rounded_full().bg(color)
+/// The colour that stands for a track, a band or a source.
+pub(crate) fn dot(id: impl Into<ElementId>, color: gpui::Rgba) -> Dot {
+    Dot { place: div().flex_none(), id: id.into(), color, size: 10. }
 }
+
+#[derive(IntoElement)]
+pub(crate) struct Dot {
+    place: Div,
+    id: ElementId,
+    color: gpui::Rgba,
+    size: f32,
+}
+
+impl Dot {
+    /// The small one, a mark on an icon.
+    pub(crate) fn mark(self) -> Self { Self { size: 7., ..self } }
+}
+
+impl Styled for Dot {
+    fn style(&mut self) -> &mut StyleRefinement { self.place.style() }
+}
+
+impl RenderOnce for Dot {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use adw_dot::{AdwDot, AdwDotProps};
+        use gpui::AppContext as _;
+        let props = AdwDotProps {
+            color: format!("#{:06x}", u32::from(self.color) >> 8),
+            size: f64::from(self.size),
+        };
+        let dot = window.use_keyed_state((self.id, "dot"), cx, |_, cx| cx.new(|_| AdwDot::new(props.clone(), resolve)));
+        let dot = dot.read(cx).clone();
+        dot.update(cx, |dot, cx| dot.set_props(props, cx));
+        // GPUI drawings take no alpha in a colour.
+        self.place.size(px(self.size)).opacity(self.color.a).child(dot)
+    }
+}
+
+/// The ground of a part of the main window.
+pub(crate) fn pane(id: impl Into<ElementId>) -> Surface { Surface::new(id, "pane") }
+
+/// A bar at the start of a part of the window, or at its end.
+pub(crate) fn bar(id: impl Into<ElementId>, end: bool) -> Surface {
+    Surface { layout: Layout::Line(0.), ..Surface::new(id, if end { "bar-end" } else { "bar" }) }
+}
+
+/// The bar at the top of a window, or the one that takes its place at the bottom of a phone.
+pub(crate) fn header(id: impl Into<ElementId>, end: bool) -> Surface {
+    Surface { layout: Layout::Line(0.), ..Surface::new(id, if end { "header-end" } else { "header" }) }
+}
+
+/// The head of a lane. `current` is for the lane that is edited.
+pub(crate) fn lane(id: impl Into<ElementId>, current: bool) -> Surface {
+    Surface { current, ..Surface::new(id, "lane") }
+}
+
+/// The head of a lane that stands on the ground of its plot.
+pub(crate) fn plot_lane(id: impl Into<ElementId>) -> Surface { Surface::new(id, "lane-plot") }
+
+/// The empty corner above a column of lane heads, or below it.
+pub(crate) fn corner(id: impl Into<ElementId>, end: bool) -> Surface {
+    Surface::new(id, if end { "corner-end" } else { "corner" })
+}
+
+/// A message in the flow of the window, with its answer at the end.
+pub(crate) fn banner(id: impl Into<ElementId>) -> Surface {
+    Surface { layout: Layout::Line(8.), ..Surface::new(id, "banner") }.w_full().inset(5., 12., 5., 12.)
+}
+
+/// A state that is worth a colour, beside a title.
+pub(crate) fn pill(id: impl Into<ElementId>) -> Surface { Surface::new(id, "pill") }
+
+/// Choices that float at the thing they are for.
+pub(crate) fn popup(id: impl Into<ElementId>) -> Surface { Surface::new(id, "popup") }
+
+/// The box that is being written in, over the thing it changes.
+pub(crate) fn entry(id: impl Into<ElementId>, composing: bool) -> Surface {
+    Surface { invalid: composing, ..Surface::new(id, "entry") }
+}
+
+/// The line between two groups.
+pub(crate) fn line(id: impl Into<ElementId>) -> Surface { Surface::new(id, "line").w_full() }
 
 /// The box of a check button (GtkCheckButton).
 pub(crate) fn check(on: bool) -> Surface {

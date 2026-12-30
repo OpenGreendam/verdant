@@ -179,10 +179,10 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
     let point_count = ed.table_focus.order.len();
     let points = entity;
     let key_handle = handle.clone();
-    div().id(SharedString::from(format!("note-table-{track}")))
+    crate::ui::adw::pane(SharedString::from(format!("note-table-{track}")))
         .aria_description("上下键选择，Shift 扩展选择，Home/End 跳转，Ctrl 方向键移动音符，Enter 编辑歌词。Tab 进入当前音符控制点，Shift Tab 返回轨道区。")
         .key_context("NoteTable")
-        .size_full().flex().flex_col().bg(ed.theme.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
+        .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
         .on_key_down(move |event, window, cx| crate::ui::collection::key(&key_handle, event, window, cx))
         .child(div().flex_none().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_xs()
             .text_color(ed.theme.text_secondary).border_b_1().border_color(ed.theme.shade)
@@ -328,14 +328,14 @@ fn point_row(ed: &mut Editor, note: &NoteId, index: usize, collection: &Collecti
     let editor = cx.entity(); let focus_editor = editor.clone();
     let action_note = note.clone(); let focus_note = note.clone(); let action_identity = identity.clone();
     let valid_note = note.clone(); let valid_point = point.clone(); let track = ed.session.track.clone();
-    let key_collection = collection.clone(); let key_auth = authority.clone(); let th = ed.theme;
+    let key_collection = collection.clone(); let key_auth = authority.clone();
     Some(scalar::scalar(editor, key.clone(), spec,
         move |sample, _, initial| Sample { value: initial + sample.total_delta.x * step,
             fine: initial + sample.total_delta.x * fine_step, jump: false },
         move |display, actions, _, _| {
             let collection = key_collection.clone(); let auth = key_auth.clone();
-            div().id(key.clone()).key_context("NoteTablePoint").h(px(32.)).px(px(12.)).flex().items_center().text_sm()
-                .bg(if display.focus_visible { crate::theme::mix(th.surface, th.accent, 0.18) } else { th.surface })
+            crate::ui::adw::pane(key.clone()).key_context("NoteTablePoint").h(px(32.)).w_full().text_sm()
+                .current(display.focus_visible).inset(0., 12., 0., 12.).line(0.)
                 .child(if param == Param::Portamento { format!("POR · 按音符起点生效 · {:.0} {unit}", display.value) }
                     else { format!("{} · {tick} tick · {:.1} {unit}", param.short(), display.value) })
                 .on_key_down(move |event: &KeyDownEvent, window, cx| {

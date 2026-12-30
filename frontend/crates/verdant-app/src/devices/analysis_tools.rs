@@ -314,7 +314,7 @@ impl Render for ReferenceWindow {
       .on_click(cx.listener(move|view,_,_,cx|{view.smoothing=index;cx.notify();})));
   }
   smoothing=smoothing.child(div().flex_1()).child(crate::ui::adw::button("match-level", "移除整体电平差").flat().compact().selected(self.remove_level).role(Role::Switch).on_click(cx.listener(|view,_,_,cx|{view.remove_level=!view.remove_level;cx.notify();})));
-  div().size_full().font(self.font.clone()).bg(th.surface).text_color(th.text).p(px(18.)).flex().flex_col().gap(px(12.))
+  crate::ui::adw::pane("match-eq").size_full().font(self.font.clone()).inset(18., 18., 18., 18.).stack(12.)
    .child(div().text_lg().font_weight(FontWeight::BOLD).child("参考频谱与 EQ 匹配"))
    .child(div().text_sm().text_color(th.text_secondary).child("匹配当前 EQ 的输入与参考实例的输出。先播放代表性的音频；匹配是一组可撤销的静态频段。"))
    .child(div().flex().gap(px(10.)).child(field("最低频率 · Hz",self.minimum.clone())).child(field("最高频率 · Hz",self.maximum.clone())).child(field("强度 · %",self.amount.clone())).child(field("最多频段",self.bands.clone())))

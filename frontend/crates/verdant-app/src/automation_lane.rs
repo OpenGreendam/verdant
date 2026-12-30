@@ -209,20 +209,11 @@ pub fn automation_header(
     let id_key = owner_track.as_ref().map(|t| t.to_string()).unwrap_or_else(|| "master".into());
     let (pick_owner, toggle_target, clear_target) = (owner_track.clone(), target.clone(), target.clone());
 
-    div()
-        .id(SharedString::from(format!("auto-header-{id_key}")))
+    crate::ui::adw::plot_lane(SharedString::from(format!("auto-header-{id_key}")))
         .w(px(HEADER_W))
         .h(px(AUTO_LANE_H as f32))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(4.0))
-        .px(px(10.0))
-        .bg(th.lcd)
-        .border_b_1()
-        .border_r_1()
-        .border_color(th.shade)
+        .inset(6., 10., 6., 10.)
+        .spread()
         .child(
             div()
                 .flex()

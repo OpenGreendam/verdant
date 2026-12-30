@@ -15,8 +15,8 @@ struct Harness {
 impl Render for Harness {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let arrange = self.arrange;
-        let bar = self.editor.update(cx, |ed, cx| {
-            horizontal_timeline_bar(cx.entity(), arrange, ed.theme, cx).into_any_element()
+        let bar = self.editor.update(cx, |_, cx| {
+            horizontal_timeline_bar(cx.entity(), arrange, cx).into_any_element()
         });
         div().size_full()
             .child(div().w(px(420.0)).h(px(16.0)).child(bar))
