@@ -97,26 +97,25 @@ pub enum RightDockTab {
     #[serde(alias = "note_phoneme")]
     VoiceTimbre,
     Dictionary,
-    /// Render queue and pre-render diagnostics.
+    /// The render queue, its diagnostics and what it does to every voice. Layouts saved with the
+    /// retired synthesis tab open here.
+    #[serde(alias = "synthesis")]
     RenderInserts,
     /// Appearance, audio output and the backend. Saved layouts know it by the name it had when it
     /// also held the undo history.
     HistorySystem,
-    /// Project-wide synthesis settings.
-    Synthesis,
 }
 
 impl RightDockTab {
     /// Button order in the rail, also used for older saved layouts.
-    pub const ORDER: [RightDockTab; 5] =
-        [Self::VoiceTimbre, Self::Synthesis, Self::RenderInserts, Self::Dictionary, Self::HistorySystem];
+    pub const ORDER: [RightDockTab; 4] =
+        [Self::VoiceTimbre, Self::RenderInserts, Self::Dictionary, Self::HistorySystem];
 
     pub fn bit(self) -> u8 { 1 << self as u8 }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::VoiceTimbre => "属性",
-            Self::Synthesis => "合成",
             Self::RenderInserts => "渲染",
             Self::Dictionary => "词典",
             Self::HistorySystem => "设置",
@@ -126,7 +125,6 @@ impl RightDockTab {
     pub fn icon(self) -> &'static str {
         match self {
             Self::VoiceTimbre => "sliders-horizontal",
-            Self::Synthesis => "sparkles",
             Self::RenderInserts => "audio-waveform",
             Self::Dictionary => "languages",
             Self::HistorySystem => "settings",
@@ -151,12 +149,25 @@ pub struct LayoutPrefs {
     /// Open right-dock panels, one bit per `RightDockTab`.
     pub right_panels: u8,
     /// Closest to the rail first. Closed entries keep the permutation complete.
-    pub right_panel_order: [RightDockTab; 5],
+    #[serde(deserialize_with = "panel_order")]
+    pub right_panel_order: [RightDockTab; 4],
     pub arrange_height: f32,
     pub lane_height: f32,
     pub inspector_tab: InspectorTab,
     pub show_tempo_lane: bool,
     pub show_phoneme_lane: bool,
+}
+
+/// The saved order without the panels that are gone.
+fn panel_order<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[RightDockTab; 4], D::Error> {
+    let mut order: Vec<RightDockTab> = serde::Deserialize::deserialize(deserializer)?;
+    let mut seen = 0;
+    order.retain(|tab| {
+        let new = seen & tab.bit() == 0;
+        seen |= tab.bit();
+        new
+    });
+    Ok(order.try_into().unwrap_or(RightDockTab::ORDER))
 }
 
 impl Default for LayoutPrefs {
@@ -528,8 +539,8 @@ fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
                     });
                 if compact { step.mini() } else { step.compact() }
             };
-            crate::ui::adw::spin("spin", compact, display.active || display.focus_visible)
-                .child(div().h_full().px(px(if compact { 8.0 } else { 10.0 }))
+            crate::ui::adw::spin("spin", compact, display.active || display.focus_visible).plain(!named)
+                .child(div().h_full().px(px(if !named { 0.0 } else if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
                     .when(compact, |d| d.justify_center()).text_sm()
                     .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
@@ -738,7 +749,7 @@ mod splitter_precision_tests {
                 let window = cx.open_window(size(px(width), px(240.0)), |window, cx| {
                     let editor = cx.new(|cx| {
                         let mut ed = Editor::for_native_test(verdant_domain::Project::new_empty(), window, cx);
-                        if multi_column { ed.layout.set_panel_open(RightDockTab::Synthesis, true); }
+                        if multi_column { ed.layout.set_panel_open(RightDockTab::RenderInserts, true); }
                         ed
                     });
                     let changed = cx.observe(&editor, |_, _, cx| cx.notify());
@@ -1280,11 +1291,16 @@ mod width_class_tests {
 
     #[test]
     fn layouts_saved_with_the_retired_note_tab_still_load() {
-        let layout: LayoutPrefs = serde_json::from_value(serde_json::json!({"right_dock_tab": "note_phoneme", "inspector_width": 300.0})).unwrap();
+        let layout: LayoutPrefs = serde_json::from_value(serde_json::json!({
+            "right_dock_tab": "note_phoneme", "inspector_width": 300.0,
+            "right_panel_order": ["voice_timbre", "synthesis", "dictionary", "render_inserts", "history_system"],
+        })).unwrap();
+        use RightDockTab::{Dictionary, HistorySystem, RenderInserts, VoiceTimbre};
+        assert_eq!(layout.right_panel_order, [VoiceTimbre, RenderInserts, Dictionary, HistorySystem], "the synthesis tab is part of the render tab");
         assert_eq!(layout.right_dock_tab, RightDockTab::VoiceTimbre);
         assert_eq!(layout.inspector_width, 300.0);
         // Layouts from before stackable panels open the default set.
-        assert!(layout.panel_open(RightDockTab::VoiceTimbre) && !layout.panel_open(RightDockTab::Synthesis));
+        assert!(layout.panel_open(RightDockTab::VoiceTimbre) && !layout.panel_open(RightDockTab::RenderInserts));
         assert_eq!(layout.dock_columns(1100.0).0, 1);
     }
 

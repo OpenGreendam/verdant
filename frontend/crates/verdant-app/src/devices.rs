@@ -1380,6 +1380,8 @@ fn effect_picker(ed: &Editor, track: &TrackId, cx: &mut Context<Editor>) -> gpui
     div().id("device-add").role(Role::Group).aria_label("添加效果器").w_full().flex().flex_wrap().items_start().gap_y(px(18.))
         .children(groups.into_iter().map(|group| column().child(group)))
         .child(column().children(last).child(hosted))
+        // Empty columns keep the last row as narrow as the full ones.
+        .children((0..2).map(|_| column()))
         .into_any_element()
 }
 

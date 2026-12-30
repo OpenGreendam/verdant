@@ -465,15 +465,12 @@ impl Editor {
         }.children(tabs).id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
     }
 
-    /// Left Track & Voice Panel: sleek track setup, Singer/Language/Engine `<Select>` dropdowns,
-    /// track mix & automation controls, and quick track list switcher.
-    /// The current track's voice, language and mix: shown in the 属性 panel
-    /// below the selection, as Synthesizer V shows track properties.
+    /// The current track's voice and language, below the selection in the 属性 panel. Its level,
+    /// pan, mute and solo are in the mixer and in the track header.
     fn track_sections(&self, project: &verdant_domain::Project, track: &verdant_domain::Track, cx: &mut Context<Self>) -> Div {
         let th = self.theme;
         let caps = self.scheduler.capabilities.as_ref();
         let rename_id = track.id.clone();
-        let auto_open = self.automation_ui.expanded_tracks.contains(&track.id);
 
         let instrument = track.instrument().map(|spec| (
             spec.get("name").and_then(serde_json::Value::as_str).unwrap_or("乐器").to_string(),
@@ -510,30 +507,7 @@ impl Editor {
             track_section = track_section.child(row("当前声源", voice.display_name.clone(), th));
         }
 
-        let mix_section = section("混音", th)
-            .child(numeric_field(self, Num::TrackGainDb, Arg::Track(track.id.clone()), "track-gain", cx))
-            .child(numeric_field(self, Num::TrackPan, Arg::Track(track.id.clone()), "track-pan", cx))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(5.0))
-                    .child(
-                        selectable_command_button(self, AppCommand::MuteTrack(Some(track.id.clone())), "M 静音", "left-mute-btn", Some(track.muted), cx)
-                        .flex_1(),
-                    )
-                    .child(
-                        command_button(self, AppCommand::SoloTrack(Some(track.id.clone())), "S 独奏", "left-solo-btn", cx)
-                            .flex_1()
-                            .selected(track.solo)
-                            .when(track.solo, |button| button.variant(Variant::Caution)),
-                    )
-                    .child(
-                        selectable_command_button(self, AppCommand::ToggleTrackAutomation(track.id.clone()), "A 自动化", "insp-track-auto", Some(auto_open), cx)
-                        .flex_1(),
-                    ),
-            );
-
-        div().flex().flex_col().child(track_section).child(mix_section)
+        div().flex().flex_col().child(track_section)
     }
 
     /// Synthesizer V Studio-style right dock: a vertical bar of panel buttons
@@ -579,8 +553,7 @@ impl Editor {
         let columns = open.map(|tab| {
             let content = match tab {
                 RightDockTab::VoiceTimbre => self.right_dock_properties_panel(&project, cx),
-                RightDockTab::Synthesis => self.right_dock_synthesis_panel(&project, cx),
-                RightDockTab::RenderInserts => self.right_dock_render_tab(cx),
+                RightDockTab::RenderInserts => self.right_dock_render_tab(&project, cx),
                 RightDockTab::Dictionary => self.right_dock_dictionary_tab(&project, cx),
                 RightDockTab::HistorySystem => self.right_dock_settings_tab(cx),
             };
@@ -791,155 +764,66 @@ impl Editor {
             .child(self.track_sections(project, track, cx))
     }
 
-    /// Project-wide synthesis settings.
-    fn right_dock_synthesis_panel(&self, project: &verdant_domain::Project, cx: &mut Context<Self>) -> Div {
-        let th = self.theme;
-        let route = self.route();
-        let output_transients = project.render_preferences.output_transients.as_ref();
-        div().child(section("引擎与速度", th)
-            .child(row("合成引擎", route_short_name(route), th))
-            .child(numeric_field(self, Num::TempoBpm, Arg::None, "tempo", cx))
-            .child(switch_row(self, AppCommand::ToggleOutputTransients, "output-transients", "尾辅音瞬态约束",
-                Some(match output_transients {
-                    None => "关闭".to_string(),
-                    Some(d) if d.strength == 0. || d.max_attenuation_db == 0. => "旁路".to_string(),
-                    Some(d) => format!("最多衰减 {:.0} dB", d.max_attenuation_db),
-                }),
-                output_transients.is_some(), cx)))
-    }
-
     fn right_dock_dictionary_tab(&self, project: &verdant_domain::Project, cx: &mut Context<Self>) -> Div {
         use crate::editor::integrations::IntegrationAction as I;
         let th = self.theme;
-        let settings = verdant_backend::phonemizer::settings_from_project(project).ok();
-        let active_phonemizer = settings.as_ref().map(|s| s.selected.clone()).unwrap_or_else(|| "默认读音器".into());
-
-        let phonemizer_sec = section("默认读音器", th).child(
-            select_button("dock-phonemizer-select", Some("languages"), active_phonemizer, "选择默认读音器").on_click(cx.listener(
-                |ed, _, w, cx| {
-                    ed.run_command(AppCommand::Integration(I::Phonemizers), w, cx);
-                },
-            )),
-        );
-
-        let mut seg_sec = section("多语言时间分段映射", th);
-        if let Some(s) = &settings {
-            if s.segments.is_empty() {
-                seg_sec = seg_sec.child(div().text_xs().text_color(th.text_tertiary).child("尚未添加区间分段；可在同一轨道不同小节切换中日英读音器。"));
-            } else {
-                let meter = self.meter();
-                for (key, seg) in &s.segments {
-                    let tname = project.track(&seg.track).map(|t| t.name.as_str()).unwrap_or("轨道");
-                    let p0 = meter.position_at(seg.start_tick);
-                    let p1 = meter.position_at(seg.end_tick);
-                    let edit_key = key.clone();
-                    let del_key = key.clone();
-                    seg_sec = seg_sec.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-seg-{key}")), format!("{tname} · {}:{}–{}:{} → {}", p0.bar, p0.beat, p1.bar, p1.beat, seg.selected))
-                                .flex_1()
-                                .on_click(cx.listener(move |ed, _, w, cx| {
-                                    ed.run_command(AppCommand::Integration(I::EditSegment(edit_key.clone())), w, cx);
-                                })),
-                            )
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-seg-del-{key}")), "×")
-                                    .w(px(26.0))
-                                    .on_click(cx.listener(move |ed, _, w, cx| {
-                                        ed.run_command(AppCommand::Integration(I::RemoveSegment(del_key.clone())), w, cx);
-                                    })),
-                            ),
-                    );
-                }
-            }
+        let settings = verdant_backend::phonemizer::settings_from_project(project).unwrap_or_default();
+        let name = |id: &str| verdant_backend::phonemizer::capabilities().iter()
+            .find(|entry| entry.id == id).map_or_else(|| id.to_string(), |entry| entry.name.to_string());
+        fn command(action: I, cx: &mut Context<Editor>) -> impl Fn(&Activation, &mut Window, &mut gpui::App) + 'static {
+            cx.listener(move |ed, _, window, cx| ed.run_command(AppCommand::Integration(action.clone()), window, cx))
         }
-        seg_sec = seg_sec.child(
-            crate::ui::adw::button("dock-add-segment", "添加多语言区间分段…").icon("plus")
-                .on_click(cx.listener(|ed, _, w, cx| {
-                    ed.run_command(AppCommand::Integration(I::AddSegment), w, cx);
-                })),
-        );
+        // A press edits the entry, the icon at its end removes it.
+        let entry = |id: String, text: String, detail: String, edit: I, remove: I, cx: &mut Context<Self>| {
+            div().w_full().flex().items_center().pr(px(6.0))
+                .child(crate::ui::adw::button(SharedString::from(id.clone()), text.clone()).row().flex_1().min_w_0()
+                    .aria_label(format!("编辑 {text}，{detail}"))
+                    .child(div().flex_none().text_xs().text_color(th.text_secondary).child(detail))
+                    .on_click(command(edit, cx)))
+                .child(crate::ui::adw::icon_button(SharedString::from(format!("{id}-remove")), "trash-2", format!("删除 {text}")).flat().compact()
+                    .on_click(command(remove, cx)))
+        };
+        let add = |id: &'static str, text: &'static str, action: I, cx: &mut Context<Self>|
+            crate::ui::adw::button(id, text).icon("plus").row().on_click(command(action, cx));
 
-        let mut dict_sec = section("工程用户词典", th);
-        if let Some(s) = &settings {
-            let total_entries = s.dictionary.phrases.len() + s.dictionary.lyrics.len();
-            if total_entries == 0 {
-                dict_sec = dict_sec.child(div().text_xs().text_color(th.text_tertiary).child("工程词典为空；可添加专有名词或多音词固定读音。"));
-            } else {
-                for (key, entry) in s.dictionary.phrases.iter().take(16) {
-                    let k_edit = key.clone();
-                    let k_del = key.clone();
-                    dict_sec = dict_sec.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-dict-p-{key}")), format!("词组 · {}", entry.lyrics.join("")))
-                                .flex_1()
-                                .on_click(cx.listener(move |ed, _, w, cx| {
-                                    ed.run_command(AppCommand::Integration(I::EditDictionaryEntry(k_edit.clone(), true)), w, cx);
-                                })),
-                            )
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-dict-p-del-{key}")), "×")
-                                    .w(px(26.0))
-                                    .on_click(cx.listener(move |ed, _, w, cx| {
-                                        ed.run_command(AppCommand::Integration(I::RemoveDictionaryEntry(k_del.clone(), true)), w, cx);
-                                    })),
-                            ),
-                    );
-                }
-                for (key, _) in s.dictionary.lyrics.iter().take(16) {
-                    let k_edit = key.clone();
-                    let k_del = key.clone();
-                    dict_sec = dict_sec.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-dict-l-{key}")), format!("单字 · {key}"))
-                                    .flex_1()
-                                    .on_click(cx.listener(move |ed, _, w, cx| {
-                                        ed.run_command(AppCommand::Integration(I::EditDictionaryEntry(k_edit.clone(), false)), w, cx);
-                                    })),
-                            )
-                            .child(
-                                crate::ui::adw::button(SharedString::from(format!("dock-dict-l-del-{key}")), "×")
-                                    .w(px(26.0))
-                                    .on_click(cx.listener(move |ed, _, w, cx| {
-                                        ed.run_command(AppCommand::Integration(I::RemoveDictionaryEntry(k_del.clone(), false)), w, cx);
-                                    })),
-                            ),
-                    );
-                }
-            }
+        let reader = section("读音器", th).flush_child(
+            crate::ui::adw::button("dock-phonemizer-select", name(&settings.selected)).icon("languages").row().drops()
+                .aria_label("默认读音器").on_click(command(I::Phonemizers, cx)));
+
+        let meter = self.meter();
+        let mut segments = section("分段读音", th);
+        for (key, segment) in &settings.segments {
+            let track = project.track(&segment.track).map_or("轨道", |track| track.name.as_str());
+            let (from, to) = (meter.position_at(segment.start_tick), meter.position_at(segment.end_tick));
+            segments = segments.flush_child(entry(format!("dock-seg-{key}"),
+                format!("{track} · {}:{}–{}:{}", from.bar, from.beat, to.bar, to.beat), name(&segment.selected),
+                I::EditSegment(key.clone()), I::RemoveSegment(key.clone()), cx));
         }
-        dict_sec = dict_sec
-            .child(
-                crate::ui::adw::button("dock-add-dict", "新增词典词条…").icon("plus")
-                    .on_click(cx.listener(|ed, _, w, cx| {
-                        ed.run_command(AppCommand::Integration(I::AddDictionaryEntry), w, cx);
-                    })),
-            );
+        segments = segments.flush_child(add("dock-add-segment", "为一段换用读音器…", I::AddSegment, cx));
 
-        div().flex().flex_col().child(phonemizer_sec).child(seg_sec).child(dict_sec)
+        let mut words = section("词典", th);
+        for (key, phrase) in settings.dictionary.phrases.iter().take(16) {
+            words = words.flush_child(entry(format!("dock-dict-p-{key}"), phrase.lyrics.join(""), "词组".into(),
+                I::EditDictionaryEntry(key.clone(), true), I::RemoveDictionaryEntry(key.clone(), true), cx));
+        }
+        for (key, _) in settings.dictionary.lyrics.iter().take(16) {
+            words = words.flush_child(entry(format!("dock-dict-l-{key}"), key.clone(), "单字".into(),
+                I::EditDictionaryEntry(key.clone(), false), I::RemoveDictionaryEntry(key.clone(), false), cx));
+        }
+        words = words.flush_child(add("dock-add-dict", "添加词条…", I::AddDictionaryEntry, cx));
+
+        div().flex().flex_col().child(reader).child(segments).child(words)
     }
 
-    fn right_dock_render_tab(&self, cx: &mut Context<Self>) -> Div {
+    fn right_dock_render_tab(&self, project: &verdant_domain::Project, cx: &mut Context<Self>) -> Div {
         let th = self.theme;
         let total = self.scheduler.wanted().len();
         let ready = self.scheduler.summary().get("ready").copied().unwrap_or(0);
 
-        let mut diagnostics = section("队列与预检", th)
-            .child(row("渲染队列", format!("{ready} / {total} 乐句已就绪"), th))
-            .child(
-                icon_command_button(self, AppCommand::RenderNow, "audio-waveform", "立即重新渲染全部乐句", "dock-render-now", None, cx),
+        let mut diagnostics = section("渲染", th)
+            .child(row("乐句", format!("{ready} / {total} 已就绪"), th))
+            .flush_child(
+                icon_command_button(self, AppCommand::RenderNow, "audio-waveform", "重新渲染全部", "dock-render-now", None, cx).row(),
             );
 
         let opening_vowel_is_late = self.plans.iter().filter_map(|plan| plan.phrases.first())
@@ -971,14 +855,14 @@ impl Editor {
                 } else {
                     message.clone()
                 };
-                diagnostics = diagnostics.child(
+                diagnostics = diagnostics.flush_child(
                     crate::ui::adw::bare(SharedString::from(format!("diagnostic-{i}")), action_label)
-                        .variant(crate::ui::adw::Variant::Default).size(crate::ui::adw::Size::Card).fill()
+                        .row()
                         .icon("circle-alert").tint(if is_err { th.error } else { th.warning })
                         .tooltip(location)
-                        .child(div().flex_1().min_w_0().flex().flex_col().text_xs().font_weight(FontWeight::NORMAL)
-                            .child(message)
-                            .child(div().text_color(th.text_secondary).child(track_name)))
+                        .child(div().flex_1().min_w_0().py(px(8.0)).flex().flex_col().gap(px(2.0))
+                            .child(div().text_sm().child(message))
+                            .child(div().text_xs().text_color(th.text_secondary).child(track_name)))
                         .on_click(cx.listener(move |ed, _, _, cx| {
                             if ed.interaction.lyric().is_some() {
                                 ed.notice("歌词编辑进行中；请先确认或取消歌词，再定位诊断");
@@ -1013,7 +897,14 @@ impl Editor {
                 .child(div().text_xs().text_color(th.text_secondary).child(self.integrations.report.clone())));
         }
 
-        div().flex().flex_col().child(diagnostics)
+        let output_transients = project.render_preferences.output_transients.as_ref();
+        let sound = section("声音", th)
+            .child(row("引擎", route_short_name(self.route()), th))
+            .child(switch_row(self, AppCommand::ToggleOutputTransients, "output-transients", "柔化尾辅音",
+                output_transients.map(|d| if d.strength == 0. || d.max_attenuation_db == 0. { "旁路".to_string() }
+                    else { format!("最多衰减 {:.0} dB", d.max_attenuation_db) }),
+                output_transients.is_some(), cx));
+        div().flex().flex_col().child(diagnostics).child(sound)
     }
 
     fn right_dock_settings_tab(&self, cx: &mut Context<Self>) -> Div {
@@ -1021,7 +912,7 @@ impl Editor {
         let caps = self.scheduler.capabilities.as_ref();
 
         let appearance = section("外观", th)
-            .child(generated_select_button(self, SelectId::AppearanceMode, Arg::None, "dock-appearance-select", cx))
+            .flush_child(generated_select_button(self, SelectId::AppearanceMode, Arg::None, "dock-appearance-select", cx).row())
             .child(crate::theme::pride_controls(self, cx));
 
         let dev_summary = match &self.audio_info.kind {
@@ -1029,21 +920,21 @@ impl Editor {
             OutputKind::SilentClock { .. } => "静默时钟（不发声）".into(),
         };
         let audio = section("音频输出", th)
-            .child(
-                select_button("choose-device", Some("volume-2"), dev_summary, "选择音频输出设备").on_click(cx.listener(
+            .flush_child(
+                select_button("choose-device", Some("volume-2"), dev_summary, "选择音频输出设备").row().on_click(cx.listener(
                     |ed, ev: &Activation, window, cx| {
                         let items = ed.device_menu_items();
                         ed.show_menu(ev.position(), items, window, cx);
                     },
                 )),
             )
-            .child(div().text_xs().text_color(th.text_secondary).child(output_text(self)))
+            .when_some(output_text(self), |card, text| card.child(div().text_xs().text_color(th.text_secondary).child(text)))
             .when(!matches!(self.engine.device_status(), DeviceStatus::Running(_)), |card| card
                 .child(div().text_xs().text_color(th.warning).child(device_status_text(self.engine.device_status()))))
-            .child(command_button(self, AppCommand::ReopenDevice, "重新连接音频设备", "recover-device", cx));
+            .flush_child(command_button(self, AppCommand::ReopenDevice, "重新连接", "recover-device", cx).icon("reset").row());
 
         let mut backend = section("合成后端", th)
-            .child(command_button(self, AppCommand::StartWorker, "重启合成后端", "restart-worker", cx));
+            .flush_child(command_button(self, AppCommand::StartWorker, "重启后端", "restart-worker", cx).icon("reset").row());
         if let Some(caps) = caps {
             backend = backend.child(row("后端进程", caps.engine.clone(), th));
             let (mut bank_total, mut bank_ok) = (0usize, 0usize);
@@ -1221,17 +1112,17 @@ impl Editor {
     }
 }
 
-fn output_text(ed: &Editor) -> String {
+/// The format of the open device, or why there is none. A silent clock that the user chose needs no reason.
+fn output_text(ed: &Editor) -> Option<String> {
     match &ed.audio_info.kind {
-        OutputKind::Device { name, channels, format } => {
-            let buffer = ed.audio_info.buffer_frames.map_or_else(|| "系统决定".into(), |frames| format!("{frames} 帧"));
+        OutputKind::Device { channels, format, .. } => {
+            let mut text = format!("{} Hz · {channels} 声道 · {format}", ed.audio_info.device_sample_rate);
+            if let Some(frames) = ed.audio_info.buffer_frames { text += &format!(" · 缓冲 {frames} 帧"); }
             let underruns = ed.audio.shared.underruns.load(std::sync::atomic::Ordering::Relaxed);
-            format!(
-                "{name} · {} Hz · {channels} 声道 · {format} · 缓冲 {buffer} · 欠载 {underruns}",
-                ed.audio_info.device_sample_rate
-            )
+            if underruns > 0 { text += &format!(" · 断音 {underruns} 次"); }
+            Some(text)
         }
-        OutputKind::SilentClock { reason } => format!("静默时钟（不发声）：{reason}"),
+        OutputKind::SilentClock { reason } => (reason != "silent clock selected").then(|| reason.clone()),
     }
 }
 
@@ -1842,7 +1733,7 @@ mod right_dock_tests {
 
     #[gpui::test]
     fn native_dock_and_drawer_keep_rail_visible_and_panels_reachable(cx: &mut TestAppContext) {
-        for (width, count, whole) in [(640.0, 2, 1.0), (1100.0, 5, 1.0), (1480.0, 5, 2.0)] {
+        for (width, count, whole) in [(640.0, 2, 1.0), (1100.0, RightDockTab::ORDER.len(), 1.0), (1480.0, RightDockTab::ORDER.len(), 2.0)] {
             let window = cx.open_window(size(px(width), px(600.0)), |window, cx| {
                 Editor::for_native_test(instrument_project(), window, cx)
             });
@@ -1854,7 +1745,7 @@ mod right_dock_tests {
                 }
             }).unwrap();
             frames(window, cx);
-            let rail = |window: &Window, cx: &gpui::App| action_bounds(window, Role::Switch, "合成面板", cx);
+            let rail = |window: &Window, cx: &gpui::App| action_bounds(window, Role::Switch, "渲染面板", cx);
             let reopen = |window: &Window, cx: &gpui::App| action_bounds(window, Role::Switch, "属性面板", cx);
             let latest_label = format!("关闭{}面板", RightDockTab::ORDER[count - 1].label());
             let oldest_label = "关闭属性面板";
@@ -1863,12 +1754,12 @@ mod right_dock_tests {
                 let bounds = engine.bounds();
                 let rail = rail(window, cx);
                 assert!(bounds.right() <= rail.left() && rail.right() <= px(width));
-                if count == 5 {
+                if count == RightDockTab::ORDER.len() {
                     assert!(bounds.left() >= px(500.0), "keep room for the editor");
                     let column = crate::ui_controls::LayoutPrefs::default().right_dock_width;
                     assert!((bounds.size.width.as_f32() - whole * column).abs() <= 1.0, "panels are shown whole");
                 }
-                assert_eq!(has_splitter(window, cx), count == 5);
+                assert_eq!(has_splitter(window, cx), count == RightDockTab::ORDER.len());
                 assert!(engine.max_offset().x > px(0.0));
                 assert_eq!(engine.offset().x, px(0.0), "latest panel opens at the left of the viewport");
                 let latest = action_bounds(window, Role::Button, &latest_label, cx);
@@ -1918,7 +1809,7 @@ mod right_dock_tests {
             frames(window, cx);
             window.update(cx, |ed, window, cx| {
                 assert!(ed.layout.panel_open(RightDockTab::VoiceTimbre), "rail button reopens its panel");
-                assert!(!ed.layout.panel_open(RightDockTab::Synthesis), "the other rail button remains closed");
+                assert!(!ed.layout.panel_open(RightDockTab::RenderInserts), "the other rail button remains closed");
                 assert!(dock_engine(window, cx).is_some(), "reopening restores the panel viewport");
                 assert_eq!(rail(window, cx), rail_bounds, "reopening keeps the rail fixed");
                 assert_eq!(reopen(window, cx), reopen_bounds);

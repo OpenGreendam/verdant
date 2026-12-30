@@ -195,6 +195,13 @@ pub(crate) fn spin(id: impl Into<ElementId>, compact: bool, focused: bool) -> Su
     Surface { focused, ..Surface::new(id, if compact { "spin-compact" } else { "spin" }).w_full() }
 }
 
+impl Surface {
+    /// A number among others in a table, whose rows already set it apart.
+    pub(crate) fn plain(self, plain: bool) -> Self {
+        Self { variant: if plain { "spin-plain" } else { self.variant }, ..self }
+    }
+}
+
 /// The picture of a switch, for a control that carries its role and its press (GtkSwitch).
 pub(crate) fn switch(on: bool) -> Surface {
     Surface { current: on, ..Surface::new("switch", "switch") }
@@ -239,7 +246,7 @@ impl RenderOnce for Surface {
             let children = Rc::<RefCell<Vec<AnyElement>>>::default();
             let content = children.clone();
             let centred = self.variant == "scrim";
-            let row = matches!(self.variant, "menu-item" | "spin" | "spin-compact");
+            let row = matches!(self.variant, "menu-item" | "spin" | "spin-compact" | "spin-plain");
             let control = AdwSurface::new(props.clone(), resolve)
                 .with_style_projection(|_, style| {
                     style.flex_grow = Some(1.);

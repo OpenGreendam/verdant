@@ -53,7 +53,6 @@ icons!(
     "chevron-right",
     "mic-vocal",
     "music-2",
-    "sparkles",
     "languages",
     "cpu",
     "circle-dot",

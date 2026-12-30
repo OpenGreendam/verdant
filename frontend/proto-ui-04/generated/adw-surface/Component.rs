@@ -216,6 +216,17 @@ mod __pui_generated {
                         ],
                     ),
                     (
+                        __pui_cse_0 == "spin-plain",
+                        &[
+                            "flex",
+                            "items-center",
+                            "w-full",
+                            "h-control",
+                            "rounded-control",
+                            "text-body",
+                        ],
+                    ),
+                    (
                         __pui_cse_0 == "switch",
                         &[
                             "w-switch",

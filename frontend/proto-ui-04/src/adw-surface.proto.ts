@@ -10,6 +10,7 @@ const VARIANTS = [
   'menu-item',
   'spin',
   'spin-compact',
+  'spin-plain',
   'switch',
 ] as const;
 
@@ -43,7 +44,7 @@ export default definePrototype({
     // The steps sit inside the box, so it keeps the same inset on every side of them.
     variant('spin', 'flex items-center w-full h-control bg-control rounded-control text-body');
     variant('spin-compact', 'flex items-center w-full h-control-compact bg-control rounded-control-compact text-body');
-
+    variant('spin-plain', 'flex items-center w-full h-control rounded-control text-body');
     variant('switch', 'w-switch h-switch p-switch rounded-switch bg-switch');
     def.rule({
       when: (read) => read.get(props.variant) === 'menu-item' && read.get(props.current),

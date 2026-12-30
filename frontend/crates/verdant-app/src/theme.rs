@@ -375,9 +375,11 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
     use gpui::{div, prelude::*, px};
     let theme = editor.theme;
     let selected = PridePreference::from_prefs(&editor.prefs);
-    div().flex().flex_col().gap(px(4.0)).text_xs().text_color(theme.text)
-        .child(div().text_color(theme.text_secondary).child("Pride 彩虹主题"))
-        .child(div().flex().child(crate::ui::adw::linked().children([
+    div().flex().items_center().gap(px(12.0))
+        .child(div().flex_1().min_w_0().flex().flex_col()
+            .child(div().text_sm().text_color(theme.text).child("彩虹主题"))
+            .child(div().text_xs().text_color(theme.text_secondary).child("自动：5·17、6·28、10·11")))
+        .child(div().flex_none().flex().child(crate::ui::adw::linked().children([
             ("pride-auto", "自动", PridePreference::Auto),
             ("pride-on", "开", PridePreference::On),
             ("pride-off", "关", PridePreference::Off),
@@ -389,7 +391,6 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
                 }})
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_pride_preference(preference, window, cx)))
         }))))
-        .child(div().text_color(theme.text_secondary).child("自动：5 月 17 日、6 月 28 日、10 月 11 日"))
 }
 
 /// Relative luminance (WCAG 2).
