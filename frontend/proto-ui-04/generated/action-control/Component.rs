@@ -421,7 +421,6 @@ mod __pui_generated {
         fn __pui_action_17(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantActionControlData0,)> = None;
             pending_0.write(false);
             if self.props.disabled {
                 let mut changed = false;
@@ -436,12 +435,12 @@ mod __pui_generated {
                 }
                 return ActionOutcome::Committed;
             }
-            let local_2: bool = self.props.selectable && !self.props.selected;
+            let local_1: bool = self.props.selectable && !self.props.selected;
             pending_2.write(*pending_2.read() + 1.0);
-            effect_1 = Some((VerdantActionControlData0 {
+            let local_2: VerdantActionControlData0 = VerdantActionControlData0 {
                 origin: arg_0,
-                selected: local_2,
-            },));
+                selected: local_1,
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -455,57 +454,46 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantActionControlSignal::activated(prepared_3.0));
-            }
+            cx.emit(VerdantActionControlSignal::activated(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_18(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantActionControlData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: bool = self.props.selectable && !self.props.selected;
-            effect_1 = Some((VerdantActionControlData0 {
+            let local_1: bool = self.props.selectable && !self.props.selected;
+            let local_2: VerdantActionControlData0 = VerdantActionControlData0 {
                 origin: arg_0,
-                selected: local_2,
-            },));
+                selected: local_1,
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantActionControlSignal::contextMenu(prepared_3.0));
-            }
+            cx.emit(VerdantActionControlSignal::contextMenu(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_19(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantActionControlData1,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantActionControlData1 {
+            let local_1: VerdantActionControlData1 = VerdantActionControlData1 {
                 label: String::from(self.props.label.as_str()),
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantActionControlSignal::submitted(prepared_2.0));
-            }
+            cx.emit(VerdantActionControlSignal::submitted(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_20(&mut self, cx: &mut Cx<Self>, arg_0: f64) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantActionControlData2,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantActionControlData2 { index: arg_0 },));
+            let local_1: VerdantActionControlData2 = VerdantActionControlData2 { index: arg_0 };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantActionControlSignal::navigated(prepared_2.0));
-            }
+            cx.emit(VerdantActionControlSignal::navigated(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -524,7 +512,6 @@ mod __pui_generated {
         fn __pui_action_22(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantActionControlData0,)> = None;
             pending_0.write(false);
             if self.props.disabled {
                 let mut changed = false;
@@ -539,12 +526,12 @@ mod __pui_generated {
                 }
                 return ActionOutcome::Committed;
             }
-            let local_2: bool = self.props.selectable && !self.props.selected;
+            let local_1: bool = self.props.selectable && !self.props.selected;
             pending_2.write(*pending_2.read() + 1.0);
-            effect_1 = Some((VerdantActionControlData0 {
+            let local_2: VerdantActionControlData0 = VerdantActionControlData0 {
                 origin: String::from("pointer"),
-                selected: local_2,
-            },));
+                selected: local_1,
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -558,9 +545,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantActionControlSignal::activated(prepared_3.0));
-            }
+            cx.emit(VerdantActionControlSignal::activated(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

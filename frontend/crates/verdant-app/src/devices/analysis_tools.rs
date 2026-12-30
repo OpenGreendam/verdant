@@ -4,24 +4,24 @@ use super::workflow::text_field::TextField;
 use gpui::{App, AppContext, Bounds, Render, WeakEntity, WindowBounds, WindowOptions, size};
 
 pub(super) fn tools(ed: &Editor, editor: &Entity<Editor>, target: Target, effect: &str, cx: &mut Context<Editor>) -> gpui::AnyElement {
-    let th = ed.theme;
+    let _th = ed.theme;
     let authority=suite::action_authority(ed,&target);
     let mut row = div().flex().flex_wrap().items_center().gap(gpui::rems(8./16.));
     if effect == dsp::EQ_ID {
         let sketch_editor = editor.clone(); let sketch_target = target.clone();
-        row = row.child(crate::ui_controls::selectable_button(format!("eq-sketch-{}", target.slot), "绘制 EQ", false, th)
+        row = row.child(crate::ui::adw::button(format!("eq-sketch-{}", target.slot), "绘制 EQ")
             .authority(authority.clone())
             .on_click(move |_, _, cx| open_sketch(sketch_editor.clone(), sketch_target.clone(), cx)));
         let match_editor = editor.clone(); let match_target = target.clone();
-        row = row.child(crate::ui_controls::selectable_button(format!("eq-match-{}", target.slot), "参考频谱与匹配", false, th)
+        row = row.child(crate::ui::adw::button(format!("eq-match-{}", target.slot), "参考频谱与匹配")
             .authority(authority.clone())
             .on_click(move |_, _, cx| open_references(match_editor.clone(), match_target.clone(), cx)));
         let grab_target = target.clone();
-        row = row.child(crate::ui_controls::selectable_button(format!("eq-grab-{}", target.slot), "抓取频谱峰值", false, th)
+        row = row.child(crate::ui::adw::button(format!("eq-grab-{}", target.slot), "抓取频谱峰值")
             .authority(authority.clone())
             .on_click(cx.listener(move |ed, _, _, cx| grab_peak(ed, &grab_target, cx))));
     } else if effect == dsp::REVERB_ID {
-        row = row.child(crate::ui_controls::selectable_button(format!("reverb-ir-{}", target.slot), "从 IR 拟合", false, th)
+        row = row.child(crate::ui::adw::button(format!("reverb-ir-{}", target.slot), "从 IR 拟合")
             .authority(authority)
             .on_click(cx.listener(move |ed, _, _, cx| import_ir(ed, &target, cx))));
     }
@@ -172,9 +172,9 @@ impl Render for Sketch {
             .child(div().w_full().flex_1().child(drawing))
             .child(div().text_xs().text_color(th.text_secondary).child(self.message.clone()))
             .child(div().flex().justify_end().gap(px(8.))
-                .child(crate::ui_controls::selectable_button("sketch-clear","清除",false,th).on_click(cx.listener(|v,_,_,cx|{v.points=[None;128];v.fitted=None;cx.notify();})))
-                .child(crate::ui_controls::selectable_button("sketch-cancel","取消",false,th).on_click(|_,w,_|w.remove_window()))
-                .child(presentation::button("sketch-apply", if self.busy {"正在拟合…"} else {"应用拟合"}, true, th).disabled(self.busy).on_click(cx.listener(|v,_,_,cx|v.apply(cx)))))
+                .child(crate::ui::adw::button("sketch-clear", "清除").on_click(cx.listener(|v,_,_,cx|{v.points=[None;128];v.fitted=None;cx.notify();})))
+                .child(crate::ui::adw::button("sketch-cancel", "取消").on_click(|_,w,_|w.remove_window()))
+                .child(crate::ui::adw::button("sketch-apply", if self.busy {"正在拟合…"} else {"应用拟合"}).compact().suggested().disabled(self.busy).on_click(cx.listener(|v,_,_,cx|v.apply(cx)))))
     }
 }
 
@@ -267,11 +267,11 @@ impl Render for ReferenceWindow {
     let name=format!("{bus} · {}",spec.name);let overlay_name=name.clone();let overlay_target=self.target.clone();let weak=self.editor.clone();
     let reference_target=reference.clone();let destination=self.target.clone();let generation=self.generation;
     rows=rows.child(div().p(px(10.)).rounded(px(8.)).bg(th.card).flex().items_center().gap(px(8.)).child(div().flex_1().text_sm().child(name))
-      .child(crate::ui_controls::selectable_button(format!("overlay-{}",handle.key().0),"叠加频谱",false,th).on_click(move|_,_,cx|{
+      .child(crate::ui::adw::button(format!("overlay-{}",handle.key().0), "叠加频谱").on_click(move|_,_,cx|{
         let _=weak.update(cx,|ed,cx|{if ed.document_generation!=generation{return}let mut state=workflow::read_workspace(ed,&overlay_target);
           state.reference=reference_id.clone().map(|identity|workflow::Reference{identity,name:overlay_name.clone()});workflow::write_workspace(ed,&overlay_target,&state);cx.notify();});
       }))
-      .child(crate::ui_controls::selectable_button(format!("match-{}",handle.key().0),"匹配",false,th).disabled(self.busy).on_click(cx.listener(move|view,_,_,cx|{
+      .child(crate::ui::adw::button(format!("match-{}",handle.key().0), "匹配").disabled(self.busy).on_click(cx.listener(move|view,_,_,cx|{
         if view.busy{return}
         let destination=destination.clone();let reference=reference_target.clone();
         let Some(ed)=view.editor.upgrade()else{return};let ed=ed.read(cx);
@@ -308,11 +308,11 @@ impl Render for ReferenceWindow {
   let mut smoothing=div().flex().flex_wrap().items_center().gap(px(4.)).child(div().text_xs().text_color(th.text_secondary).child("平滑"));
   for (index,label) in ["关闭","1/6 oct","1/3 oct","1 oct"].into_iter().enumerate() {
     let entity = cx.entity();
-    smoothing=smoothing.child(presentation::button(format!("match-smoothing-{index}"),label,self.smoothing==index,th).role(Role::RadioButton).aria_selected(self.smoothing==index)
+    smoothing=smoothing.child(crate::ui::adw::button(format!("match-smoothing-{index}"), label).flat().compact().selected(self.smoothing==index).role(Role::RadioButton)
       .navigation(index,4,move|index,_,cx|entity.update(cx,|view,cx|{view.smoothing=index;cx.notify();}))
       .on_click(cx.listener(move|view,_,_,cx|{view.smoothing=index;cx.notify();})));
   }
-  smoothing=smoothing.child(div().flex_1()).child(presentation::button("match-level","移除整体电平差",self.remove_level,th).role(Role::Switch).aria_selected(self.remove_level).on_click(cx.listener(|view,_,_,cx|{view.remove_level=!view.remove_level;cx.notify();})));
+  smoothing=smoothing.child(div().flex_1()).child(crate::ui::adw::button("match-level", "移除整体电平差").flat().compact().selected(self.remove_level).role(Role::Switch).on_click(cx.listener(|view,_,_,cx|{view.remove_level=!view.remove_level;cx.notify();})));
   div().size_full().font(self.font.clone()).bg(th.surface).text_color(th.text).p(px(18.)).flex().flex_col().gap(px(12.))
    .child(div().text_lg().font_weight(FontWeight::BOLD).child("参考频谱与 EQ 匹配"))
    .child(div().text_sm().text_color(th.text_secondary).child("匹配当前 EQ 的输入与参考实例的输出。先播放代表性的音频；匹配是一组可撤销的静态频段。"))
@@ -320,7 +320,7 @@ impl Render for ReferenceWindow {
    .child(smoothing)
    .child(rows).child(div().id("reference-status").role(Role::Status).text_xs().child(self.message.clone()))
    .child(div().flex().justify_end().gap(px(8.))
-     .child(crate::ui_controls::selectable_button("reference-clear","清除叠加",false,th).on_click(cx.listener(|view,_,_,cx|{
+     .child(crate::ui::adw::button("reference-clear", "清除叠加").on_click(cx.listener(|view,_,_,cx|{
        let target=view.target.clone();let generation=view.generation;
        let _=view.editor.update(cx,|ed,cx|{
          if ed.document_generation!=generation||!ed.device_target_matches(&target.track,target.slot,target.key){return}
@@ -328,7 +328,7 @@ impl Render for ReferenceWindow {
          workflow::write_workspace(ed,&target,&state);cx.notify();
        });view.message="已清除参考频谱叠加".into();cx.notify();
      })))
-     .child(crate::ui_controls::selectable_button("reference-close","关闭",false,th).on_click(|_,w,_|w.remove_window()))).into_any_element()
+     .child(crate::ui::adw::button("reference-close", "关闭").on_click(|_,w,_|w.remove_window()))).into_any_element()
  }
 }
 #[cfg(test)] mod tests{

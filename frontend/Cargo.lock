@@ -2193,6 +2193,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "generated-gpui-adw-button"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
+name = "generated-gpui-adw-toggle"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "proto-ui-gpui-support",
+]
+
+[[package]]
 name = "generated-gpui-verdant-action-control"
 version = "0.1.0"
 dependencies = [
@@ -6912,6 +6928,8 @@ dependencies = [
  "async-channel",
  "chrono",
  "env_logger",
+ "generated-gpui-adw-button",
+ "generated-gpui-adw-toggle",
  "generated-gpui-verdant-action-control",
  "generated-gpui-verdant-collection-control",
  "generated-gpui-verdant-continuous-control",

@@ -20,6 +20,8 @@ anyhow.workspace = true
 gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support" }
 verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui-04/generated/runtime-status" }
+adw-button = { package = "generated-gpui-adw-button", path = "../../proto-ui-04/generated/adw-button" }
+adw-toggle = { package = "generated-gpui-adw-toggle", path = "../../proto-ui-04/generated/adw-toggle" }
 verdant-action-control = { package = "generated-gpui-verdant-action-control", path = "../../proto-ui-04/generated/action-control" }
 verdant-collection-control = { package = "generated-gpui-verdant-collection-control", path = "../../proto-ui-04/generated/collection-control" }
 verdant-continuous-control = { package = "generated-gpui-verdant-continuous-control", path = "../../proto-ui-04/generated/continuous-control" }

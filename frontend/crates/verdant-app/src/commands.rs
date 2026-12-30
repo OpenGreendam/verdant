@@ -10,7 +10,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Hsla, IntoElement, Render, Role, SharedString,
+    App, AppContext, Bounds, Context, IntoElement, Render, Role, SharedString,
     UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
     prelude::*, px, size, uniform_list,
 };
@@ -26,7 +26,8 @@ use crate::editor::integrations::IntegrationAction;
 use crate::editor::{Bottom, Editor, LaneTool, Tool, TopMenu};
 use crate::export::ExportSetting;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection, reveal_uniform_item};
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::adw::Button;
+use crate::ui::controls::Activation;
 use crate::ui::scroll::Engine;
 use crate::ui::UiAuthority;
 
@@ -566,76 +567,22 @@ pub fn dispatch_select<T: SelectTarget>(
     target.set_select(id, arg, validated.id, window, cx);
 }
 
-pub(crate) fn command_surface(
-    ed: &Editor,
-    cmd: &AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
-) -> Action {
-    let label: SharedString = label.into();
-    action(key, label.clone())
-        .authority(UiAuthority::for_editor(ed).with_scope(format!("{cmd:?}")))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded(px(3.0))
-        .text_xs()
-        .text_color(fg)
-        .bg(bg)
-        .hover(move |s| s.bg(hover))
-        .child(label)
-}
-
-#[allow(dead_code)]
-pub(crate) fn command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
-    cx: &mut Context<Editor>,
-) -> Action {
-    command_surface(ed, &cmd, label, key, fg, bg, hover).on_click(cx.listener(
-        move |target, _: &Activation, window, cx| {
-            target.run_command(cmd.clone(), window, cx);
-        },
-    ))
-}
-
 pub(crate) fn select_control(
     ed: &Editor,
     id: SelectId,
     arg: CommandArg,
     current_option: &str,
     key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
     cx: &mut Context<Editor>,
-) -> Action {
+) -> Button {
     let spec = select(id);
     assert_eq!(spec.arg, arg.kind(), "select argument mismatch");
     let resolved = spec.option_or_default(current_option);
-    action(key, spec.label)
+    crate::ui::adw::button(key, resolved.label)
+        .aria_label(spec.label)
+        .fill()
+        .drops()
         .authority(UiAuthority::for_editor(ed).with_scope(format!("{id:?}:{arg:?}:{current_option}")))
-        .role(Role::ComboBox)
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(5.0))
-        .text_xs()
-        .text_color(fg)
-        .bg(bg)
-        .hover(move |s| s.bg(hover))
-        .child(div().flex_1().min_w_0().truncate().child(resolved.label))
         .on_click(cx.listener(move |target, ev: &Activation, window, cx| {
             target.open_select(id, arg.clone(), ev.position(), window, cx);
         }))

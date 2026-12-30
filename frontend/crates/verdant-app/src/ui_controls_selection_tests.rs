@@ -8,9 +8,9 @@ impl Render for Harness {
         let surface = self.surface;
         self.editor.update(cx, |ed, cx| {
             let button = match surface {
-                1 => flat_command_button(ed, cmd, "Source selectable command", "source-flat-command", true, cx),
+                1 => flat_command_button(ed, cmd, "Source selectable command", "source-flat-command", Some(true), cx),
                 2 => crate::view::switch_row(ed, cmd, "source-switch-row", "Source selectable command", None, true, cx),
-                _ => selectable_command_button(ed, cmd, "Source selectable command", "source-selectable-command", true, cx),
+                _ => selectable_command_button(ed, cmd, "Source selectable command", "source-selectable-command", Some(true), cx),
             };
             button.w(px(240.)).h(px(40.)).into_any_element()
         })

@@ -24,13 +24,13 @@ fn every_paint_token_resolves_in_both_appearances() {
             dark: _, pride: _, window, surface, headerbar, view, card, popover, shade, hover, checked,
             control, control_pressed, separator,
             text, text_secondary, text_tertiary, accent, accent_text, selection,
-            success, error, warning, roll_white, roll_black, grid_bar, grid_beat,
+            success, error, destructive, warning, roll_white, roll_black, grid_bar, grid_beat,
             grid_sub, key_white, key_black, playhead, lcd, meter_low, meter_high,
         } = theme;
         for color in [
             window, surface, headerbar, view, card, popover, shade, hover, checked, control, control_pressed, separator,
             text, text_secondary, text_tertiary, accent, accent_text, selection,
-            success, error, warning, roll_white, roll_black, grid_bar, grid_beat,
+            success, error, destructive, warning, roll_white, roll_black, grid_bar, grid_beat,
             grid_sub, key_white, key_black, playhead, lcd, meter_low, meter_high,
         ] {
             for channel in [color.r, color.g, color.b, color.a] {

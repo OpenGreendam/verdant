@@ -455,29 +455,28 @@ mod __pui_generated {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantGraphPointData0,)> = None;
-            let mut effect_2: Option<(VerdantGraphPointData2,)> = None;
+            let mut effect_1: Option<(VerdantGraphPointData2,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_3: String = String::from(self.props.authority.as_str());
+            let local_2: String = String::from(self.props.authority.as_str());
             if !arg_0 {
                 pending_0.write(String::from("pressed"));
             }
-            effect_1 = Some((VerdantGraphPointData0 {
-                authority: String::from(local_3.as_str()),
-            },));
+            let local_3: VerdantGraphPointData0 = VerdantGraphPointData0 {
+                authority: String::from(local_2.as_str()),
+            };
             if arg_0 {
                 let local_4: f64 = self.props.x;
                 let local_5: f64 = self.props.y;
                 pending_0.write(String::from("idle"));
                 pending_1.write(local_4);
                 pending_2.write(local_5);
-                effect_2 = Some((VerdantGraphPointData2 {
+                effect_1 = Some((VerdantGraphPointData2 {
                     x: local_4,
                     y: local_5,
                     reset: true,
-                    authority: local_3,
+                    authority: local_2,
                 },));
             }
             let mut changed = false;
@@ -497,11 +496,9 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
+            cx.emit(VerdantGraphPointSignal::selected(local_3));
             if let Some(prepared_6) = effect_1.take() {
-                cx.emit(VerdantGraphPointSignal::selected(prepared_6.0));
-            }
-            if let Some(prepared_7) = effect_2.take() {
-                cx.emit(VerdantGraphPointSignal::valueCommit(prepared_7.0));
+                cx.emit(VerdantGraphPointSignal::valueCommit(prepared_6.0));
             }
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
@@ -517,25 +514,24 @@ mod __pui_generated {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantGraphPointData1,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: String = String::from(pending_0.read().as_str());
-            if local_2.as_str() == "idle" {
+            let local_1: String = String::from(pending_0.read().as_str());
+            if local_1.as_str() == "idle" {
                 return ActionOutcome::Committed;
             }
-            if local_2.as_str() == "pressed" && !arg_2 {
+            if local_1.as_str() == "pressed" && !arg_2 {
                 return ActionOutcome::Committed;
             }
             pending_0.write(String::from("dragging"));
             pending_1.write(arg_0);
             pending_2.write(arg_1);
-            effect_1 = Some((VerdantGraphPointData1 {
+            let local_2: VerdantGraphPointData1 = VerdantGraphPointData1 {
                 x: arg_0,
                 y: arg_1,
                 authority: String::from(self.props.authority.as_str()),
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -553,9 +549,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantGraphPointSignal::valuePreview(prepared_3.0));
-            }
+            cx.emit(VerdantGraphPointSignal::valuePreview(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -570,19 +564,18 @@ mod __pui_generated {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantGraphPointData2,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
             pending_0.write(String::from("idle"));
             pending_1.write(self.props.x);
             pending_2.write(self.props.y);
-            effect_1 = Some((VerdantGraphPointData2 {
+            let local_1: VerdantGraphPointData2 = VerdantGraphPointData2 {
                 x: arg_0,
                 y: arg_1,
                 reset: arg_2,
                 authority: String::from(self.props.authority.as_str()),
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -600,9 +593,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantGraphPointSignal::valueCommit(prepared_2.0));
-            }
+            cx.emit(VerdantGraphPointSignal::valueCommit(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -700,34 +691,28 @@ mod __pui_generated {
         }
 
         fn __pui_action_26(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantGraphPointData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantGraphPointData0 {
+            let local_1: VerdantGraphPointData0 = VerdantGraphPointData0 {
                 authority: String::from(self.props.authority.as_str()),
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantGraphPointSignal::contextMenu(prepared_2.0));
-            }
+            cx.emit(VerdantGraphPointSignal::contextMenu(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_27(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantGraphPointData4,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantGraphPointData4 {
+            let local_1: VerdantGraphPointData4 = VerdantGraphPointData4 {
                 axis: String::from(self.field_3.as_str()),
                 authority: String::from(self.props.authority.as_str()),
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantGraphPointSignal::exactEntry(prepared_2.0));
-            }
+            cx.emit(VerdantGraphPointSignal::exactEntry(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

@@ -420,16 +420,15 @@ mod __pui_generated {
         ) -> ActionOutcome {
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantOverlayControlData2,)> = None;
             if self.field_1 || self.props.authority.as_str() != arg_1.as_str() {
                 return ActionOutcome::Committed;
             }
             pending_2.write(true);
             pending_3.write(arg_0);
-            effect_1 = Some((VerdantOverlayControlData2 {
+            let local_1: VerdantOverlayControlData2 = VerdantOverlayControlData2 {
                 index: arg_0,
                 authority: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_2.finish() {
                 changed |= self.field_2 != next;
@@ -443,9 +442,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantOverlayControlSignal::responded(prepared_2.0));
-            }
+            cx.emit(VerdantOverlayControlSignal::responded(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -458,22 +455,20 @@ mod __pui_generated {
         ) -> ActionOutcome {
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantOverlayControlData1,)> = None;
-            let mut effect_2: Option<(VerdantOverlayControlData2,)> = None;
             if self.field_1 || self.props.authority.as_str() != arg_1.as_str() {
                 return ActionOutcome::Committed;
             }
-            let local_3: f64 = self.props.cancelChoice;
+            let local_1: f64 = self.props.cancelChoice;
             pending_2.write(true);
-            pending_3.write(local_3);
-            effect_1 = Some((VerdantOverlayControlData1 {
+            pending_3.write(local_1);
+            let local_2: VerdantOverlayControlData1 = VerdantOverlayControlData1 {
                 reason: arg_0,
-                choice: local_3,
-            },));
-            effect_2 = Some((VerdantOverlayControlData2 {
-                index: local_3,
+                choice: local_1,
+            };
+            let local_3: VerdantOverlayControlData2 = VerdantOverlayControlData2 {
+                index: local_1,
                 authority: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_2.finish() {
                 changed |= self.field_2 != next;
@@ -487,12 +482,8 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_4) = effect_1.take() {
-                cx.emit(VerdantOverlayControlSignal::dismissRequested(prepared_4.0));
-            }
-            if let Some(prepared_5) = effect_2.take() {
-                cx.emit(VerdantOverlayControlSignal::responded(prepared_5.0));
-            }
+            cx.emit(VerdantOverlayControlSignal::dismissRequested(local_2));
+            cx.emit(VerdantOverlayControlSignal::responded(local_3));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -500,20 +491,19 @@ mod __pui_generated {
         fn __pui_action_21(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantOverlayControlData2,)> = None;
             if self.field_1 || self.props.authority.as_str() != arg_0.as_str() {
                 return ActionOutcome::Committed;
             }
             if !self.props.hasDefaultChoice {
                 return ActionOutcome::Committed;
             }
-            let local_2: f64 = self.props.defaultChoice;
+            let local_1: f64 = self.props.defaultChoice;
             pending_2.write(true);
-            pending_3.write(local_2);
-            effect_1 = Some((VerdantOverlayControlData2 {
-                index: local_2,
+            pending_3.write(local_1);
+            let local_2: VerdantOverlayControlData2 = VerdantOverlayControlData2 {
+                index: local_1,
                 authority: arg_0,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_2.finish() {
                 changed |= self.field_2 != next;
@@ -527,9 +517,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantOverlayControlSignal::responded(prepared_3.0));
-            }
+            cx.emit(VerdantOverlayControlSignal::responded(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

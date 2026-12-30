@@ -45,19 +45,19 @@ pub fn toolbar(ed:&Editor,cx:&mut Context<Editor>)->impl IntoElement{
             let name=if clip.name.is_empty(){std::path::Path::new(&clip.source.path).file_name().unwrap_or_default().to_string_lossy().into_owned()}else{clip.name.clone()};
             format!("{} · {:.3} s · {:+.1} dB · {:.3}×{}{}",name,clip.duration_seconds(),20.0*clip.gain.max(1e-6).log10(),clip.playback_rate,if clip.preserve_pitch{" · 保持音高"}else{""},if clip.reversed{" · 反向"}else{""})
         }else{"导入音频后可拖动边缘裁剪；Shift 多选，Alt 暂停吸附".into()};
-    div().id("audio-edit-toolbar").h(px(34.0)).flex_none().flex().items_center().gap(px(5.0)).px(px(8.0))
+    div().id("audio-edit-toolbar").h(px(40.0)).flex_none().flex().items_center().gap(px(4.0)).px(px(8.0))
         .bg(th.surface).border_b_1().border_color(th.shade).text_sm()
         .children([
             ("选择","音频选择工具 · Shift 点击多选",AudioUiAction::SelectTool,!ed.integrations.audio_edit.range_tool),
             ("范围","拖动选择时间与轨道范围",AudioUiAction::RangeTool,ed.integrations.audio_edit.range_tool),
             ("分割","在播放头或选区边界切分",AudioUiAction::Split,false),
-            ("音频片段 ▾","剪切、淡化、变速与合并",AudioUiAction::Menu,false),
-        ].into_iter().map(|(label,description,action,selected)|crate::ui::controls::action(SharedString::from(format!("audio-tool-{label}")),description)
+            ("音频片段","剪切、淡化、变速与合并",AudioUiAction::Menu,false),
+        ].into_iter().map(|(label,description,action,selected)|crate::ui::adw::button(SharedString::from(format!("audio-tool-{label}")),label)
+            .flat().compact().aria_label(description).tooltip(description)
             .authority(crate::ui::UiAuthority::for_editor(ed))
-            .when(matches!(action,AudioUiAction::SelectTool|AudioUiAction::RangeTool),|button|button.aria_selected(selected))
-            .h(px(26.0)).px(px(9.0)).flex().items_center().rounded(px(6.0)).cursor_pointer()
-            .bg(if selected{th.control}else{th.surface}).hover(move|style|style.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-            .child(label).on_click(cx.listener(move|ed,_,window,cx|{
+            .when(matches!(action,AudioUiAction::SelectTool|AudioUiAction::RangeTool),|button|button.selected(selected))
+            .when(matches!(action,AudioUiAction::Menu),|button|button.drops())
+            .on_click(cx.listener(move|ed,_,window,cx|{
                 crate::ui::gesture_surface::focus_commands("audio",window,cx);if let Err(error)=ed.run_audio_ui(action,window,cx){ed.notice(error);cx.notify();}
             }))))
         .child(div().flex_1().min_w_0().truncate().text_xs().text_color(th.text_secondary).child(detail))

@@ -7,6 +7,7 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod adw;
 pub(crate) mod collection;
 pub(crate) mod controls;
 pub(crate) mod drag;

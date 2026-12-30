@@ -191,10 +191,10 @@ impl ValueEntry {
                     .flex()
                     .justify_end()
                     .gap(px(8.0))
-                    .child(crate::ui_controls::selectable_button("value-cancel", "取消", false, th).on_click(cx.listener(|view, _, window, cx| {
+                    .child(crate::ui::adw::button("value-cancel", "取消").on_click(cx.listener(|view, _, window, cx| {
                         view.text.update(cx, |field, cx| field.request_cancel(window, cx));
                     })))
-                    .child(crate::ui_controls::selectable_button("value-apply", "应用", true, th).on_click(cx.listener(|view, _, window, cx| {
+                    .child(crate::ui::adw::button("value-apply", "应用").suggested().on_click(cx.listener(|view, _, window, cx| {
                         view.text.update(cx, |field, cx| field.request_submit(window, cx));
                     }))),
             )

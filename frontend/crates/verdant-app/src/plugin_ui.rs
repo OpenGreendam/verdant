@@ -8,7 +8,6 @@
 //! Every remap pauses and invalidates old automation; playback resumes only
 //! after its chain and a timeline for the current document/build are acknowledged.
 //! Device changes never enter this path; host startup stays on the worker.
-use crate::ui_controls::AdwStates;
 
 use super::*;
 use verdant_audio::engine::{ChainInput, MASTER_BUS};
@@ -121,13 +120,13 @@ impl Editor {
         row = row.child(div().text_xs().text_color(th.text_secondary).child(format!("{min} … {max} · {}", if param.step_count > 0 { format!("步长 {step}") } else { "连续 · Shift 微调".into() })))
             .child(div().h(px(20.)).w_full().child(control))
             .child(div().flex().items_center().gap(px(7.))
-                .child(browser_button("decrease", "−", false, th).disabled(busy).aria_label(format!("减小 {}", param.name))
+                .child(browser_button("decrease", "−", false).disabled(busy).aria_label(format!("减小 {}", param.name))
                     .on_click(move |event,window,cx| { if let Some(source)=down.borrow().clone() { source.adjust(-1.0, event.modifiers().shift, window, cx); } }))
                 .child(div().flex_1().text_xs().text_color(th.text_secondary).child("拖拽滑块调节 · 双击滑块复位"))
-                .child(browser_button("increase", "+", false, th).disabled(busy).aria_label(format!("增大 {}", param.name))
+                .child(browser_button("increase", "+", false).disabled(busy).aria_label(format!("增大 {}", param.name))
                     .on_click(move |event,window,cx| { if let Some(source)=up.borrow().clone() { source.adjust(1.0, event.modifiers().shift, window, cx); } })));
         if let Some(default)=default {
-            row=row.child(browser_button("reset-default",format!("恢复默认值 {default}"),false,th).disabled(busy)
+            row=row.child(browser_button("reset-default",format!("恢复默认值 {default}"),false).disabled(busy)
                 .on_click(move |_,window,cx| { if let Some(source)=actions.borrow().clone() { source.reset(window, cx); } }));
         }
         row.into_any_element()
@@ -237,11 +236,8 @@ impl PluginBrowserWindow {
     }
 }
 
-fn browser_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, selected: bool, th: Theme) -> crate::ui::controls::Action {
-    let label = label.into();
-    crate::ui::controls::action(id, label.clone())
-        .px(px(10.)).py(px(6.)).rounded(px(6.)).raised_states(th, selected)
-        .text_sm().font_weight(if selected { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL }).child(label)
+fn browser_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, selected: bool) -> crate::ui::adw::Button {
+    crate::ui::adw::button(id, label).compact().selected(selected)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -282,7 +278,7 @@ impl PluginBrowserWindow {
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                     .child(div().text_sm().child(desc.name.clone()))
                     .child(div().text_xs().text_color(th.text_secondary).child(format!("{} · {} · {}",desc.vendor,desc.format.tag().to_uppercase(),desc.version))))
-                .child(browser_button(SharedString::from(format!("plugin-insert-{index}")),"插入",false,th)
+                .child(browser_button(SharedString::from(format!("plugin-insert-{index}")),"插入",false)
                     .aria_label(format!("插入 {}",desc.name))
                     .on_click(move|_,window,cx|choose.choose(index, false, &choose_basis, window, cx))));
         }
@@ -302,7 +298,7 @@ impl PluginBrowserWindow {
         let mut formats=div().id("plugin-browser-formats").role(gpui::Role::TabList).flex().gap(px(6.));
         for(index,(label,format))in choices.into_iter().enumerate(){
             let view=cx.entity();
-            formats=formats.child(browser_button(label,label,self.browser.format==format,th).role(gpui::Role::Tab).aria_selected(self.browser.format==format)
+            formats=formats.child(browser_button(label,label,self.browser.format==format).role(gpui::Role::Tab).selected(self.browser.format==format)
                 .navigation(index,choices.len(),move|index,_,cx| {if let Some((_,format))=choices.get(index){view.update(cx,|view,cx|{view.browser.format=*format;view.selected=0;cx.notify();});}})
                 .on_click(cx.listener(move|view,_,_,cx|{view.browser.format=format;view.selected=0;cx.notify();})));
         }
@@ -348,7 +344,7 @@ impl PluginBrowserWindow {
             .font_family(crate::theme::system_ui_font(&cx.text_system().all_font_names()))
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
             .child(div().flex().items_center().gap(px(10.)).child(div().flex_1().text_lg().child(format!("插入效果 · 槽位 {}",self.slot+1)))
-                .child(browser_button("rescan",if self.scanning{"扫描中…"}else{"重新扫描"},false,th).disabled(self.scanning)
+                .child(browser_button("rescan",if self.scanning{"扫描中…"}else{"重新扫描"},false).disabled(self.scanning)
                     .on_click(cx.listener(|view,_,_,cx|view.rescan(cx)))))
             .child(self.search.clone()).child(formats)
             .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个插件 · 名称 / 厂商 / 格式")))

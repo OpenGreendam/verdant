@@ -81,12 +81,11 @@ impl Preview {
         let cancel_auth = authority.clone();
         let accept_auth = authority.clone();
         let mut actions = div().flex().flex_wrap().justify_end().gap(px(8.))
-            .child(crate::ui_controls::selectable_button("import-preview-cancel", "取消", false, th)
+            .child(crate::ui::adw::button("import-preview-cancel", "取消")
                 .authority(authority.clone().with_scope("cancel"))
                 .on_click(move |_, window, cx| cancel.choose(0, &cancel_auth, window, cx)));
         if count > 0 {
-            actions = actions.child(crate::ui_controls::selectable_button("import-preview-accept",
-                format!("导入转换预设（{count} 个）"), true, th)
+            actions = actions.child(crate::ui::adw::button("import-preview-accept", format!("导入转换预设（{count} 个）")).suggested()
                 .authority(authority.clone().with_scope("accept"))
                 .on_click(move |_, window, cx| accept.choose(1, &accept_auth, window, cx)));
         }

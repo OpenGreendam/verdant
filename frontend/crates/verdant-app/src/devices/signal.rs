@@ -30,9 +30,9 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         .child(div().flex_1().text_xs().text_color(th.text_secondary).child(format!("{} · 电平 {:.0} ms · {} {:.0} ms · 音频累计 {:.2} s", if stale { "上次音频" } else { "实时信号" }, window_ms,
             if waveform { "波形" } else { "频谱" }, if waveform { wave_ms } else { window_ms }, snapshot.frames_total as f64 / snapshot.sample_rate.max(1.))));
     for (show_waveform, label) in [(false, "频谱"), (true, "波形")] {
-        header = header.child(crate::ui_controls::selectable_button(format!("signal-mode-{slot}-{show_waveform}"), label, waveform == show_waveform, th)
+        header = header.child(crate::ui::adw::button(format!("signal-mode-{slot}-{show_waveform}"), label).selected(waveform == show_waveform)
             .authority(authority.clone())
-            .role(Role::Tab).tab_index(0)
+            .role(Role::Tab)
             .on_click(cx.listener(move |ed, _, _, cx| {
                 ed.device_anim.entry(key).or_insert_with(|| DeviceAnim::settled(Vec::new(), Instant::now())).signal_waveform = show_waveform;
                 cx.notify();
@@ -45,9 +45,9 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
             }}));
     }
     let reset_target = owner.clone();
-    header = header.child(crate::ui_controls::selectable_button(format!("meters-reset-{slot}"), "重置计量", false, th)
+    header = header.child(crate::ui::adw::button(format!("meters-reset-{slot}"), "重置计量")
         .authority(authority)
-        .tab_index(0).on_click(cx.listener(move |ed, _, _, cx| {
+        .on_click(cx.listener(move |ed, _, _, cx| {
             if !ed.device_target_matches(&reset_target, slot, key) { return; }
             if slot == crate::instrument::INSTRUMENT_SLOT {
                 if let DeviceTarget::Track(track) = &reset_target { ed.reset_instrument_meters(track, cx); }

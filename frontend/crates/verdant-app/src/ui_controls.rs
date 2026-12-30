@@ -2,8 +2,7 @@
 //! controls, draggable pane splitters, and timeline scroll/zoom bars.
 
 use gpui::{
-    App, Context, CursorStyle, Div, Entity,
-    FontWeight, Global, HitboxBehavior, IntoElement,
+    App, Context, CursorStyle, Div, Entity, Global, HitboxBehavior, IntoElement,
     Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
     svg,
 };
@@ -21,8 +20,9 @@ use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::b;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::controls::{Activation, action};
 
 pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 
@@ -278,118 +278,32 @@ pub(crate) fn states(th: Theme, checked: bool, flat: bool) -> (gpui::Rgba, gpui:
     else { (th.control, th.control_pressed, th.checked) }
 }
 
-/// Ordinary button with unmistakable visual active state, uniform `BAR_BTN_H` height, and WCAG >= 4.5 contrast.
-pub fn selectable_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    active: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(active)
-        .h(px(BAR_BTN_H))
-        .px(px(11.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, active)
-        .text_sm()
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(th.text)
-        .child(label)
-}
-
-/// Button with a leading Lucide SVG icon and uniform `BAR_BTN_H` height.
-pub fn icon_selectable_button(
-    id: impl Into<SharedString>,
-    icon_name: &'static str,
-    label: impl Into<SharedString>,
-    active: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    let fg = th.text;
-    action(id.into(), label.clone())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(active)
-        .h(px(BAR_BTN_H))
-        .px(px(11.0))
-        .gap(px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, active)
-        .text_sm()
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(fg)
-        .child(svg().path(icon(icon_name)).size(px(13.5)).flex_none().text_color(fg))
-        .child(label)
-}
-
-/// Native-style `<Select>` dropdown trigger with optional leading Lucide icon and trailing chevron.
-/// An AdwComboRow: a full-width row of a boxed list that opens a menu. Its
-/// icon and label sit at the row padding, aligned with neighbouring rows.
+/// A row of a list that opens a menu (AdwComboRow).
 pub fn combo_row(
     id: impl Into<SharedString>,
     leading_icon: Option<&'static str>,
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::ComboBox)
-        .aria_label(aria_name.into())
-        .w_full()
-        .min_h(px(50.0))
-        .px(px(12.0))
-        .gap(px(10.0))
-        .flex()
-        .items_center()
-        .flat_states(th, false)
-        .text_sm()
-        .text_color(th.text)
-        .when_some(leading_icon, |d, ic| {
-            d.child(svg().path(icon(ic)).size(px(16.0)).flex_none().text_color(th.text_secondary))
-        })
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(svg().path(icon("chevron-down")).size(px(14.0)).flex_none().text_color(th.text_secondary))
+) -> Button {
+    let row = adw::button(id.into(), label).row().drops().aria_label(aria_name);
+    match leading_icon {
+        Some(icon) => row.icon(icon),
+        None => row,
+    }
 }
 
+/// A button that shows the chosen option and opens a menu with the others.
 pub fn select_button(
     id: impl Into<SharedString>,
     leading_icon: Option<&'static str>,
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::ComboBox)
-        .aria_label(aria_name.into())
-        .h(px(PANEL_BTN_H))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, false)
-        .text_sm()
-        .text_color(th.text)
-        .when_some(leading_icon, |d, ic| {
-            d.child(svg().path(icon(ic)).size(px(13.5)).flex_none().text_color(th.text_secondary))
-        })
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(svg().path(icon("chevron-down")).size(px(13.0)).flex_none().text_color(th.text_secondary))
+) -> Button {
+    let button = adw::button(id.into(), label).fill().drops().aria_label(aria_name);
+    match leading_icon {
+        Some(icon) => button.icon(icon),
+        None => button,
+    }
 }
 
 /// Attach exactly one command consumer to a surface that has no listener yet.
@@ -397,10 +311,10 @@ pub fn select_button(
 pub(crate) fn bind_command_action(
     ed: &Editor,
     cmd: AppCommand,
-    action_el: Action,
-    active: bool,
+    action_el: Button,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
+) -> Button {
     let basis = UiAuthority::for_editor(ed);
     let authority = basis.clone().with_scope(format!("{cmd:?}"));
     let selection = ed.source_command_selection(&cmd);
@@ -421,136 +335,70 @@ pub(crate) fn bind_command_action(
     button
         .authority(authority)
         .role(if selection.is_some() { Role::Switch } else { Role::Button })
-        .aria_selected(selection.unwrap_or(active))
+        .map(|button| match selection.or(active) {
+            Some(selected) => button.selected(selected),
+            None => button,
+        })
 }
 
-/// Command button with explicit visual active state and uniform `BAR_BTN_H` height.
+/// A button that runs `cmd`, with the look and state of a toggle where the command has one.
 pub fn selectable_command_button(
     ed: &Editor,
     cmd: AppCommand,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let active = ed.source_command_selection(&cmd).unwrap_or(active);
-    let (rest, hover, _) = states(th, active, false);
-    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, action_el, active, cx)
-        .aria_label(label)
-        .h(px(BAR_BTN_H))
-        .py(px(0.0))
-        .px(px(11.0))
-        .rounded(px(6.0))
-        .text_sm()
-        .border_1()
-        .border_color(rest)
-        .pressed_state(th, active, false)
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+) -> Button {
+    bind_command_action(ed, cmd, adw::button(key, label).compact(), active, cx)
 }
 
-/// libadwaita "flat" button for header bars: no fill until hovered; the
-/// accent fill marks a toggle that is on.
+/// The same without a fill at rest, for header bars and tool bars.
 pub fn flat_command_button(
     ed: &Editor,
     cmd: AppCommand,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let active = ed.source_command_selection(&cmd).unwrap_or(active);
-    let (rest, hover, _) = states(th, active, true);
-    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, action_el, active, cx)
-        .aria_label(label)
-        .py(px(0.0))
-        .rounded(px(6.0))
-        .pressed_state(th, active, true)
+) -> Button {
+    selectable_command_button(ed, cmd, label, key, active, cx).flat()
 }
 
-/// Command button with a leading Lucide SVG icon, text label, and uniform `BAR_BTN_H` height.
 pub fn icon_command_button(
     ed: &Editor,
     cmd: AppCommand,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let fg = th.text;
-    // The command surface starts with an empty text child; a flex gap would
-    // also open space before the icon and push the content off centre, so
-    // the icon carries the spacing itself.
-    selectable_command_button(ed, cmd, "", key, active, cx)
-        .aria_label(label.clone())
-        .gap(px(0.0))
-        .child(svg().path(icon(icon_name)).size(px(13.5)).flex_none().mr(px(5.0)).text_color(fg))
-        .child(label)
+) -> Button {
+    selectable_command_button(ed, cmd, label, key, active, cx).icon(icon_name)
 }
 
-/// Flat header-bar button with a leading icon and a text label.
 pub fn flat_icon_command_button(
     ed: &Editor,
     cmd: AppCommand,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let fg = th.text;
-    flat_command_button(ed, cmd, "", key, active, cx)
-        .aria_label(label.clone())
-        .px(px(9.0))
-        .gap(px(0.0))
-        .text_sm()
-        .child(svg().path(icon(icon_name)).size(px(15.0)).flex_none().mr(px(6.0)).text_color(fg))
-        .child(label)
+) -> Button {
+    icon_command_button(ed, cmd, icon_name, label, key, active, cx).flat()
 }
 
-/// Select dropdown shell with uniform height and trailing Lucide chevron.
+/// The menu button of a generated option list.
 pub fn generated_select_button(
     ed: &Editor,
     id: SelectId,
     arg: Arg,
     key: impl Into<gpui::ElementId>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let th = ed.theme;
+) -> Button {
     let current = ed.current_select_option(id, &arg);
-    let spec = controls::select(id);
-    controls::select_control(
-        ed,
-        id,
-        arg,
-        current,
-        key,
-        th.text.into(),
-        th.control.into(),
-        th.control_pressed.into(),
-        cx,
-    )
-    .role(Role::ComboBox)
-    .aria_label(spec.label)
-    .h(px(PANEL_BTN_H))
-    .py(px(0.0))
-    .px(px(12.0))
-    .gap(px(8.0))
-    .text_sm()
-    .rounded(px(6.0))
-    .border_1()
-    .border_color(th.control)
-    .child(svg().path(icon("chevron-down")).size(px(13.0)).flex_none().text_color(th.text_secondary))
+    controls::select_control(ed, id, arg, current, key, cx)
 }
 
 pub fn numeric_label_zh(id: Num) -> &'static str {

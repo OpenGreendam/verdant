@@ -24,12 +24,65 @@ use super::{activation_origin, activation_owner};
 struct TestActionBounds(
     std::collections::HashMap<
         (gpui::WindowId, ElementId),
-        (String, Bounds<Pixels>, FocusHandle, ActionProps, Entity<VerdantActionControl>),
+        (String, Bounds<Pixels>, TestFocus, ActionProps, Option<Entity<VerdantActionControl>>),
     >,
 );
 
 #[cfg(test)]
+type TestFocus = Rc<dyn Fn(&mut Window, &mut App)>;
+
+#[cfg(test)]
 impl gpui::Global for TestActionBounds {}
+
+/// Records an Adwaita control under its name, as `Action` records itself.
+#[cfg(test)]
+pub(crate) fn register_test_press(
+    id: &ElementId,
+    label: &SharedString,
+    selected: Option<bool>,
+    disabled: bool,
+    press: Option<Rc<dyn Fn(&Activation, &mut Window, &mut App)>>,
+    focus: TestFocus,
+    window: &Window,
+    cx: &mut App,
+) {
+    let window = window.window_handle().window_id();
+    let props = ActionProps {
+        id: id.clone(),
+        label: label.clone(),
+        description: SharedString::default(),
+        role: if selected.is_some() { Role::Switch } else { Role::Button },
+        selected: selected.unwrap_or(false),
+        selectable: selected.is_some(),
+        disabled,
+        expanded: None,
+        tab_stop: true,
+        authority: UiAuthority::default(),
+    };
+    let presses = &mut cx.default_global::<TestActionKeyboardActivations>().0;
+    presses.insert((window, label.to_string()), Rc::new(move |window, cx| {
+        if let (Some(press), false) = (&press, disabled) {
+            press(&Activation {
+                origin: ActivationOrigin::Keyboard,
+                selected: selected == Some(false),
+                position: None,
+                modifiers: gpui::Modifiers::default(),
+                native: None,
+                native_context: None,
+            }, window, cx);
+        }
+    }));
+    let bounds = &mut cx.default_global::<TestActionBounds>().0;
+    let at = bounds.get(&(window, id.clone())).map(|entry| entry.1).unwrap_or_default();
+    bounds.insert((window, id.clone()), (label.to_string(), at, focus, props, None));
+}
+
+#[cfg(test)]
+pub(crate) fn place_test_press(window: gpui::WindowId, id: &ElementId, at: Bounds<Pixels>, cx: &mut App) {
+    if let Some(entry) = cx.default_global::<TestActionBounds>().0.get_mut(&(window, id.clone())) {
+        entry.1 = at;
+    }
+}
 
 #[cfg(test)]
 #[derive(Default)]
@@ -85,7 +138,7 @@ pub(crate) fn test_action_focus(window: &mut Window, label: &str, cx: &mut App) 
             .map(|(_, (_, _, f, _, _))| f.clone())
     });
     if let Some(focus) = focus {
-        window.focus(&focus, cx);
+        focus(window, cx);
         true
     } else {
         false
@@ -108,7 +161,7 @@ pub(crate) fn test_action_activation_count(window: &Window, label: &str, cx: &Ap
     cx.try_global::<TestActionBounds>().and_then(|g| {
         g.0.iter()
             .find(|((id, _), (name, ..))| *id == win && name == label)
-            .map(|(_, (_, _, _, _, proto))| proto.read(cx).projection().activationCount())
+            .and_then(|(_, (_, _, _, _, proto))| Some(proto.as_ref()?.read(cx).projection().activationCount()))
     })
 }
 
@@ -887,7 +940,7 @@ impl RenderOnce for Action {
                         }
                         cx.global_mut::<TestActionBounds>().0.insert(
                             (window.window_handle().window_id(), test_key.clone()),
-                            (test_label.to_string(), bounds, test_focus.clone(), test_props.clone(), proto_capture.clone()),
+                            (test_label.to_string(), bounds, { let focus = test_focus.clone(); Rc::new(move |window: &mut Window, cx: &mut App| window.focus(&focus, cx)) }, test_props.clone(), Some(proto_capture.clone())),
                         );
                     }
                 },

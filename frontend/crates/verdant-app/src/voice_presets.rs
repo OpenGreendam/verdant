@@ -1,7 +1,7 @@
 //! Track singer choices retain admitted source pins. Language choices select
 //! the ordinary per-track lyric frontend without rewriting explicit readings.
 
-use gpui::{AccessibleAction, Context, Div, div, prelude::*, px};
+use gpui::{Context, Div, div, prelude::*, px};
 use verdant_backend::wire::Capabilities;
 use verdant_domain::{Command, CommandBatch, Project, TrackId};
 use crate::editor::Editor;
@@ -68,10 +68,9 @@ impl Editor {
             }
         };
         controls = controls.child(
-            crate::ui_controls::combo_row("track-singer-picker", Some("mic-vocal"), singer_name, "选择轨道歌手", th)
+            crate::ui_controls::combo_row("track-singer-picker", Some("mic-vocal"), singer_name, "选择轨道歌手")
                 .authority(crate::ui::UiAuthority::for_editor(self))
-                .on_click(cx.listener(move |ed, _, window, cx| open_singers(ed, window, cx)))
-                .on_a11y_action(AccessibleAction::Click, crate::view::a11y_listener(cx, move |ed, _, window, cx| open_singers(ed, window, cx))),
+                .on_click(cx.listener(move |ed, _, window, cx| open_singers(ed, window, cx))),
         );
 
         let current_language = track.unknown.get("voice_language").and_then(|value| value["language"].as_str()).map(str::to_string);
@@ -117,12 +116,10 @@ impl Editor {
             }
             ed.show_menu(anchor, items, window, cx);
         };
-        let open_lang_a11y = open_lang_menu.clone();
         controls = controls.child(
-            crate::ui_controls::combo_row("track-language-picker", Some("globe"), lang_display, "选择演唱语言", th).border_t_1().border_color(th.shade)
+            crate::ui_controls::combo_row("track-language-picker", Some("globe"), lang_display, "选择演唱语言").border_t_1().border_color(self.theme.shade)
                 .authority(crate::ui::UiAuthority::for_editor(self))
-                .on_click(cx.listener(move |ed, ev: &crate::ui::Activation, window, cx| open_lang_menu(ed, ev.position(), window, cx)))
-                .on_a11y_action(AccessibleAction::Click, crate::view::a11y_listener(cx, move |ed, _, window, cx| open_lang_a11y(ed, window.mouse_position(), window, cx))),
+                .on_click(cx.listener(move |ed, ev: &crate::ui::Activation, window, cx| open_lang_menu(ed, ev.position(), window, cx))),
         );
         controls.when(segmented, |c| {
             c.child(div().px(px(12.0)).pb(px(10.0)).text_size(px(10.5)).text_color(th.text_secondary).child("本轨已配置多语言时间分段，分段内音符优先使用分段读音器"))

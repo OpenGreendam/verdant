@@ -21,13 +21,14 @@ use crate::disclosures::i18n::{self, Surface};
 use crate::editor::{Bottom, Editor, LaneTool, Tool, WorkerStatus};
 use crate::phoneme_lane::{PHONEME_LANE_H, timeline_phoneme_lane};
 use crate::theme::{Theme, mix};
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::adw::{Button, Variant};
+use crate::ui::controls::{Activation, action};
 use crate::ui::scroll;
 use crate::ui_controls::AdwStates;
 use crate::ui_controls::{
-    BAR_BTN_H, PANEL_BTN_H, RightDockTab, SplitterKind, WidthClass,
-    generated_select_button, horizontal_timeline_bar, icon_command_button, icon_selectable_button,
-    numeric_pill, route_short_name, select_button, selectable_button, selectable_command_button,
+    BAR_BTN_H, RightDockTab, SplitterKind, WidthClass,
+    generated_select_button, horizontal_timeline_bar, icon_command_button,
+    numeric_pill, route_short_name, select_button, selectable_command_button,
     splitter_bar,
 };
 
@@ -177,23 +178,8 @@ fn cached_view<V: Render>(view: &Entity<V>, style: StyleRefinement, a11y: bool) 
 }
 
 
-fn button(id: impl Into<SharedString>, label: impl Into<SharedString>, th: Theme) -> Action {
-    selectable_button(id, label, false, th)
-}
-
-fn toggle(id: &'static str, name: &'static str, active: bool, size: f32, th: Theme) -> Action {
-    action(id, name)
-        .role(Role::Button)
-        .aria_label(name)
-        .aria_selected(active)
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .when(active, |d| d.bg(th.checked))
-        .hover(move |s| s.bg(if active { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if active { th.checked } else { th.hover })))
-        .child(svg().path(icon(name)).size(px(16.0)).text_color(th.text))
+fn toggle(id: &'static str, icon: &'static str, name: &'static str, active: bool) -> crate::ui::adw::Button {
+    crate::ui::adw::icon_button(id, icon, name).compact().variant(Variant::Segment).selected(active)
 }
 
 pub fn command_button(
@@ -202,8 +188,8 @@ pub fn command_button(
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
     cx: &mut Context<Editor>,
-) -> Action {
-    selectable_command_button(ed, cmd, label, key, false, cx)
+) -> Button {
+    selectable_command_button(ed, cmd, label, key, None, cx)
 }
 
 fn command_icon(
@@ -212,17 +198,10 @@ fn command_icon(
     name: &'static str,
     label: &'static str,
     key: &'static str,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let th = ed.theme;
-    crate::ui_controls::flat_command_button(ed, cmd, "", key, active, cx)
-        .aria_label(label)
-        .size(px(crate::ui_controls::bar_button_size(ed.touch_ui)))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(svg().path(icon(name)).size(px(16.0)).text_color(th.text))
+) -> Button {
+    crate::ui_controls::bind_command_action(ed, cmd, crate::ui::adw::icon_button(key, name, label).compact(), active, cx)
 }
 
 pub fn numeric_field(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
@@ -318,16 +297,16 @@ pub(crate) fn switch(on: bool, th: Theme) -> Div {
 }
 
 /// AdwSwitchRow: title (and optional subtitle) with a switch; the whole row toggles.
-pub(crate) fn switch_row(ed: &Editor, cmd: AppCommand, key: &'static str, title: &str, subtitle: Option<String>, on: bool, cx: &mut Context<Editor>) -> Action {
+pub(crate) fn switch_row(ed: &Editor, cmd: AppCommand, key: &'static str, title: &str, subtitle: Option<String>, on: bool, cx: &mut Context<Editor>) -> Button {
     let th = ed.theme;
     let on = ed.source_command_selection(&cmd).unwrap_or(on);
-    let action = action(key, title.to_string())
-        .flex().items_center().gap(px(12.0)).cursor_pointer()
+    let row = crate::ui::adw::bare(key, title.to_string())
+        .fill()
         .child(div().flex_1().min_w_0().flex().flex_col()
             .child(div().text_sm().text_color(th.text).child(title.to_string()))
             .children(subtitle.map(|s| div().text_xs().text_color(th.text_secondary).child(s))))
         .child(switch(on, th));
-    crate::ui_controls::bind_command_action(ed, cmd, action, on, cx)
+    crate::ui_controls::bind_command_action(ed, cmd, row, Some(on), cx)
 }
 
 fn support_text(support: Support) -> String {
@@ -414,30 +393,26 @@ impl Editor {
         // a captured parameter drag that up would commit its toolbar-position
         // sample before the view switch could cancel it. Semantic activation
         // must call the same command directly, without inventing pointer input.
-        let view_switcher = div().id("view-switcher").role(Role::TabList).aria_label("主要编辑视图").flex().flex_none().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(8.0)).bg(th.control)
-            .child(toggle("editor-toggle", "piano", self.bottom == Bottom::Editor, btn - 4.0, th).aria_label("钢琴卷帘 (E)").role(Role::Tab)
+        let view_switcher = crate::ui::adw::linked().id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
+            .child(toggle("editor-toggle", "piano", "钢琴卷帘 (E)", self.bottom == Bottom::Editor).role(Role::Tab)
                 .navigation(0, 4, { let editor = cx.entity(); move |index, window, cx| {
                     if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
                 } })
-                .on_a11y_action(gpui::AccessibleAction::Click, a11y_listener(cx, |ed, _, w, cx| ed.show_bottom(Bottom::Editor, w, cx)))
                 .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Editor, w, cx))))
-            .child(toggle("mixer-toggle", "sliders-vertical", self.bottom == Bottom::Mixer, btn - 4.0, th).aria_label("混音器 (X)").role(Role::Tab)
+            .child(toggle("mixer-toggle", "sliders-vertical", "混音器 (X)", self.bottom == Bottom::Mixer).role(Role::Tab)
                 .navigation(1, 4, { let editor = cx.entity(); move |index, window, cx| {
                     if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
                 } })
-                .on_a11y_action(gpui::AccessibleAction::Click, a11y_listener(cx, |ed, _, w, cx| ed.show_bottom(Bottom::Mixer, w, cx)))
                 .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Mixer, w, cx))))
-            .child(toggle("table-toggle", "keyboard", self.bottom == Bottom::Table, btn - 4.0, th).aria_label("音符表 (T)").role(Role::Tab)
+            .child(toggle("table-toggle", "keyboard", "音符表 (T)", self.bottom == Bottom::Table).role(Role::Tab)
                 .navigation(2, 4, { let editor = cx.entity(); move |index, window, cx| {
                     if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
                 } })
-                .on_a11y_action(gpui::AccessibleAction::Click, a11y_listener(cx, |ed, _, w, cx| ed.show_bottom(Bottom::Table, w, cx)))
                 .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Table, w, cx))))
-            .child(toggle("devices-toggle", "sliders-horizontal", self.bottom == Bottom::Devices, btn - 4.0, th).aria_label("效果器链").role(Role::Tab)
+            .child(toggle("devices-toggle", "sliders-horizontal", "效果器链", self.bottom == Bottom::Devices).role(Role::Tab)
                 .navigation(3, 4, { let editor = cx.entity(); move |index, window, cx| {
                     if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
                 } })
-                .on_a11y_action(gpui::AccessibleAction::Click, a11y_listener(cx, |ed, _, w, cx| ed.show_bottom(Bottom::Devices, w, cx)))
                 .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Devices, w, cx))));
         let _ = top_menu_btn;
         let corners = crate::window_chrome::corner_radii(chrome);
@@ -462,26 +437,21 @@ impl Editor {
             // Start: views, history, title.
             .when(!phone, |bar| bar.child(view_switcher))
             .when(!phone, |bar| bar
-                .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", false, cx))
-                .child(command_icon(self, AppCommand::Redo, "redo-2", "重做 (Ctrl+Shift+Z)", "redo", false, cx)))
+                .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", None, cx))
+                .child(command_icon(self, AppCommand::Redo, "redo-2", "重做 (Ctrl+Shift+Z)", "redo", None, cx)))
             .when(medium_up, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-title-l", chrome, cx).max_w(px(24.0))).child(window_title))
             // Empty header stretches move the window.
             .child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx))
             // Centre: transport as one linked group, then the LCD.
-            .child(div().id("transport").flex().flex_none().items_center().rounded(px(8.0)).bg(th.control).overflow_hidden()
-            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::GoToStart, "skip-back", "回到开头", "go-start", false, cx).rounded_none()))
-            .child(command_icon(self, AppCommand::TogglePlay, if playing { "pause" } else { "play" }, "播放 / 暂停 (Space)", "play", playing, cx).rounded_none())
-            .child(command_icon(self, AppCommand::Stop, "square", "停止", "stop", false, cx).rounded_none())
+            .child(crate::ui::adw::linked().id("transport")
+            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::GoToStart, "skip-back", "回到开头", "go-start", None, cx)))
+            .child(command_icon(self, AppCommand::TogglePlay, if playing { "pause" } else { "play" }, "播放 / 暂停 (Space)", "play", Some(playing), cx))
+            .child(command_icon(self, AppCommand::Stop, "square", "停止", "stop", None, cx))
             .when(!phone, |bar| bar.child(
-                action("transport-record", if recording { "完成并提交 MIDI 录音" } else { "选择 MIDI 输入开始录音" })
-                    .aria_selected(recording)
-                    .size(px(btn))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(recording, |d| d.bg(th.error))
-                    .hover(move |s| s.bg(if recording { th.error } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if recording { th.error } else { th.hover })))
-                    .child(svg().path(icon("circle-dot")).size(px(16.0)).text_color(if recording { th.accent_text } else { th.error }))
+                crate::ui::adw::icon_button("transport-record", "circle-dot", if recording { "完成并提交 MIDI 录音" } else { "选择 MIDI 输入开始录音" })
+                    .compact()
+                    .selected(recording)
+                    .map(|button| if recording { button.variant(Variant::Destructive) } else { button.tint(th.error) })
                     .on_click(cx.listener(move |ed, _, w, cx| {
                         use crate::editor::integrations::IntegrationAction as I;
                         let act = if recording { I::FinishRecording } else { I::MidiPorts };
@@ -492,12 +462,12 @@ impl Editor {
             // space that is left and shows the position only.
             .child(div().h(px(36.0)).when(phone, |d| d.flex_1().min_w(px(112.0)).max_w(px(252.0))).when(!phone, |d| d.w(px(252.0)).flex_none())
                 .child(self.playback.anchor(crate::clock::Surface::Lcd)))
-            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleLoop, "repeat", "循环播放", "transport-loop", pb.looping, cx)))
-            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "bell", "节拍器", "transport-click", pb.metronome, cx)))
+            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleLoop, "repeat", "循环播放", "transport-loop", Some(pb.looping), cx)))
+            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "bell", "节拍器", "transport-click", Some(pb.metronome), cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
             .when(medium_up, |bar| bar.child(crate::ui::runtime_status::chip(runtime_label, runtime_tone, th, cx)))
             // End: render (badge carries errors), primary menu, dock.
-            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", self.scheduler.active().is_some(), cx)
+            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", Some(self.scheduler.active().is_some()), cx)
                 .relative()
                 .when(errors > 0, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
                     div().absolute().top(px(4.0)).right(px(4.0)).size(px(7.0)).rounded(px(3.5)).bg(th.error)))))
@@ -507,7 +477,7 @@ impl Editor {
                 .on_click(cx.listener(move |ed, ev: &Activation, w, cx| {
                     ed.main_menu(ev.position(), w, cx)
                 })))
-            .child(command_icon(self, AppCommand::ToggleRightDock, "panel-right", "右侧面板", "right-dock-toggle", self.right_dock_visible(), cx))
+            .child(command_icon(self, AppCommand::ToggleRightDock, "panel-right", "右侧面板", "right-dock-toggle", Some(self.right_dock_visible()), cx))
             .children(captions)
             .when(th.pride, |bar| bar.relative().child(
                 // Paint only: no hitbox, layout space, label or event handler.
@@ -549,9 +519,7 @@ impl Editor {
                     .child(div().size(px(10.0)).rounded(px(2.5)).bg(th.track(track.color.as_deref())))
                     .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(track.name.clone()))
                     .child(
-                        button("insp-rename-track", "重命名", th)
-                            .h(px(24.0))
-                            .px(px(7.0))
+                        crate::ui::adw::button("insp-rename-track", "重命名")
                             .on_click(cx.listener(move |ed, _, w, cx| {
                                 ed.run_command(AppCommand::RenameTrack(Some(rename_id.clone())), w, cx);
                             })),
@@ -559,7 +527,7 @@ impl Editor {
             );
         if let Some((name, preset)) = &instrument {
             track_section = track_section.child(row(name, preset.clone(), th))
-                .child(button("insp-open-instrument", "编辑乐器", th).h(px(PANEL_BTN_H))
+                .child(crate::ui::adw::button("insp-open-instrument", "编辑乐器")
                     .on_click(cx.listener(|ed, _, w, cx| {
                         let track = ed.session.track.clone();
                         ed.show_bottom(Bottom::Devices, w, cx);
@@ -581,36 +549,17 @@ impl Editor {
                     .flex()
                     .gap(px(5.0))
                     .child(
-                        selectable_command_button(
-                            self,
-                            AppCommand::MuteTrack(Some(track.id.clone())),
-                            "M 静音",
-                            "left-mute-btn",
-                            track.muted,
-                            cx,
-                        )
-                        .h(px(PANEL_BTN_H))
+                        selectable_command_button(self, AppCommand::MuteTrack(Some(track.id.clone())), "M 静音", "left-mute-btn", Some(track.muted), cx)
                         .flex_1(),
                     )
                     .child(
                         command_button(self, AppCommand::SoloTrack(Some(track.id.clone())), "S 独奏", "left-solo-btn", cx)
-                            .h(px(PANEL_BTN_H))
                             .flex_1()
-                            .aria_selected(track.solo)
-                            .border_1()
-                            .border_color(if track.solo { th.warning } else { th.control })
-                            .when(track.solo, |d| d.bg(th.warning).text_color(th.on_track()).font_weight(FontWeight::SEMIBOLD)),
+                            .selected(track.solo)
+                            .when(track.solo, |button| button.variant(Variant::Caution)),
                     )
                     .child(
-                        selectable_command_button(
-                            self,
-                            AppCommand::ToggleTrackAutomation(track.id.clone()),
-                            "A 自动化",
-                            "insp-track-auto",
-                            auto_open,
-                            cx,
-                        )
-                        .h(px(PANEL_BTN_H))
+                        selectable_command_button(self, AppCommand::ToggleTrackAutomation(track.id.clone()), "A 自动化", "insp-track-auto", Some(auto_open), cx)
                         .flex_1(),
                     ),
             );
@@ -726,8 +675,7 @@ impl Editor {
                 .child(row("歌词", if note.lyric.is_empty() { "（空）".into() } else { note.lyric.clone() }, th))
                 .child(row("当前读音", verdant_domain::pronunciation_display(&note.pronunciation), th))
                 .child(
-                    icon_command_button(self, AppCommand::EditLyric(id.clone()), "pencil", "内联编辑歌词 / 音标 (Enter)", "edit-lyric", false, cx)
-                        .h(px(PANEL_BTN_H)),
+                    icon_command_button(self, AppCommand::EditLyric(id.clone()), "pencil", "内联编辑歌词 / 音标 (Enter)", "edit-lyric", None, cx),
                 )
                 .child(
                     div()
@@ -750,7 +698,7 @@ impl Editor {
                         let nid = id.clone();
                         let full = format!("{lyric_base}/{py}");
                         let active = cur_py == py;
-                        selectable_button(SharedString::from(format!("insp-py-{ri}")), py, active, th).on_click(cx.listener(
+                        crate::ui::adw::button(SharedString::from(format!("insp-py-{ri}")), py).selected(active).on_click(cx.listener(
                             move |ed, _, _, cx| {
                                 ed.commit_lyric_text(&nid, &full, cx);
                             },
@@ -760,15 +708,7 @@ impl Editor {
 
             if note.pronunciation.alphabet.is_some() {
                 notes = notes.child(
-                    selectable_command_button(
-                        self,
-                        AppCommand::TogglePhonemeApproximation(id.clone()),
-                        if note.pronunciation.allow_approximation { "跨语言近似映射 · 已允许" } else { "允许跨语言近似映射" },
-                        "phoneme-approximation",
-                        note.pronunciation.allow_approximation,
-                        cx,
-                    )
-                    .h(px(PANEL_BTN_H)),
+                    selectable_command_button(self, AppCommand::TogglePhonemeApproximation(id.clone()), if note.pronunciation.allow_approximation { "跨语言近似映射 · 已允许" } else { "允许跨语言近似映射" }, "phoneme-approximation", Some(note.pronunciation.allow_approximation), cx),
                 );
             }
             if let Some(reading) = note.pronunciation.reading_provenance.as_ref().and_then(|value| value.get("reading")) {
@@ -795,13 +735,7 @@ impl Editor {
                         .child(div().text_xs().text_color(th.text_secondary).child("元音试音："))
                         .children(ns.english_vowel_proxies.iter().map(|v| {
                             let vowel = v.clone();
-                            selectable_button(
-                                SharedString::from(format!("vowel-{v}")),
-                                v.clone(),
-                                note.pronunciation.pinyin == *v,
-                                th,
-                            )
-                            .px(px(7.0))
+                            crate::ui::adw::button(SharedString::from(format!("vowel-{v}")), v.clone()).selected(note.pronunciation.pinyin == *v)
                             .on_click(cx.listener(move |ed, _, _, cx| ed.set_vowel(&vowel, cx)))
                         })),
                 );
@@ -815,15 +749,15 @@ impl Editor {
                         .flex_wrap()
                         .gap(px(4.0))
                         .child(
-                            selectable_button("vibrato-off", "无颤音", !vibrato_on, th)
+                            crate::ui::adw::button("vibrato-off", "无颤音").selected(!vibrato_on)
                                 .on_click(cx.listener(|ed, _, _, cx| ed.set_vibrato(None, cx))),
                         )
                         .children(VibratoPreset::ALL.into_iter().map(|preset| {
-                            button(SharedString::from(format!("insp-vib-{preset:?}")), preset.label(), th)
+                            crate::ui::adw::button(SharedString::from(format!("insp-vib-{preset:?}")), preset.label())
                                 .on_click(cx.listener(move |ed, _, _, cx| ed.apply_vibrato_preset(preset, cx)))
                         }))
                         .child(
-                            icon_selectable_button("vibrato-envelope-modal", "sliders-horizontal", "包络…", false, th)
+                            crate::ui::adw::button("vibrato-envelope-modal", "包络…").icon("sliders-horizontal")
                                 .on_click(cx.listener(|ed, _, w, cx| ed.open_vibrato_dialog(w, cx))),
                         ),
                 );
@@ -848,7 +782,7 @@ impl Editor {
                     .gap(px(6.0))
                     .child(div().text_xs().text_color(th.text_secondary).child(glide_status))
                     .child(
-                        selectable_button("portamento-auto", "重置自动", note.portamento_ms.is_none(), th)
+                        crate::ui::adw::button("portamento-auto", "重置自动").selected(note.portamento_ms.is_none())
                             .on_click(cx.listener(|ed, _, _, cx| ed.set_portamento(None, cx))),
                     ),
             );
@@ -859,14 +793,13 @@ impl Editor {
                 .child(div().text_xs().text_color(th.text_secondary).child(
                     self.consonant_velocity_disabled_reason(note)
                         .unwrap_or("值越大拍前辅音越短，元音始终对拍。下方音素表为手工预算，实际变化见计划与波形；默认使用字典设置，未设置时为 64。")))
-                .child(selectable_button("consonant-velocity-reset", "恢复读音默认 VEL", note.pronunciation.consonant_velocity.is_none(), th)
+                .child(crate::ui::adw::button("consonant-velocity-reset", "恢复读音默认 VEL").selected(note.pronunciation.consonant_velocity.is_none())
                     .disabled(note.pronunciation.consonant_velocity.is_none())
                     .on_click(cx.listener(move |ed, _, _, cx| ed.set_consonant_velocity(&reset_velocity, None, cx))))
                 .child(crate::lanes::phoneme_panel(self, entity.clone(), cx));
             if note.pronunciation.phoneme_durations_permille.is_some() {
                 phone_sec = phone_sec.child(
-                    command_button(self, AppCommand::ResetPhonemeDurations(id), "恢复默认音素时序", "reset-phonemes", cx)
-                        .h(px(PANEL_BTN_H)),
+                    command_button(self, AppCommand::ResetPhonemeDurations(id), "恢复默认音素时序", "reset-phonemes", cx),
                 );
             }
 
@@ -915,7 +848,7 @@ impl Editor {
         let active_phonemizer = settings.as_ref().map(|s| s.selected.clone()).unwrap_or_else(|| "默认读音器".into());
 
         let phonemizer_sec = section("默认读音器", th).child(
-            select_button("dock-phonemizer-select", Some("languages"), active_phonemizer, "选择默认读音器", th).on_click(cx.listener(
+            select_button("dock-phonemizer-select", Some("languages"), active_phonemizer, "选择默认读音器").on_click(cx.listener(
                 |ed, _, w, cx| {
                     ed.run_command(AppCommand::Integration(I::Phonemizers), w, cx);
                 },
@@ -940,21 +873,15 @@ impl Editor {
                             .items_center()
                             .gap(px(4.0))
                             .child(
-                                selectable_button(
-                                    SharedString::from(format!("dock-seg-{key}")),
-                                    format!("{tname} · {}:{}–{}:{} → {}", p0.bar, p0.beat, p1.bar, p1.beat, seg.selected),
-                                    false,
-                                    th,
-                                )
+                                crate::ui::adw::button(SharedString::from(format!("dock-seg-{key}")), format!("{tname} · {}:{}–{}:{} → {}", p0.bar, p0.beat, p1.bar, p1.beat, seg.selected))
                                 .flex_1()
                                 .on_click(cx.listener(move |ed, _, w, cx| {
                                     ed.run_command(AppCommand::Integration(I::EditSegment(edit_key.clone())), w, cx);
                                 })),
                             )
                             .child(
-                                selectable_button(SharedString::from(format!("dock-seg-del-{key}")), "×", false, th)
+                                crate::ui::adw::button(SharedString::from(format!("dock-seg-del-{key}")), "×")
                                     .w(px(26.0))
-                                    .px(px(0.0))
                                     .on_click(cx.listener(move |ed, _, w, cx| {
                                         ed.run_command(AppCommand::Integration(I::RemoveSegment(del_key.clone())), w, cx);
                                     })),
@@ -964,8 +891,7 @@ impl Editor {
             }
         }
         seg_sec = seg_sec.child(
-            icon_selectable_button("dock-add-segment", "plus", "添加多语言区间分段…", false, th)
-                .h(px(PANEL_BTN_H))
+            crate::ui::adw::button("dock-add-segment", "添加多语言区间分段…").icon("plus")
                 .on_click(cx.listener(|ed, _, w, cx| {
                     ed.run_command(AppCommand::Integration(I::AddSegment), w, cx);
                 })),
@@ -986,21 +912,15 @@ impl Editor {
                             .items_center()
                             .gap(px(4.0))
                             .child(
-                                selectable_button(
-                                    SharedString::from(format!("dock-dict-p-{key}")),
-                                    format!("词组 · {}", entry.lyrics.join("")),
-                                    false,
-                                    th,
-                                )
+                                crate::ui::adw::button(SharedString::from(format!("dock-dict-p-{key}")), format!("词组 · {}", entry.lyrics.join("")))
                                 .flex_1()
                                 .on_click(cx.listener(move |ed, _, w, cx| {
                                     ed.run_command(AppCommand::Integration(I::EditDictionaryEntry(k_edit.clone(), true)), w, cx);
                                 })),
                             )
                             .child(
-                                selectable_button(SharedString::from(format!("dock-dict-p-del-{key}")), "×", false, th)
+                                crate::ui::adw::button(SharedString::from(format!("dock-dict-p-del-{key}")), "×")
                                     .w(px(26.0))
-                                    .px(px(0.0))
                                     .on_click(cx.listener(move |ed, _, w, cx| {
                                         ed.run_command(AppCommand::Integration(I::RemoveDictionaryEntry(k_del.clone(), true)), w, cx);
                                     })),
@@ -1016,16 +936,15 @@ impl Editor {
                             .items_center()
                             .gap(px(4.0))
                             .child(
-                                selectable_button(SharedString::from(format!("dock-dict-l-{key}")), format!("单字 · {key}"), false, th)
+                                crate::ui::adw::button(SharedString::from(format!("dock-dict-l-{key}")), format!("单字 · {key}"))
                                     .flex_1()
                                     .on_click(cx.listener(move |ed, _, w, cx| {
                                         ed.run_command(AppCommand::Integration(I::EditDictionaryEntry(k_edit.clone(), false)), w, cx);
                                     })),
                             )
                             .child(
-                                selectable_button(SharedString::from(format!("dock-dict-l-del-{key}")), "×", false, th)
+                                crate::ui::adw::button(SharedString::from(format!("dock-dict-l-del-{key}")), "×")
                                     .w(px(26.0))
-                                    .px(px(0.0))
                                     .on_click(cx.listener(move |ed, _, w, cx| {
                                         ed.run_command(AppCommand::Integration(I::RemoveDictionaryEntry(k_del.clone(), false)), w, cx);
                                     })),
@@ -1036,8 +955,7 @@ impl Editor {
         }
         dict_sec = dict_sec
             .child(
-                icon_selectable_button("dock-add-dict", "plus", "新增词典词条…", false, th)
-                    .h(px(PANEL_BTN_H))
+                crate::ui::adw::button("dock-add-dict", "新增词典词条…").icon("plus")
                     .on_click(cx.listener(|ed, _, w, cx| {
                         ed.run_command(AppCommand::Integration(I::AddDictionaryEntry), w, cx);
                     })),
@@ -1054,8 +972,7 @@ impl Editor {
         let mut diagnostics = section("队列与预检", th)
             .child(row("渲染队列", format!("{ready} / {total} 乐句已就绪"), th))
             .child(
-                icon_command_button(self, AppCommand::RenderNow, "audio-waveform", "立即重新渲染全部乐句", "dock-render-now", false, cx)
-                    .h(px(PANEL_BTN_H)),
+                icon_command_button(self, AppCommand::RenderNow, "audio-waveform", "立即重新渲染全部乐句", "dock-render-now", None, cx),
             );
 
         let opening_vowel_is_late = self.plans.iter().filter_map(|plan| plan.phrases.first())
@@ -1064,8 +981,7 @@ impl Editor {
             .any(|note| note.nucleus_delay_seconds > 0.0);
         if opening_vowel_is_late {
             diagnostics = diagnostics.child(
-                button("shift-one-bar", "为曲首辅音留一小节前奏（所有音符后移）", th)
-                    .h(px(PANEL_BTN_H))
+                crate::ui::adw::button("shift-one-bar", "为曲首辅音留一小节前奏（所有音符后移）")
                     .on_click(cx.listener(|ed, _, _, cx| ed.shift_notes_one_bar(cx))),
             );
         }
@@ -1156,12 +1072,7 @@ impl Editor {
                         .items_center()
                         .gap(px(4.0))
                         .child(
-                            selectable_button(
-                                SharedString::from(format!("dock-fx-{slot}")),
-                                format!("{} · {}", slot + 1, spec.name),
-                                !spec.bypass,
-                                th,
-                            )
+                            crate::ui::adw::button(SharedString::from(format!("dock-fx-{slot}")), format!("{} · {}", slot + 1, spec.name)).selected(!spec.bypass)
                             .flex_1()
                             .on_click(cx.listener(move |ed, _, _, cx| {
                                 ed.bottom = Bottom::Mixer;
@@ -1186,16 +1097,7 @@ impl Editor {
             }
         }
         fx_sec = fx_sec.child(
-            icon_command_button(
-                self,
-                AppCommand::PluginAdd { track: track.id.clone(), slot: specs.len() },
-                "plus",
-                "添加插入效果器…",
-                "dock-add-fx",
-                false,
-                cx,
-            )
-            .h(px(PANEL_BTN_H)),
+            icon_command_button(self, AppCommand::PluginAdd { track: track.id.clone(), slot: specs.len() }, "plus", "添加插入效果器…", "dock-add-fx", None, cx),
         );
 
         div().flex().flex_col().child(diagnostics).child(fx_sec)
@@ -1217,7 +1119,7 @@ impl Editor {
                 .justify_between()
                 .text_xs()
                 .child(div().text_color(th.text_secondary).child(format!("当前步：{cur_pos} / {total_steps}")))
-                .child(button("open-history-win", "独立窗口…", th).on_click(cx.listener(|ed, _, w, cx| ed.show_history_panel(w, cx)))),
+                .child(crate::ui::adw::button("open-history-win", "独立窗口…").on_click(cx.listener(|ed, _, w, cx| ed.show_history_panel(w, cx)))),
         );
         let start_pos = (total_steps + 1).saturating_sub(10);
         for pos in (start_pos..=total_steps).rev() {
@@ -1264,7 +1166,7 @@ impl Editor {
             .child(row("工程", format!("{}{} · {} 轨 · {} 音符", self.revision(), if self.store().is_dirty() { " · 未保存" } else { "" },
                 self.project().tracks.len(), self.project().note_count()), th))
             .child(
-                select_button("choose-device", Some("volume-2"), dev_summary, "选择音频输出设备", th).on_click(cx.listener(
+                select_button("choose-device", Some("volume-2"), dev_summary, "选择音频输出设备").on_click(cx.listener(
                     |ed, ev: &Activation, window, cx| {
                         let items = ed.device_menu_items();
                         ed.show_menu(ev.position(), items, window, cx);
@@ -1272,10 +1174,10 @@ impl Editor {
                 )),
             )
             .child(div().text_xs().text_color(th.text_secondary).child(device_status_text(self.engine.device_status())))
-            .child(command_button(self, AppCommand::ReopenDevice, "重新连接音频设备", "recover-device", cx).h(px(PANEL_BTN_H)));
+            .child(command_button(self, AppCommand::ReopenDevice, "重新连接音频设备", "recover-device", cx));
 
         let mut backend = section("合成后端与资产状态", th)
-            .child(command_button(self, AppCommand::StartWorker, "重启合成后端", "restart-worker", cx).h(px(PANEL_BTN_H)));
+            .child(command_button(self, AppCommand::StartWorker, "重启合成后端", "restart-worker", cx));
         if let Some(caps) = caps {
             backend = backend.child(row("后端进程", caps.engine.clone(), th));
             let mut internal_total = 0usize;
@@ -1329,7 +1231,7 @@ impl Editor {
             .border_b_1()
             .border_color(th.shade)
             // Tools: an icon toggle group (labels are the tooltips / names).
-            .child(div().id("tool-group").role(Role::RadioGroup).aria_label("编辑工具").flex().flex_none().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(8.0)).bg(th.control)
+            .child(crate::ui::adw::linked().id("tool-group").role(Role::RadioGroup).aria_label("编辑工具")
                 .children([
                     (Tool::Pointer, "mouse-pointer-2", "指针 (V)"),
                     (Tool::Pencil, "pencil", "铅笔 (P)"),
@@ -1337,24 +1239,25 @@ impl Editor {
                     (Tool::Pitch, "spline", "音高笔"),
                 ].into_iter().enumerate().map(|(index, (tool, icon_name, label))| {
                     let on = self.tool == tool; let entity = cx.entity();
-                    crate::ui_controls::flat_command_button(self, AppCommand::SetTool(tool), "", SharedString::from(format!("tool-{icon_name}")), on, cx)
-                        .role(Role::RadioButton).aria_label(label).size(px(26.0)).px_0()
+                    let button = crate::ui::adw::icon_button(SharedString::from(format!("tool-{icon_name}")), icon_name, label).compact();
+                    crate::ui_controls::bind_command_action(self, AppCommand::SetTool(tool), button, Some(on), cx)
+                        .variant(Variant::Segment)
+                        .role(Role::RadioButton)
                         .navigation(index, 4, move |index, window, cx| {
                             if let Some(t) = [Tool::Pointer, Tool::Pencil, Tool::Eraser, Tool::Pitch].get(index) {
                                 entity.update(cx, |ed, cx| ed.run_command(AppCommand::SetTool(*t), window, cx));
                             }
                         })
-                        .child(svg().path(icon(icon_name)).size(px(15.0)).text_color(th.text))
                 })))
             .child(numeric_pill(self, Num::SnapGridTicks, Arg::None, "snap", true, cx).flex_none())
             .child(numeric_pill(self, Num::DefaultNoteTicks, Arg::None, "new-note-length", true, cx).flex_none())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::TogglePhonemeLane, "mic-vocal", "音素条", "roll-phoneme-toggle", self.layout.show_phoneme_lane, cx).h(px(28.0)).flex_none())
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::ToggleTempoLane, "BPM 线", "roll-tempo-toggle", self.layout.show_tempo_lane, cx).h(px(28.0)).flex_none().px(px(9.0)).text_sm())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenScaleDialog, "sliders-horizontal", scale_label, "roll-scale-btn", scale_active, cx).h(px(28.0)).flex_none())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleOtherTracks, "layers", "多轨重影", "roll-ghost-notes", self.integrations.other_tracks, cx).h(px(28.0)).flex_none())
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::TogglePhonemeLane, "mic-vocal", "音素条", "roll-phoneme-toggle", Some(self.layout.show_phoneme_lane), cx))
+            .child(crate::ui_controls::flat_command_button(self, AppCommand::ToggleTempoLane, "BPM 线", "roll-tempo-toggle", Some(self.layout.show_tempo_lane), cx))
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenScaleDialog, "sliders-horizontal", scale_label, "roll-scale-btn", Some(scale_active), cx))
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleOtherTracks, "layers", "多轨重影", "roll-ghost-notes", Some(self.integrations.other_tracks), cx))
             .child(div().flex_1())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitView, "maximize-2", "适合音符", "fit-notes", false, cx).h(px(28.0)).flex_none())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleF0Overlay, "activity", "F0 对照", "show-f0", self.show_f0, cx).h(px(28.0)).flex_none())
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitView, "maximize-2", "适合音符", "fit-notes", None, cx))
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleF0Overlay, "activity", "F0 对照", "show-f0", Some(self.show_f0), cx))
     }
 
     fn lane_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1375,13 +1278,13 @@ impl Editor {
             .border_t_1()
             .border_color(th.shade);
         // Parameter lanes: one toggle group (AdwToggleGroup).
-        let mut group = div().id("lane-group").role(Role::TabList).aria_label("参数泳道").flex().flex_none().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(8.0)).bg(th.control);
+        let mut group = crate::ui::adw::linked().id("lane-group").role(Role::TabList).aria_label("参数泳道");
         for (index,(param, has_data)) in params::ALL.into_iter().zip(self.active_param_data()).enumerate() {
             let active = param == self.param;
             let shown = self.integrations.lanes.contains(&param);
             let supported = params::support(param, route, caps).is_effective();
             let text_label = if has_data { format!("{} •", param.short()) } else { param.short().to_string() };
-            let mut tab_btn = selectable_button(SharedString::from(format!("lane-{}", param.short())), text_label, active, th);
+            let mut tab_btn = crate::ui::adw::button(SharedString::from(format!("lane-{}", param.short())), text_label).compact().variant(Variant::Segment).selected(active);
             if !supported && !active {
                 tab_btn = tab_btn.text_color(th.text_tertiary);
             }
@@ -1396,8 +1299,7 @@ impl Editor {
         }
         tabs = tabs.child(group);
         tabs.child(div().flex_1()).child(
-            crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleThreeLanes, "plus", "添加泳道", "add-lane", false, cx)
-                .h(px(28.0)).flex_none())
+            crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleThreeLanes, "plus", "添加泳道", "add-lane", None, cx))
     }
 
     fn curve_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1416,27 +1318,25 @@ impl Editor {
             .border_b_1()
             .border_color(th.shade)
             // Lane tools: one toggle group.
-            .child(div().id("lane-tool-group").flex().flex_none().items_center().p(px(2.0)).gap(px(2.0)).rounded(px(8.0)).bg(th.control)
+            .child(crate::ui::adw::linked().id("lane-tool-group")
                 .children([
-                    (LaneTool::Pencil, Some("pencil"), "自由绘制", "curve-Pencil"),
-                    (LaneTool::Line, Some("spline"), "直线", "curve-Line"),
-                    (LaneTool::Eraser, Some("eraser"), "擦除", "curve-Eraser"),
-                    (LaneTool::Select, Some("mouse-pointer-2"), "框选点", "curve-Select"),
+                    (LaneTool::Pencil, "pencil", "自由绘制", "curve-Pencil"),
+                    (LaneTool::Line, "spline", "直线", "curve-Line"),
+                    (LaneTool::Eraser, "eraser", "擦除", "curve-Eraser"),
+                    (LaneTool::Select, "mouse-pointer-2", "框选点", "curve-Select"),
                 ].into_iter().map(|(tool, ic, label, key)| {
                     let on = self.lane_tool == tool;
-                    crate::ui_controls::flat_command_button(self, AppCommand::SetLaneTool(tool), "", key, on, cx)
-                        .aria_label(label).h(px(24.0)).px(px(8.0)).text_sm()
-                        .children(ic.map(|ic| svg().path(icon(ic)).size(px(14.0)).mr(px(5.0)).text_color(th.text)))
-                        .child(label)
+                    crate::ui_controls::icon_command_button(self, AppCommand::SetLaneTool(tool), ic, label, key, Some(on), cx)
+                        .variant(Variant::Segment)
                 })))
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenTransformPoints, "sliders-horizontal", "点集变换…", "transform-points", false, cx).h(px(28.0)).flex_none())
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::CopyCurve, "复制曲线", "copy-curve", false, cx).h(px(28.0)).flex_none().px(px(9.0)).text_sm())
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::PasteCurve, "粘贴曲线", "paste-curve", false, cx).h(px(28.0)).flex_none().px(px(9.0)).text_sm())
+            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenTransformPoints, "sliders-horizontal", "点集变换…", "transform-points", None, cx))
+            .child(crate::ui_controls::flat_command_button(self, AppCommand::CopyCurve, "复制曲线", "copy-curve", None, cx))
+            .child(crate::ui_controls::flat_command_button(self, AppCommand::PasteCurve, "粘贴曲线", "paste-curve", None, cx))
             .when(self.param == Param::Pit, |d| {
                 d.child(
                     generated_select_button(self, SelectId::PitchRangeCents, Arg::None, "pitch-range-select", cx)
-                        .h(px(BAR_BTN_H))
-                        .flex_none()
+                        .compact()
+                        .flat()
                         .w(px(104.0)),
                 )
             })
@@ -1548,12 +1448,12 @@ impl Editor {
             // boxes, line up with the toolbars below; the boxes hang into the
             // margin.
             .child(pane_header(th).pl(px(1.0))
-                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::AddTrack, "plus", "人声轨", "add-track", false, cx).h(px(32.0)))
+                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::AddTrack, "plus", "人声轨", "add-track", None, cx))
                 .child(action("add-instrument-track", "添加乐器轨").h(px(32.0)).px(px(9.0)).flex().items_center().gap(px(6.0))
                     .rounded(px(6.0)).text_sm().cursor_pointer().hover(move |s| s.bg(th.hover)).active(move |s| s.bg(th.control_pressed))
                     .child(svg().path(icon("instrument")).size(px(15.0)).flex_none().text_color(th.text)).child("乐器轨")
                     .on_click(cx.listener(|ed, _, _, cx| ed.add_instrument_track(cx))))
-                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", false, cx).h(px(32.0)))
+                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
                 .child(div().flex_1())
                 .child(div().text_sm().text_color(th.text_secondary).child(format!("{} 条轨道", self.project().tracks.len()))))
             .child(crate::editor::integrations::audio_edit_ui::toolbar(self,cx))
@@ -1876,7 +1776,7 @@ impl Editor {
                     .bg(th.control)
                     .text_sm()
                     .child(div().flex_1().child(text.clone()))
-                    .child(button("dismiss-recovery", "知道了", th).on_click(cx.listener(|ed, _, _, cx| {
+                    .child(crate::ui::adw::button("dismiss-recovery", "知道了").on_click(cx.listener(|ed, _, _, cx| {
                         ed.recovered = None;
                         cx.notify();
                     })))
@@ -1938,6 +1838,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::resolve_appearance(window.appearance(), self.appearance_override, &self.prefs)
             .with_pride(self.theme.pride);
+        crate::ui::adw::set_theme(self.theme);
         #[cfg(not(any(target_os = "macos", windows)))]
         crate::alert::remember_theme(self.theme);
         let chrome = crate::window_chrome::ChromeState::read(window);

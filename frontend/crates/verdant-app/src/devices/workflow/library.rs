@@ -426,7 +426,7 @@ impl Library {
                         .child(div().text_xs().truncate().text_color(th.text_secondary).child(format!("{}{}{}", row.preset.category,
                             if row.preset.category.is_empty() || row.preset.tags.is_empty() { "" } else { " · " }, row.preset.tags.join(" · ")))))
                     .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" })))
-                .child(presentation::button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "★" } else { "☆" }, row.preset.favorite, th)
+                .child(crate::ui::adw::button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "★" } else { "☆" }).flat().compact().selected(row.preset.favorite)
                     .aria_label(if row.preset.favorite { "取消收藏预设" } else { "收藏预设" })
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(row) = view.rows.iter().find(|row| row.id == favorite).cloned() { view.favorite(row, cx); }
@@ -445,8 +445,8 @@ impl Library {
         categories.insert(String::new());
         for category in categories {
             let selected = self.category_filter == category; let value = category.clone();
-            category_list = category_list.child(presentation::button(format!("preset-category-{category}"), if category.is_empty() { "全部类别".to_string() } else { category }, selected, th)
-                .justify_start().on_click(cx.listener(move |view, _, _, cx| { view.category_filter = value.clone(); cx.notify(); })));
+            category_list = category_list.child(crate::ui::adw::button(format!("preset-category-{category}"), if category.is_empty() { "全部类别".to_string() } else { category }).flat().compact().selected(selected)
+                .fill().on_click(cx.listener(move |view, _, _, cx| { view.category_filter = value.clone(); cx.notify(); })));
         }
         let count = self.rows.iter().filter(|row| self.visible(row, &query)).count();
         let list = div().flex_1().min_w_0().min_h_0().child(self.results(overlay.clone(), overlay_auth.clone(), cx));
@@ -467,10 +467,10 @@ impl Library {
                     if row.preset.category.is_empty() || row.preset.author.is_empty() { "" } else { " · " }, row.preset.author)))
                 .child(div().text_sm().text_color(th.text_secondary).child(if row.preset.description.is_empty() { row.preset.tags.join(" · ") } else { row.preset.description.clone() }));
         } else { details = details.child(div().text_sm().text_color(th.text_secondary).child("选择预设查看作者、适用场景与使用建议")); }
-        let button = |id: &'static str, label: &'static str| presentation::button(id, label, false, th);
+        let button = |id: &'static str, label: &'static str| crate::ui::adw::button(id, label).flat().compact();
         let mut source = div().flex().items_center().gap(px(4.));
         for (value, label) in [(0u8, "全部"), (1, "内置预设"), (2, "我的预设")] {
-            source = source.child(presentation::button(format!("preset-source-{value}"), label, self.source_filter == value, th)
+            source = source.child(crate::ui::adw::button(format!("preset-source-{value}"), label).flat().compact().selected(self.source_filter == value)
                 .on_click(cx.listener(move |v, _, _, cx| { v.source_filter = value; cx.notify(); })));
         }
         let field = |label: &'static str, entity: Entity<TextField>| div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
@@ -494,17 +494,17 @@ impl Library {
             .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).child("预设库"))
                 .child(button("preset-import", "导入").on_click(cx.listener(|v, _, _, cx| v.import(cx))))
                 .child(button("preset-export", "导出").on_click(cx.listener(|v, _, _, cx| v.export(cx))))
-                .child(presentation::button("preset-save-panel", "保存当前声音", self.save_open, th).on_click(cx.listener(|v, _, _, cx| { v.save_open = !v.save_open; cx.notify(); })))
+                .child(crate::ui::adw::button("preset-save-panel", "保存当前声音").flat().compact().selected(self.save_open).on_click(cx.listener(|v, _, _, cx| { v.save_open = !v.save_open; cx.notify(); })))
                 .child(button("preset-close", "关闭").on_click(move |_, window, cx| overlay.choose(0, &overlay_auth, window, cx))))
             .when(!self.save_open, |d| d.child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(self.search.clone()))
-                .child(presentation::button("preset-favorites-only", "★ 收藏", self.favorites_only, th)
+                .child(crate::ui::adw::button("preset-favorites-only", "★ 收藏").flat().compact().selected(self.favorites_only)
                     .on_click(cx.listener(|view, _, _, cx| { view.favorites_only = !view.favorites_only; cx.notify(); }))))
             .child(div().flex().items_center().gap(px(8.)).child(source).child(div().flex_1())
                 .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个预设"))))
             .child(div().flex_1().min_h_0().flex().gap(px(12.)).child(category_list).child(list))
             .child(details)
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(presentation::button("preset-audition", "载入试听", true, th).disabled(count == 0).on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::ui::adw::button("preset-audition", "载入试听").compact().suggested().disabled(count == 0).on_click(cx.listener(|v, _, window, cx| {
                     let Some(source) = v.browser.clone() else { return };
                     let authority = UiAuthority::new("preset-results", v.generation, v.result_revision(cx));
                     source.choose_current(false, &authority, window, cx);

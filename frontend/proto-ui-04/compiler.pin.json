@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "0992e3d23a3aba8fc39a2ecdaaba16ec1c3c40da"
+    "revision": "d7cd4c078ff65c71c8f53ae6e244b9e0645d236f"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -10,6 +10,16 @@
   },
   "target": "gpui",
   "units": {
+    "adw-button": {
+      "source": "proto-ui-04/src/adw-button.proto.ts",
+      "name": "AdwButton",
+      "generated": "proto-ui-04/generated/adw-button/Component.rs"
+    },
+    "adw-toggle": {
+      "source": "proto-ui-04/src/adw-toggle.proto.ts",
+      "name": "AdwToggle",
+      "generated": "proto-ui-04/generated/adw-toggle/Component.rs"
+    },
     "runtime-status": {
       "source": "proto-ui-04/src/runtime-status.proto.ts",
       "name": "VerdantRuntimeStatus",

@@ -3,7 +3,6 @@
 //! child meters repaint independently of these controls and insert slots.
 //! Master bus owns a real Master Fader, Master Pan, Master Mute, Master
 //! Inserts and stereo peak/clip metering shared with offline WAV export.
-use crate::ui_controls::AdwStates;
 
 use gpui::{
     AccessibleAction, BorderStyle, Context, Entity, FontWeight,
@@ -22,10 +21,11 @@ use crate::paint::{Texts, b, flush_texts};
 use crate::theme::{Theme, mix};
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::adw::Button;
+use crate::ui::controls::{Activation, action};
 use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
 use crate::ui::scroll::{Engine, EngineBinding, viewport};
-use crate::ui_controls::{numeric_pill, selectable_button, selectable_command_button};
+use crate::ui_controls::{numeric_pill, selectable_command_button};
 
 pub const STRIP_W: f32 = 196.0;
 
@@ -104,10 +104,10 @@ impl ToggleTarget {
 
 /// Source-owned switch proposal with the same persisted or UI-only domain
 /// transaction as the previous command. The domain never recomputes `!value`.
-fn toggle_button(ed: &Editor, target: ToggleTarget, label: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Action {
+fn toggle_button(ed: &Editor, target: ToggleTarget, label: impl Into<SharedString>, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Button {
     let selected = target.current(ed).unwrap_or(false);
     let basis = mixer_authority(ed);
-    selectable_button(key, label, selected, ed.theme).role(Role::Switch)
+    crate::ui::adw::button(key.into(), label).compact().selected(selected).role(Role::Switch)
         .authority(basis.clone().with_scope(format!("{target:?}")))
         .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
             // Retained/queued actions can outlive a project switch or a newer
@@ -119,12 +119,12 @@ fn toggle_button(ed: &Editor, target: ToggleTarget, label: impl Into<SharedStrin
 
 /// Both master-insert surfaces consume the same source selection proposal.
 /// The editor owns slot identity, pending host work and the persisted write.
-pub(crate) fn master_insert_bypass_button(ed: &Editor, slot: usize, spec: &InsertSpec, key: &'static str, cx: &mut Context<Editor>) -> Action {
+pub(crate) fn master_insert_bypass_button(ed: &Editor, slot: usize, spec: &InsertSpec, key: &'static str, cx: &mut Context<Editor>) -> Button {
     let basis = mixer_authority(ed);
     let runtime = ed.live_master_insert(slot).map(|handle| handle.key());
     let busy = ed.inserts_loading || runtime.is_some_and(|key| ed.plugin_busy.contains(&key));
     let expected = spec.clone();
-    route_button(key, if spec.bypass { "启用" } else { "旁通" }, spec.bypass, ed.theme)
+    route_button(key, if spec.bypass { "启用" } else { "旁通" }, spec.bypass)
         .role(Role::Switch)
         .aria_label(format!("主总线插入 {} 旁通", slot + 1))
         .authority(basis.clone().with_scope(format!("master:{slot}:{}:{runtime:?}", spec.instance_id)))
@@ -285,7 +285,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                             master_insert_bypass_button(ed, slot, spec, "master-insert-bypass", cx),
                         )
                         .child(
-                            route_button("master-insert-remove", "移除", false, th).authority(mixer_authority(ed))
+                            route_button("master-insert-remove", "移除", false).authority(mixer_authority(ed))
                                 .disabled(busy)
                                 .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                                     if !busy { ed.remove_master_insert(slot, cx); }
@@ -331,8 +331,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         .child(div().text_xs().text_color(th.text_secondary).child("立体声输出 · 软削波保护"))
         .child(slots)
         .child(
-            route_button("add-master-insert", "+ 主总线插入…", false, th).authority(mixer_authority(ed))
-                .flex_none()
+            route_button("add-master-insert", "+ 主总线插入…", false).authority(mixer_authority(ed))
                 .on_click(cx.listener(|ed, _: &Activation, window, cx| {
                     master_plugin_picker(ed, window.mouse_position(), window, cx);
                     cx.stop_propagation();
@@ -367,14 +366,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                     .flex_1(),
                 ),
         )
-        .child(selectable_command_button(
-            ed,
-            AppCommand::ExportAudio,
-            if ed.export_busy { "正在导出…" } else { "导出 WAV…" },
-            "export-wav",
-            false,
-            cx,
-        ))
+        .child(selectable_command_button(ed, AppCommand::ExportAudio, if ed.export_busy { "正在导出…" } else { "导出 WAV…" }, "export-wav", None, cx))
 }
 
 fn master_plugin_picker(ed: &mut Editor, anchor: gpui::Point<gpui::Pixels>, window: &mut gpui::Window, cx: &mut Context<Editor>) {
@@ -529,7 +521,7 @@ fn strip(
                 ),
         )
         .child(slots)
-        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "+ 插入效果…", SharedString::from(format!("add-insert-{id}")), false, cx))
+        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "+ 插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx))
         .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
         .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
         .child(
@@ -552,11 +544,7 @@ fn strip(
                 .child(toggle_button(ed, ToggleTarget::TrackMute(id.clone()), "M", format!("mix-mute-{id}"), cx).flex_1())
                 .child(
                     toggle_button(ed, ToggleTarget::TrackSolo(id.clone()), "S", format!("mix-solo-{id}"), cx)
-                        .flex_1()
-                        .border_1()
-                        .rounded(px(6.0))
-                        .border_color(if header.solo { th.warning } else { th.control })
-                        .when(header.solo, |d| d.bg(th.warning).text_color(th.on_track()).font_weight(FontWeight::SEMIBOLD)),
+                        .flex_1(),
                 )
                 .child(
                     toggle_button(ed, ToggleTarget::TrackAutomation(id.clone()), "A", format!("mix-auto-{id}"), cx)
@@ -565,20 +553,8 @@ fn strip(
         )
 }
 
-fn route_button(key: &'static str, label: &'static str, selected: bool, th: Theme) -> Action {
-    action(key, label)
-        .aria_selected(selected)
-        .h(px(crate::ui_controls::BAR_BTN_H))
-        .flex_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .raised_states(th, selected)
-        .text_xs()
-        .font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(th.text)
-        .child(label)
+fn route_button(key: &'static str, label: &'static str, selected: bool) -> Button {
+    crate::ui::adw::button(key, label).compact().selected(selected)
 }
 
 fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyElement> {
@@ -607,7 +583,7 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
                 .items_center()
                 .gap(px(8.0))
                 .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(spec.name.clone()))
-                .child(route_button("close-params", "关闭", false, th).authority(mixer_authority(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
+                .child(route_button("close-params", "关闭", false).authority(mixer_authority(ed)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
                     ed.insert_panel = None;
                     cx.notify();
                 }))),
@@ -616,33 +592,12 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
             div()
                 .flex()
                 .gap(px(5.0))
-                .child(selectable_command_button(
-                    ed,
-                    AppCommand::BypassInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) },
-                    if spec.bypass { "启用" } else { "旁通" },
-                    "bypass",
-                    false,
-                    cx,
-                ))
-                .child(selectable_command_button(
-                    ed,
-                    AppCommand::RemoveInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) },
-                    "移除",
-                    "remove",
-                    false,
-                    cx,
-                )),
+                .child(selectable_command_button(ed, AppCommand::BypassInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) }, if spec.bypass { "启用" } else { "旁通" }, "bypass", None, cx))
+                .child(selectable_command_button(ed, AppCommand::RemoveInsert { track: track.clone(), slot: *slot, expected_key: ed.live_insert(track, *slot).map(|h| h.key()) }, "移除", "remove", None, cx)),
         );
     if let Some(handle) = ed.live_insert(track, *slot) {
         if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(selectable_command_button(
-                ed,
-                AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) },
-                "打开原生插件窗口",
-                "native-editor",
-                false,
-                cx,
-            ));
+            panel = panel.child(selectable_command_button(ed, AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) }, "打开原生插件窗口", "native-editor", None, cx));
         }
         let running = matches!(handle.status(), InsertStatus::Running);
         let busy = ed.inserts_loading || ed.plugin_busy.contains(&handle.key()) || !running;
@@ -654,9 +609,7 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
                     "refresh-params",
                     if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
                     false,
-                    th,
                 ).authority(mixer_authority(ed))
-                .flex_none()
                 .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if !busy {
                         ed.show_insert_params(refresh_track.clone(), refresh_slot, cx);
@@ -709,7 +662,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                 .items_center()
                 .gap(px(8.0))
                 .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("主总线 · {}", spec.name)))
-                .child(route_button("close-master-params", "关闭", false, th).authority(mixer_authority(ed)).flex_none().px(px(7.0)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
+                .child(route_button("close-master-params", "关闭", false).authority(mixer_authority(ed)).on_click(cx.listener(|ed, _: &Activation, _, cx| {
                     ed.master_insert_panel = None;
                     cx.notify();
                 }))),
@@ -722,7 +675,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                     master_insert_bypass_button(ed, slot, spec, "master-param-bypass", cx),
                 )
                 .child(
-                    route_button("master-param-remove", "移除", false, th).authority(mixer_authority(ed))
+                    route_button("master-param-remove", "移除", false).authority(mixer_authority(ed))
                         .disabled(busy)
                         .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                             if !busy { ed.remove_master_insert(slot, cx); }
@@ -732,7 +685,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
         );
     if let Some(handle) = ed.live_master_insert(slot) {
         if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(route_button("master-native-editor", "打开原生插件窗口", false, th).authority(mixer_authority(ed)).flex_none().on_click(cx.listener(
+            panel = panel.child(route_button("master-native-editor", "打开原生插件窗口", false).authority(mixer_authority(ed)).on_click(cx.listener(
                 move |ed, _: &Activation, _, cx| {
                     ed.open_master_insert_editor(slot, cx);
                     cx.stop_propagation();
@@ -748,9 +701,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
                     "refresh-master-params",
                     if !running { "插件已停止" } else if busy { "正在读取 / 提交…" } else { "刷新插件参数" },
                     false,
-                    th,
                 ).authority(mixer_authority(ed))
-                .flex_none()
                 .disabled(busy)
                 .on_click(cx.listener(move |ed, _: &Activation, _, cx| {
                     if !busy { ed.show_master_insert_params(slot, cx); }
@@ -1229,7 +1180,7 @@ mod source_toggle_tests {
             let target = self.target.clone();
             self.editor.update(cx, |ed, cx| {
                 toggle_button(ed, target, "Source mixer switch", "source-mixer-switch", cx)
-                    .w(px(220.)).h(px(40.)).into_any_element()
+                    .w(px(220.)).into_any_element()
             })
         }
     }

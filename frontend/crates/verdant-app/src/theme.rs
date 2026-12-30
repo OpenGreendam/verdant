@@ -128,6 +128,8 @@ pub struct Theme {
     pub selection: Rgba,
     pub success: Rgba,
     pub error: Rgba,
+    /// Fill of a button that removes something; carries `accent_text`.
+    pub destructive: Rgba,
     pub warning: Rgba,
     /// Piano-roll field.
     pub roll_white: Rgba,
@@ -227,6 +229,7 @@ impl Theme {
             selection: rgba(0x3584e440),
             success,
             error: rgb(0xff7b63),
+            destructive: rgb(0xc01c28),
             warning,
             roll_white: rgb(0x1d1d20),
             roll_black: rgb(0x19191c),
@@ -271,6 +274,7 @@ impl Theme {
             selection: rgba(0x3584e433),
             success,
             error: rgb(0xc01c28),
+            destructive: rgb(0xc01c28),
             warning,
             roll_white: rgb(0xffffff),
             roll_black: rgb(0xf4f4f6),

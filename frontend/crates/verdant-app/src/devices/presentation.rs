@@ -2,153 +2,10 @@
 //! Presentation preferences follow the instance, independently of audio state.
 
 use super::*;
-use crate::ui::controls::{Action, action};
 use crate::ui::UiAuthority;
-use crate::ui_controls::AdwStates;
 
 pub(super) fn page(ed: &Editor, target: &Target) -> u8 {
     workflow::read_workspace(ed, target).editor_page.min(2)
-}
-
-pub(super) fn button(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id, label.clone())
-        .role(Role::Button)
-        .tab_index(0)
-        .cursor_pointer()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_h(gpui::rems(30.0 / 16.0))
-        .px(gpui::rems(10.0 / 16.0))
-        .py(gpui::rems(4.0 / 16.0))
-        .rounded(gpui::rems(6.0 / 16.0))
-        .border_1()
-        .border_color(with_alpha(th.text, 0.0))
-        .flat_states(th, selected)
-        .focus(move |s| s.border_color(th.accent))
-        .text_sm()
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(th.text)
-        .child(label)
-}
-
-/// A flat square icon button (AdwButton.flat with an icon child).
-pub(super) fn icon_button(
-    id: impl Into<gpui::ElementId>,
-    icon_name: &'static str,
-    label: impl Into<SharedString>,
-    selected: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id, label.clone())
-        .role(Role::Button)
-        .aria_label(label)
-        .tab_index(0)
-        .cursor_pointer()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(gpui::rems(30.0 / 16.0))
-        .rounded(gpui::rems(6.0 / 16.0))
-        .border_1()
-        .border_color(with_alpha(th.text, 0.0))
-        .flat_states(th, selected)
-        .focus(move |s| s.border_color(th.accent))
-        .child(svg().path(icon(icon_name)).size(gpui::rems(16.0 / 16.0)).text_color(th.text))
-}
-
-/// Buttons joined into one AdwToggleGroup-style trough.
-pub(super) fn linked(children: impl IntoIterator<Item = gpui::AnyElement>, th: Theme) -> gpui::AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(gpui::rems(2.0 / 16.0))
-        .p(gpui::rems(2.0 / 16.0))
-        .rounded(gpui::rems(8.0 / 16.0))
-        .bg(th.control)
-        .children(children)
-        .into_any_element()
-}
-
-/// One segment of a linked toggle group.
-pub(super) fn segment(
-    id: impl Into<gpui::ElementId>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    segment_shell(id, label.clone(), selected, th).child(label)
-}
-
-/// A segment whose visible content is a colour dot and a short label while
-/// `name` stays the accessible label.
-pub(super) fn dot_segment(
-    id: impl Into<gpui::ElementId>,
-    name: impl Into<SharedString>,
-    short: impl Into<SharedString>,
-    color: gpui::Rgba,
-    selected: bool,
-    th: Theme,
-) -> Action {
-    let name = name.into();
-    segment_shell(id, name.clone(), selected, th)
-        .aria_label(name)
-        .gap(gpui::rems(6.0 / 16.0))
-        .px(gpui::rems(8.0 / 16.0))
-        .child(div().flex_none().size(gpui::rems(8.0 / 16.0)).rounded_full().bg(color))
-        .child(short.into())
-}
-
-fn segment_shell(
-    id: impl Into<gpui::ElementId>,
-    label: SharedString,
-    selected: bool,
-    th: Theme,
-) -> Action {
-    let base = action(id, label)
-        .role(Role::Button)
-        .tab_index(0)
-        .cursor_pointer()
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .min_h(gpui::rems(26.0 / 16.0))
-        .min_w(gpui::rems(30.0 / 16.0))
-        .px(gpui::rems(10.0 / 16.0))
-        .rounded(gpui::rems(6.0 / 16.0))
-        .border_1()
-        .focus(move |s| s.border_color(th.accent))
-        .text_sm()
-        .font_weight(if selected {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(th.text);
-    if selected {
-        base.border_color(th.shade)
-            .bg(th.card)
-            .hover(move |s| s.bg(th.card))
-            .active(move |s| s.bg(crate::theme::mix(th.card, th.text, 0.06)))
-    } else {
-        base.border_color(with_alpha(th.text, 0.0))
-            .flat_states(th, false)
-    }
 }
 
 fn page_command(target: Target, index: u8, cx: &Context<Editor>) -> SemanticCommand {
@@ -183,30 +40,23 @@ pub(super) fn section_command(target: Target, label: String, cx: &Context<Editor
 
 pub(super) fn tabs(ed: &Editor, target: &Target, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let selected = page(ed, target);
-    let th = ed.theme;
+    let _th = ed.theme;
     div()
         .id(format!("device-pages-{}", target.slot))
         .role(Role::TabList)
         .aria_label("插件工作区")
-        .flex()
-        .items_center()
-        .gap(gpui::rems(2.0 / 16.0))
-        .p(gpui::rems(2.0 / 16.0))
-        .rounded(gpui::rems(8.0 / 16.0))
-        .bg(th.control)
-        .children([(0u8, "编辑"), (1, "高级"), (2, "计量")].into_iter().map(|(index, label)| {
+        .child(crate::ui::adw::linked().children([(0u8, "编辑"), (1, "高级"), (2, "计量")].into_iter().map(|(index, label)| {
             let active = selected == index;
             let auth = UiAuthority::for_editor(ed)
                 .with_scope(format!("page:{:?}:{}:{index}", target.key.0, target.slot));
             semantic_click(
-                segment(format!("device-page-{}-{index}", target.slot), label, active, th)
+                crate::ui::adw::segment(format!("device-page-{}-{index}", target.slot), label, active)
                     .authority(auth)
-                    .role(Role::Tab)
-                    .aria_selected(active),
+                    .role(Role::Tab),
                 page_command(target.clone(), index, cx),
             )
             .into_any_element()
-        }))
+        })))
         .into_any_element()
 }
 
@@ -224,16 +74,10 @@ pub(super) fn section_header(
     let auth = UiAuthority::for_editor(ed)
         .with_scope(format!("section:{:?}:{}:{label}", target.key.0, target.slot));
     semantic_click(
-        action(SharedString::from(format!("section-{}-{label}", target.slot)), label.to_string())
+        crate::ui::adw::bare(SharedString::from(format!("section-{}-{label}", target.slot)), label.to_string())
+            .fill()
             .authority(auth)
-            .role(Role::Button)
             .aria_label(format!("{label} 参数组，{} 项", count))
-            .tab_index(0)
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap(gpui::rems(8.0 / 16.0))
-            .py(gpui::rems(4.0 / 16.0))
             .child(
                 svg()
                     .path(icon(if open { "chevron-down" } else { "chevron-right" }))

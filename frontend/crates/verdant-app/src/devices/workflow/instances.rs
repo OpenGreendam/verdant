@@ -68,11 +68,10 @@ impl Render for Instances {
                 .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
                     .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(format!("{} · {}", item.bus, item.name)))
                     .child(div().text_xs().text_color(th.text_secondary).child(format!("{} · {}", if item.slot == crate::instrument::INSTRUMENT_SLOT { "音符乐器".into() } else { format!("插入 {}", item.slot + 1) }, item.status))))
-                .child(crate::ui_controls::selectable_button(format!("open-instance-{count}"), if item.key.is_some() { "打开界面" } else { "暂不可用" }, false, th)
+                .child(crate::ui::adw::button(format!("open-instance-{count}"), if item.key.is_some() { "打开界面" } else { "暂不可用" })
                     .disabled(item.key.is_none())
                     .authority(crate::ui::UiAuthority::for_editor(ed).with_scope(format!("{:?}:{}:{:?}",item.owner,item.slot,item.key)))
-                    .aria_description(if item.key.is_some() { "打开当前实例的编辑器" } else { "当前实例没有可用编辑器" }).tab_index(if item.key.is_some() { 0 } else { -1 })
-                    .when(item.key.is_none(), |button| button.opacity(0.5).cursor_default())
+                    .tooltip(if item.key.is_some() { "打开当前实例的编辑器" } else { "当前实例没有可用编辑器" })
                     .on_click(move |_, _, cx| {
                         let _ = weak.update(cx, |ed, cx| {
                             if ed.document_generation != generation { return; }
@@ -89,7 +88,7 @@ impl Render for Instances {
         div().size_full().bg(th.surface).text_color(th.text).p(px(18.)).flex().flex_col().gap(px(12.))
             .font(crate::theme::plugin_ui_font(ed.ui_font.clone()))
             .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).child("工程插件实例"))
-                .child(crate::ui_controls::selectable_button("instance-close", "关闭", false, th).on_click(|_, w, _| w.remove_window())))
+                .child(crate::ui::adw::button("instance-close", "关闭").on_click(|_, w, _| w.remove_window())))
             .child(self.search.clone())
             .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个实例 · 轨道 / 主总线 / 乐器")))
             .child(rows).into_any_element()

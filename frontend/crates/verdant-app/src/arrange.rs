@@ -242,7 +242,7 @@ fn native_track_headers(
         let assistive = handle.clone();
         let assistive_auth = authority.clone();
         let route_label = crate::ui_controls::route_short_name(verdant_backend::adapter::desktop_route(ed.project(), track, ed.scheduler.capabilities.as_ref()));
-        let hdr_h = px(crate::ui_controls::HDR_BTN_H);
+        let _hdr_h = px(crate::ui_controls::HDR_BTN_H);
         div().id(SharedString::from(format!("track-{}", track.id))).role(gpui::Role::ListBoxOption).aria_label(track.name.clone()).aria_selected(selected)
             .h(px(ed.arrange_track_height as f32)).flex_none().w_full().flex().flex_col().justify_center().gap(px(4.0)).px(px(10.0))
             .bg(if selected { mix(th.surface, th.accent, 0.14) } else { th.surface }).border_b_1().border_color(th.shade)
@@ -265,15 +265,10 @@ fn native_track_headers(
                 .child(action(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").size(px(11.0)).rounded(px(3.0)).bg(th.track(track.color.as_deref()))
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(track.name.clone()))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), auto_expanded, cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)).aria_label("展开/收起自动化曲线"))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), track.muted, cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)))
-                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0))
-                    .aria_selected(track.solo)
-                    .border_1().border_color(if track.solo { th.warning } else { th.control })
-                    .when(track.solo, |d| d.bg(th.warning).text_color(th.on_track()).font_weight(FontWeight::SEMIBOLD))))
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), Some(auto_expanded), cx).mini().aria_label("展开/收起自动化曲线"))
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), Some(track.muted), cx).mini())
+                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx).mini()
+                    .selected(track.solo).when(track.solo, |button| button.variant(crate::ui::adw::Variant::Caution))))
             .child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
                 .child(match track.instrument() {
                     Some(spec) => format!("{} · {}", spec.get("name").and_then(serde_json::Value::as_str).unwrap_or("乐器"),

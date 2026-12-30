@@ -466,22 +466,22 @@ mod __pui_generated {
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut effect_1: Option<(VerdantContinuousControlData0,)> = None;
-            let mut effect_2: Option<(VerdantContinuousControlData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_3: f64 = self.props.value;
+            let local_2: f64 = self.props.value;
             pending_0.write(if arg_1 {
                 String::from("dragging")
             } else {
                 String::from("armed")
             });
-            pending_2.write(local_3);
+            pending_2.write(local_2);
             pending_3.write(arg_0);
             pending_1.write(arg_0);
-            effect_1 = Some((VerdantContinuousControlData0 { value: local_3 },));
+            let local_3: VerdantContinuousControlData0 =
+                VerdantContinuousControlData0 { value: local_2 };
             if arg_1 {
-                effect_2 = Some((VerdantContinuousControlData0 { value: arg_0 },));
+                effect_1 = Some((VerdantContinuousControlData0 { value: arg_0 },));
             }
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
@@ -504,11 +504,9 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
+            cx.emit(VerdantContinuousControlSignal::started(local_3));
             if let Some(prepared_4) = effect_1.take() {
-                cx.emit(VerdantContinuousControlSignal::started(prepared_4.0));
-            }
-            if let Some(prepared_5) = effect_2.take() {
-                cx.emit(VerdantContinuousControlSignal::previewed(prepared_5.0));
+                cx.emit(VerdantContinuousControlSignal::previewed(prepared_4.0));
             }
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
@@ -517,20 +515,20 @@ mod __pui_generated {
         fn __pui_action_22(&mut self, cx: &mut Cx<Self>, arg_0: f64, arg_1: bool) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
-            let mut effect_1: Option<(VerdantContinuousControlData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: String = String::from(pending_0.read().as_str());
-            if local_2.as_str() == "idle" {
+            let local_1: String = String::from(pending_0.read().as_str());
+            if local_1.as_str() == "idle" {
                 return ActionOutcome::Committed;
             }
-            if local_2.as_str() == "armed" && !arg_1 {
+            if local_1.as_str() == "armed" && !arg_1 {
                 return ActionOutcome::Committed;
             }
             pending_0.write(String::from("dragging"));
             pending_1.write(arg_0);
-            effect_1 = Some((VerdantContinuousControlData0 { value: arg_0 },));
+            let local_2: VerdantContinuousControlData0 =
+                VerdantContinuousControlData0 { value: arg_0 };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -544,9 +542,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantContinuousControlSignal::previewed(prepared_3.0));
-            }
+            cx.emit(VerdantContinuousControlSignal::previewed(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -607,17 +603,16 @@ mod __pui_generated {
         fn __pui_action_24(&mut self, cx: &mut Cx<Self>, arg_0: f64) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
-            let mut effect_1: Option<(VerdantContinuousControlData1,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: f64 = self.props.value;
+            let local_1: f64 = self.props.value;
             pending_0.write(String::from("idle"));
             pending_1.write(arg_0);
-            effect_1 = Some((VerdantContinuousControlData1 {
+            let local_2: VerdantContinuousControlData1 = VerdantContinuousControlData1 {
                 value: arg_0,
-                initial: local_2,
-            },));
+                initial: local_1,
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -631,9 +626,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantContinuousControlSignal::committed(prepared_3.0));
-            }
+            cx.emit(VerdantContinuousControlSignal::committed(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -686,33 +679,27 @@ mod __pui_generated {
         }
 
         fn __pui_action_27(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantContinuousControlData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantContinuousControlData0 {
+            let local_1: VerdantContinuousControlData0 = VerdantContinuousControlData0 {
                 value: self.props.value,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantContinuousControlSignal::activated(prepared_2.0));
-            }
+            cx.emit(VerdantContinuousControlSignal::activated(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_28(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantContinuousControlData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantContinuousControlData0 {
+            let local_1: VerdantContinuousControlData0 = VerdantContinuousControlData0 {
                 value: self.props.value,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantContinuousControlSignal::editRequested(prepared_2.0));
-            }
+            cx.emit(VerdantContinuousControlSignal::editRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

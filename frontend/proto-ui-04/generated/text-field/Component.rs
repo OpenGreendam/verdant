@@ -512,7 +512,6 @@ mod __pui_generated {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_6 = p::PendingWrite::new(&self.field_6);
             let mut effect_1: Option<(VerdantTextFieldData1,)> = None;
-            let mut effect_2: Option<(VerdantTextFieldData0,)> = None;
             if self.props.disabled || self.props.readOnly {
                 return ActionOutcome::Committed;
             }
@@ -527,10 +526,10 @@ mod __pui_generated {
                     value: String::from(arg_0.as_str()),
                 },));
             }
-            effect_2 = Some((VerdantTextFieldData0 {
+            let local_2: VerdantTextFieldData0 = VerdantTextFieldData0 {
                 value: arg_0,
                 composing: arg_3,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -563,23 +562,20 @@ mod __pui_generated {
             if let Some(prepared_3) = effect_1.take() {
                 cx.emit(VerdantTextFieldSignal::compositionEnded(prepared_3.0));
             }
-            if let Some(prepared_4) = effect_2.take() {
-                cx.emit(VerdantTextFieldSignal::changed(prepared_4.0));
-            }
+            cx.emit(VerdantTextFieldSignal::changed(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_21(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
-            let mut effect_1: Option<(VerdantTextFieldData1,)> = None;
             if !*pending_1.read() {
                 return ActionOutcome::Committed;
             }
             pending_1.write(false);
-            effect_1 = Some((VerdantTextFieldData1 {
+            let local_1: VerdantTextFieldData1 = VerdantTextFieldData1 {
                 value: String::from(self.field_0.as_str()),
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_1.finish() {
                 changed |= self.field_1 != next;
@@ -589,9 +585,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantTextFieldSignal::compositionEnded(prepared_2.0));
-            }
+            cx.emit(VerdantTextFieldSignal::compositionEnded(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
