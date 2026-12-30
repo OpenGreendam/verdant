@@ -18,6 +18,8 @@ const VARIANTS = [
   'radio',
   'window',
   'window-full',
+  'frame',
+  'frame-edge',
   'key-white',
   'key-black',
   'hint',
@@ -88,6 +90,9 @@ export default definePrototype({
     // A window inside the main one has the corners of a real window.
     variant('window', 'size-full bg-surface text-foreground rounded-dialog shadow-window');
     variant('window-full', 'size-full bg-surface text-foreground');
+    // The main window where the desktop leaves its frame to it: what lies behind, and the edge on top.
+    variant('frame', 'size-full bg-surface shadow-frame');
+    variant('frame-edge', 'size-full edge-all');
     variant('key-white', 'size-full bg-key-white text-foreground edge-key rounded-key text-label');
     variant('key-black', 'size-full bg-key-black text-secondary edge-key rounded-key text-label');
     variant('hint', 'px-hint py-hint bg-hint text-on-hint rounded-control text-body');

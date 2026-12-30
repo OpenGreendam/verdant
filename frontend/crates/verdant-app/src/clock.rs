@@ -41,7 +41,7 @@ impl PlaybackViews {
             ClockDriver { editor: editor.clone(), transport: None, follow_frame: None }
         });
         let lcd = cx.new(|cx| { observe(&editor, cx); LcdView { editor: editor.clone() } });
-        let mut meter = |slot, vertical| cx.new(|cx| { observe(&editor, cx); MeterView { editor: editor.clone(), slot, vertical } });
+        let mut meter = |slot, vertical| cx.new(|cx| { observe(&editor, cx); MeterView::new(editor.clone(), slot, vertical, cx) });
         let meters = (0..verdant_audio::MAX_TRACKS).map(|i| meter(Some(i), true)).collect();
         let header_meters = (0..verdant_audio::MAX_TRACKS).map(|i| meter(Some(i), false)).collect();
         let master = meter(None, true);
@@ -418,36 +418,21 @@ pub fn meter_fraction(peak: f32) -> f32 {
 #[path = "meter_navigation_tests.rs"]
 mod meter_navigation_tests;
 
-pub struct MeterView { editor: WeakEntity<Editor>, slot: Option<usize>, vertical: bool }
+pub struct MeterView { editor: WeakEntity<Editor>, slot: Option<usize>, vertical: bool, control: Entity<adw_meter::AdwMeter> }
+impl MeterView {
+    fn new(editor: WeakEntity<Editor>, slot: Option<usize>, vertical: bool, cx: &mut Context<Self>) -> Self {
+        let control = cx.new(|_| adw_meter::AdwMeter::new(crate::ui::adw::meter(!vertical, (0., 0.)), crate::ui::adw::resolve));
+        Self { editor, slot, vertical, control }
+    }
+}
 impl Render for MeterView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(editor) = self.editor.upgrade() else { return div().into_any_element() };
         let ed = editor.read(cx);
         let peaks = self.slot.and_then(|i| ed.meters.get(i).copied()).unwrap_or(ed.master_meter);
         if ed.audio.transport() == verdant_audio::Transport::Playing || peaks.0.max(peaks.1) > 1e-4 { window.request_animation_frame(); }
-        let (slot, vertical) = (self.slot, self.vertical);
-        gpui::canvas(|_, _, _| (), move |bounds, (), window, cx| {
-            let ed = editor.read(cx);
-            let th = ed.theme;
-            let peaks = slot.and_then(|i| ed.meters.get(i).copied()).unwrap_or(ed.master_meter);
-            let o = bounds.origin;
-            let (w, h) = (bounds.size.width.as_f32() as f64, bounds.size.height.as_f32() as f64);
-            if vertical {
-                let top_pad = 6.0;
-                let bar_h = (h - top_pad).max(1.0);
-                for (i, v) in [peaks.0, peaks.1].into_iter().enumerate() {
-                    let x = w / 2.0 - 8.0 + i as f64 * 9.0;
-                    // Top clip LED
-                    window.paint_quad(fill(b(x, 0.0, 6.0, 4.0, o), if v >= 0.999 { th.error } else { th.lcd }));
-                    window.paint_quad(fill(b(x, top_pad, 6.0, bar_h, o), th.lcd));
-                    let f = meter_fraction(v) as f64;
-                    let fill_col = if v >= 0.999 { th.error } else if v > 0.707 { th.meter_high } else { th.meter_low };
-                    window.paint_quad(fill(b(x, top_pad + bar_h * (1.0 - f), 6.0, bar_h * f, o), fill_col));
-                }
-            } else {
-                window.paint_quad(fill(bounds, th.control));
-                window.paint_quad(fill(b(0.0, 0.0, w * meter_fraction(peaks.0.max(peaks.1)) as f64, h, o), th.meter_low));
-            }
-        }).size_full().into_any_element()
+        let props = crate::ui::adw::meter(!self.vertical, peaks);
+        self.control.update(cx, |control, cx| control.set_props(props, cx));
+        div().size_full().child(self.control.clone()).into_any_element()
     }
 }

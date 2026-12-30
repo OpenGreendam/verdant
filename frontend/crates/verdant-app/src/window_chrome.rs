@@ -36,7 +36,7 @@ const RESIZE_BAND: f32 = 5.0;
 /// the controls that sit 6 px inside it.
 pub const CORNER_RADIUS: f32 = 15.0;
 /// Transparent margin around a floating client-decorated window for its shadow.
-const SHADOW_MARGIN: f32 = 12.0;
+pub(crate) const SHADOW_MARGIN: f32 = 12.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ChromeStyle {
@@ -290,7 +290,7 @@ pub(crate) fn content_origin(chrome: ChromeState) -> Point<Pixels> {
 /// rounded corners with a 1 px border and sits in a transparent margin that
 /// carries the shadow and the resize zones. Sides that are tiled, maximised or
 /// fullscreen stay square and flush. Other chromes return the root unchanged.
-pub fn frame_window(root: gpui::Stateful<gpui::Div>, chrome: ChromeState, th: crate::theme::Theme, window: &mut Window) -> AnyElement {
+pub fn frame_window(root: gpui::Stateful<gpui::Div>, chrome: ChromeState, window: &mut Window) -> AnyElement {
     if chrome.style == ChromeStyle::Windows {
         prefer_rounded_corners(window);
     }
@@ -309,21 +309,14 @@ pub fn frame_window(root: gpui::Stateful<gpui::Div>, chrome: ChromeState, th: cr
         .when(!tiling.top, |d| d.pt(px(margin))).when(!tiling.bottom, |d| d.pb(px(margin)))
         .when(!tiling.left, |d| d.pl(px(margin))).when(!tiling.right, |d| d.pr(px(margin)))
         // GPUI clips to rectangles, so the panes that touch a corner round
-        // themselves (see `corner_radii`); this layer only adds the shadow
-        // behind and the border on top.
+        // themselves (see `corner_radii`); the shade lies behind them and the
+        // edge on top.
         .child(div().size_full().relative()
-            .rounded_tl(radii.top_left).rounded_tr(radii.top_right)
-            .rounded_bl(radii.bottom_left).rounded_br(radii.bottom_right)
-            .when(floating, |d| d.shadow(vec![
-                gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.28), offset: point(px(0.), px(2.)), blur_radius: px(margin - 2.), spread_radius: px(0.), inset: false },
-                gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.14), offset: point(px(0.), px(0.)), blur_radius: px(2.), spread_radius: px(1.), inset: false },
-            ]))
+            .when(floating, |d| d.child(crate::ui::adw::frame(false, radii)))
             .child(root.size_full()
                 .rounded_tl(radii.top_left).rounded_tr(radii.top_right)
                 .rounded_bl(radii.bottom_left).rounded_br(radii.bottom_right))
-            .when(floating, |d| d.child(div().absolute().inset_0().border_1().border_color(th.shade)
-                .rounded_tl(radii.top_left).rounded_tr(radii.top_right)
-                .rounded_bl(radii.bottom_left).rounded_br(radii.bottom_right))))
+            .when(floating, |d| d.child(crate::ui::adw::frame(true, radii))))
         .when(resizable, |d| d.child(canvas(
             |bounds: Bounds<Pixels>, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |_, hitbox, window, _| {
