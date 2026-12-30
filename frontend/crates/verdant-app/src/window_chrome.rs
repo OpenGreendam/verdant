@@ -264,6 +264,12 @@ pub(crate) fn pane_corners(chrome: ChromeState, left: bool) -> gpui::Corners<Pix
     }
 }
 
+/// The corners of the main window that something along its bottom edge reaches.
+pub(crate) fn bottom_corners(chrome: ChromeState) -> gpui::Corners<Pixels> {
+    let window = corner_radii(chrome);
+    gpui::Corners { bottom_left: window.bottom_left, bottom_right: window.bottom_right, ..Default::default() }
+}
+
 /// The transparent margin on each side of the window content.
 pub(crate) fn content_inset(chrome: ChromeState) -> gpui::Edges<Pixels> {
     let floating = chrome.style == ChromeStyle::LinuxClient && !chrome.maximized && !chrome.fullscreen;

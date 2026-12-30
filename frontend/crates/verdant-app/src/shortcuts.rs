@@ -39,7 +39,8 @@ impl Scope {
             Self::Roll => "PianoRoll && !LyricEditor && !TextPrompt",
             Self::Notes => "(PianoRoll || NoteTable) && !LyricEditor && !TextPrompt",
             Self::Timeline => "(Arrange || PianoRoll || EditorLane || Mixer) && !LyricEditor && !TextPrompt",
-            Self::Escape => "(Arrange || PianoRoll || EditorLane || Mixer || NoteTable || TimelineScrollbar || WorkspaceSplitter) && !NoteTablePoint && !LyricEditor && !TextPrompt",
+            // `Sheet`: panels or lanes lie over the page, wherever the focus is.
+            Self::Escape => "(Arrange || PianoRoll || EditorLane || Mixer || NoteTable || TimelineScrollbar || WorkspaceSplitter || (Sheet && !InnerWindow)) && !NoteTablePoint && !LyricEditor && !TextPrompt",
             Self::Text => "LyricEditor || TextPrompt",
             Self::Lyric => "LyricEditor",
         }

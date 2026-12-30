@@ -24,12 +24,15 @@ adw-button = { package = "generated-gpui-adw-button", path = "../../proto-ui-04/
 adw-caption = { package = "generated-gpui-adw-caption", path = "../../proto-ui-04/generated/adw-caption" }
 adw-dial = { package = "generated-gpui-adw-dial", path = "../../proto-ui-04/generated/adw-dial" }
 adw-dot = { package = "generated-gpui-adw-dot", path = "../../proto-ui-04/generated/adw-dot" }
+adw-indicator = { package = "generated-gpui-adw-indicator", path = "../../proto-ui-04/generated/adw-indicator" }
 adw-row = { package = "generated-gpui-adw-row", path = "../../proto-ui-04/generated/adw-row" }
 adw-scale = { package = "generated-gpui-adw-scale", path = "../../proto-ui-04/generated/adw-scale" }
+adw-sheet = { package = "generated-gpui-adw-sheet", path = "../../proto-ui-04/generated/adw-sheet" }
 adw-surface = { package = "generated-gpui-adw-surface", path = "../../proto-ui-04/generated/adw-surface" }
 adw-toggle = { package = "generated-gpui-adw-toggle", path = "../../proto-ui-04/generated/adw-toggle" }
 verdant-collection-control = { package = "generated-gpui-verdant-collection-control", path = "../../proto-ui-04/generated/collection-control" }
 verdant-continuous-control = { package = "generated-gpui-verdant-continuous-control", path = "../../proto-ui-04/generated/continuous-control" }
+verdant-drag-region = { package = "generated-gpui-verdant-drag-region", path = "../../proto-ui-04/generated/drag-region" }
 verdant-drag-source = { package = "generated-gpui-verdant-drag-source", path = "../../proto-ui-04/generated/drag-source" }
 verdant-graph-point = { package = "generated-gpui-verdant-graph-point", path = "../../proto-ui-04/generated/graph-point" }
 verdant-normalized-knob = { package = "generated-gpui-verdant-normalized-knob", path = "../../proto-ui-04/generated/normalized-knob" }

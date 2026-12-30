@@ -130,7 +130,8 @@ fn folded_main_menu_keeps_every_hidden_toolbar_control_reachable() {
     let compact = labels(WidthClass::Compact);
     for menu in ["文件", "编辑", "轨道", "声库与词", "视图", "试听曲…"] { assert!(compact.iter().any(|l| l == menu), "{menu}"); }
     let phone = labels(WidthClass::Phone);
-    for hidden in ["钢琴卷帘", "混音器", "音符表", "撤销", "重做", "回到开头", "立即渲染"] { assert!(phone.iter().any(|l| l == hidden), "{hidden}"); }
+    for hidden in ["音符表", "立即渲染"] { assert!(phone.iter().any(|l| l == hidden), "{hidden}"); }
+    for shown in ["钢琴卷帘", "混音器", "效果器链", "撤销", "重做", "回到开头"] { assert!(!phone.iter().any(|l| l == shown), "{shown} has its own button"); }
 }
 
 #[test]

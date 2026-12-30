@@ -247,6 +247,7 @@ fn insert_label(slot: usize, name: &str, state: String, warning: bool, th: crate
 
 fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
@@ -293,7 +294,7 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
     }
 
     crate::ui::adw::card("mixer-master", 6.0)
-        .w(px(STRIP_W + 12.0))
+        .when(!phone, |card| card.w(px(STRIP_W + 12.0))).when(phone, |card| card.flex_1().min_w_0())
         .h_full()
         .inset(10.0, 10.0, 10.0, 10.0)
         .child(
@@ -428,8 +429,10 @@ fn strip(
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无插入效果"));
     }
 
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
-        .selected(selected).w(px(STRIP_W)).h_full()
+        // A phone shows one track beside the master, each in half of the width.
+        .selected(selected).when(!phone, |row| row.w(px(STRIP_W))).when(phone, |row| row.w_full()).flex_none().h_full()
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
         .on_press(move |_, window, cx| {
             if window.default_prevented() { return; }

@@ -125,7 +125,7 @@ pub(crate) fn remember_recent_file(prefs: &mut crate::files::Prefs, path: &Path)
 
 /// The header bar's primary menu (GNOME "open-menu"): common file actions,
 /// the five menus as sections, playback options, then help. On phones it
-/// also carries the toolbar controls that do not fit.
+/// also carries what neither the bars nor the tabs have room for.
 pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: crate::editor::Bottom, count_in: u32) -> Vec<MenuItem> {
     use crate::editor::{Bottom as B, TopMenu as T};
     use crate::ui_controls::WidthClass as W2;
@@ -146,14 +146,7 @@ pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: cra
     if class <= W2::Phone {
         items.extend([
             MenuItem::separator(),
-            MenuItem::action("钢琴卷帘", AppCommand::ShowBottom(B::Editor)).with_hint("E").checked(bottom == B::Editor),
-            MenuItem::action("混音器", AppCommand::ShowBottom(B::Mixer)).with_hint("X").checked(bottom == B::Mixer),
             MenuItem::action("音符表", AppCommand::ShowBottom(B::Table)).with_hint("T").checked(bottom == B::Table),
-            MenuItem::action("效果器链", AppCommand::ShowBottom(B::Devices)).checked(bottom == B::Devices),
-            MenuItem::separator(),
-            MenuItem::action("撤销", AppCommand::Undo).with_hint("Ctrl+Z"),
-            MenuItem::action("重做", AppCommand::Redo).with_hint("Ctrl+Shift+Z"),
-            MenuItem::action("回到开头", AppCommand::GoToStart),
             MenuItem::action("立即渲染", AppCommand::RenderNow),
         ]);
     }

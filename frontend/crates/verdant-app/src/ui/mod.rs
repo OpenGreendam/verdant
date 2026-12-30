@@ -18,6 +18,7 @@ pub(crate) mod performance_key;
 pub(crate) mod runtime_status;
 pub(crate) mod scalar;
 pub(crate) mod scroll;
+pub(crate) mod sheet;
 #[cfg(test)]
 pub(crate) mod test_press;
 pub(crate) mod text_field;

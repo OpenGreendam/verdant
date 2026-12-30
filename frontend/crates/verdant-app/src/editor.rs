@@ -601,6 +601,10 @@ pub struct Editor {
     pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
     pub drawer: Option<crate::ui_controls::Drawer>,
+    /// On phones the parameter lanes lie over the roll while they are wanted.
+    pub lane_tray: bool,
+    /// The side that the page on a phone comes from: -1 for the left, 1 for the right.
+    pub page_from: f64,
     /// Touch input has been used: toolbar controls grow to touch size.
     pub touch_ui: bool,
     /// How the toolbar acts as the window title bar (updated every render).
@@ -847,6 +851,8 @@ impl Editor {
             width_class: Default::default(),
             dock_column_max: f32::MAX,
             drawer: None,
+            lane_tray: false,
+            page_from: 0.0,
             // Touch layout: a saved choice, Android tablet default, or VERDANT_TOUCH=1;
             // otherwise the first touch event switches it on.
             touch_ui: opts.prefs.extra.get("touch_layout").and_then(serde_json::Value::as_bool)
@@ -931,6 +937,8 @@ impl Editor {
     /// timers that persist preferences, recovery dialogs or user-state writes.
     #[cfg(test)]
     pub(crate) fn for_native_test(project: Project, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Springs take real time. A test looks at where things come to rest.
+        cx.set_reduce_motion(true);
         let (document, persistence) = crate::native_test_support::TestDocument::create(project);
         let worker = WorkerConfig::native_worker(document.path.join("unused-worker"), document.path.join("worker"), &[]);
         let opts = EditorOpts { project_path: None, audition_projects: Vec::new(), prefs: Default::default(), plughost_path: None };
@@ -958,7 +966,19 @@ impl Editor {
         let rows = (hi - lo + 1) as f64 + 8.0;
         vp.row_height = (vp.height / rows).clamp(14.0, 30.0);
         vp.top_pitch = hi as f64 + 1.0 + ((vp.height / vp.row_height) - (hi - lo + 1) as f64) / 2.0;
-        vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
+        if self.width_class == crate::ui_controls::WidthClass::Phone {
+            // The whole song on a phone would leave no room for a syllable in a note, so begin at the
+            // first note with notes of a width that can be read and touched.
+            let start = notes.iter().map(|n| n.start_tick).min().unwrap_or(0) as f64;
+            let mut lengths: Vec<_> = notes.iter().map(|n| n.end_tick() - n.start_tick).collect();
+            lengths.sort_unstable();
+            let common = lengths[lengths.len() / 2].max(1) as f64;
+            let (leading, trailing) = (24.0, 24.0);
+            let shown = common * (vp.width - leading - trailing).max(1.0) / 44.0;
+            vp.fit_ticks(start, (end as f64).min(start + shown), leading, trailing);
+        } else {
+            vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
+        }
     }
 
     pub fn project(&self) -> &Project {
@@ -2043,7 +2063,7 @@ impl Editor {
                     || crate::ruler_navigation::is_active(cx.entity_id(), cx)
                 {
                     self.cancel_edits(verdant_session::CancelReason::Escape, window, cx);
-                } else {
+                } else if !self.lower_sheet() {
                     self.session.selection.clear();
                 }
             }
@@ -3702,6 +3722,17 @@ impl Editor {
         }
     }
 
+    /// Puts away the uppermost of the panels and the lanes that lie over the page.
+    fn lower_sheet(&mut self) -> bool {
+        let raised = self.sheet_raised();
+        if self.drawer.take().is_none() && raised { self.lane_tray = false; }
+        raised
+    }
+
+    pub(crate) fn sheet_raised(&self) -> bool {
+        self.drawer.is_some() || (self.lane_tray && self.width_class == crate::ui_controls::WidthClass::Phone)
+    }
+
     #[cfg(target_os = "android")]
     pub fn handle_android_back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.interaction.menu().is_some() {
@@ -3720,7 +3751,7 @@ impl Editor {
             self.end_lyric(false, None, window, cx);
             return true;
         }
-        if self.drawer.take().is_some() {
+        if self.lower_sheet() {
             cx.notify();
             return true;
         }
