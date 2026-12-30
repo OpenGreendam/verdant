@@ -1606,7 +1606,6 @@ impl gpui::RenderOnce for PianoKeyboard {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let ed = self.editor.read(cx);
         let vp = ed.session.viewport;
-        let th = ed.theme;
         let authority = UiAuthority::for_editor(ed);
         let scope = format!("reference-keyboard-{:?}", self.editor.entity_id());
         let drawing = self.editor.clone();
@@ -1624,7 +1623,7 @@ impl gpui::RenderOnce for PianoKeyboard {
                     note_name(midi),
                     authority.clone(),
                     false,
-                    move |pressed| gpui::div().size_full().bg(if pressed { with_alpha(th.accent, 0.6) } else { gpui::transparent_black().into() }).into_any_element(),
+                    move |pressed| gpui::div().size_full().when(pressed, |d| d.child(crate::ui::adw::key_light())).into_any_element(),
                     move |pressed, cx| { if pressed { let _ = editor.update(cx, |ed, cx| { ed.audition_pitch(midi); cx.notify(); }); } },
                 ).momentary();
                 root = root.child(gpui::div().absolute().left(px(0.)).top(px(y as f32)).w(gpui::relative(width as f32)).h(px(height as f32)).child(key));

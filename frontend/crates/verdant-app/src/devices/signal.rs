@@ -1,6 +1,7 @@
 //! Cached, measured insert audio. Refresh/FFT work belongs to the host polling
 //! task; rendering only takes a nonblocking snapshot of its bounded cache.
 
+use crate::ui::adw::Edged as _;
 use super::*;
 
 fn dbfs(value: f32) -> f64 { 20.0 * f64::from(value.abs()).max(1e-6).log10() }
@@ -110,7 +111,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         polyline(window, plot.o, points, 2., th.accent);
         texts.push(("内部增益 · 最近处理块".into(), p(10., 5., plot.o), 10., th.text_secondary));
     });
-    div().flex().flex_col().gap(gpui::rems(8./16.)).pb(gpui::rems(10./16.)).border_b_1().border_color(th.shade)
+    div().flex().flex_col().gap(gpui::rems(8./16.)).pb(gpui::rems(10./16.)).edge("signal-line", crate::ui::adw::Edge::Bottom)
         .child(header)
         .when(has_reference, |d| d.child(div().text_xs().text_color(band_color(2)).child(format!("参考输出 · {}", reference_name.unwrap_or_default()))))
         .child(graph(editor.clone(), Target { track: owner.clone(), slot, key }, Vec::new(), "signal-analyzer",

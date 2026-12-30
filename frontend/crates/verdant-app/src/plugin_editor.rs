@@ -4,6 +4,7 @@
 //! The editor is an inner window of the workspace. The child host remains responsible for audio; this view shares the same
 //! parameter transaction, history and state cache as the docked device chain.
 
+use crate::ui::adw::Edged as _;
 use gpui::{AppContext, Context, FocusHandle, FontWeight, IntoElement,
     KeyDownEvent, Render, Role, WeakEntity, Window,
     div, prelude::*, px};
@@ -413,7 +414,7 @@ impl Render for NativePluginWindow {
                 .child(crate::devices::modulation_source_bar(ed, &editor, target, slot, if generic { None } else { modulation_key }))
                 .child(crate::ui::scroll::viewport("native-plugin-scroll", "插件编辑器", "both").flex_1().min_h_0()
                     .p(gpui::rems(12./16.)).child(body))
-                .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).border_t_1().border_color(th.shade)
+                .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).edge("keyboard-line", crate::ui::adw::Edge::Top)
                     .child(performance_keyboard(&native_entity,&keyboard_scope,crate::ui::UiAuthority::for_editor(ed).with_scope(self.binding.identity()),th))))
                 .child(div().flex_none().px(px(16.)).py(px(6.)).text_size(px(12.)).text_color(th.text_secondary)
                     .child(if busy { "正在提交参数…" } else if bypassed { "效果器已旁通" } else { "拖动调节 · Shift 微调 · 点击数值精确输入 · Alt 点击复位" }));

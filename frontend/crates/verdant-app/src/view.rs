@@ -22,7 +22,7 @@ use crate::disclosures::i18n::{self, Surface};
 use crate::editor::{Bottom, Editor, LaneTool, Tool, WorkerStatus};
 use crate::phoneme_lane::{PHONEME_LANE_H, timeline_phoneme_lane};
 use crate::theme::Theme;
-use crate::ui::adw::{Button, Variant};
+use crate::ui::adw::{Button, Edge, Edged as _, Variant};
 use crate::ui::Activation;
 use crate::ui::scroll;
 use crate::ui_controls::{
@@ -259,8 +259,8 @@ impl IntoElement for Group {
                 .children(self.rows.into_iter().enumerate().map(|(i, (row, flush))| {
                     div().min_h(px(50.0)).flex().flex_col().justify_center().gap(px(8.0))
                         .when(!flush, |d| d.px(px(12.0)).py(px(8.0)))
-                        .when(i > 0, |d| d.border_t_1().border_color(th.shade))
                         .child(row)
+                        .when(i > 0, |d| d.edge(("group-line", i), Edge::Top))
                 })))
             .into_any_element()
     }
@@ -531,7 +531,6 @@ impl Editor {
             .id("dock-panels").role(Role::Toolbar).aria_label("面板")
             .w(px(crate::ui_controls::PANEL_RAIL_WIDTH)).h_full().flex_none()
             .flex().flex_col().items_center().gap(px(4.0)).py(px(8.0))
-            .border_l_1().border_color(th.shade)
             .on_mouse_down(gpui::MouseButton::Left, cx.listener(|ed, _, window, _| {
                 if ed.interaction.lyric().is_some() { window.prevent_default(); }
             }))
@@ -549,7 +548,8 @@ impl Editor {
                                 crate::ui::adw::dot("dock-errors", th.error).mark().absolute().top(px(-2.0)).right(px(-6.0)))))
                         .child(div().text_xs().text_color(color).child(tab.label())))
                     .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))
-            }));
+            }))
+            .edge("rail-line", Edge::Left);
 
         let open = self.layout.right_panel_order.into_iter().rev().filter(|tab| self.layout.panel_open(*tab));
         let mut viewport = scroll::viewport("right-dock-scroll", "右侧面板", "horizontal")
@@ -559,14 +559,15 @@ impl Editor {
         }
         let columns = open.map(|tab| {
             let content = self.panel_content(tab, &project, cx);
-            div().w(px(self.layout.right_dock_width.min(self.dock_column_max))).h_full().flex_none().flex().flex_col().border_l_1().border_color(th.shade)
+            div().w(px(self.layout.right_dock_width.min(self.dock_column_max))).h_full().flex_none().flex().flex_col()
                 .child(div().h(px(46.0)).flex_none().pl(px(12.0)).pr(px(4.0)).flex().items_center().gap(px(8.0))
-                    .border_b_1().border_color(th.shade)
+                    .edge(SharedString::from(format!("panel-title-line-{tab:?}")), Edge::Bottom)
                     .child(div().flex_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(tab.label()))
                     .child(crate::ui::adw::icon_button(SharedString::from(format!("close-panel-{tab:?}")), "x", format!("关闭{}面板", tab.label())).compact()
                         .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))))
                 .child(scroll::viewport(SharedString::from(format!("right-panel-scroll-{tab:?}")), format!("{}面板", tab.label()), "vertical")
                     .flex_1().min_h_0().child(div().pb(px(18.0)).child(content)))
+                .edge(SharedString::from(format!("panel-line-{tab:?}")), Edge::Left)
         });
 
         crate::ui::adw::pane("right-property-dock")
@@ -604,7 +605,7 @@ impl Editor {
                 .on_click(cx.listener(move |ed, _, _, cx| ed.open_right_dock(tab, cx)))
         }).collect::<Vec<_>>();
         div().size_full().flex().flex_col()
-            .child(div().px(px(10.0)).pb(px(8.0)).flex_none().border_b_1().border_color(th.shade)
+            .child(div().px(px(10.0)).pb(px(8.0)).flex_none().edge("sheet-tabs-line", Edge::Bottom)
                 .child(div().id("sheet-tabs").role(Role::TabList).aria_label("面板").relative().flex()
                     .child(crate::ui::sheet::indicator(index, TABS.len())).children(tabs)))
             .child(scroll::viewport("property-sheet-scroll", format!("{}面板", shown.label()), "vertical")
@@ -1332,8 +1333,6 @@ impl Editor {
                             .h(px(each_lane_h))
                             .flex_none()
                             .flex()
-                            .border_t_1()
-                            .border_color(th.shade)
                             .child(
                                 crate::ui::adw::lane(("lane-head", slot), active_slot)
                                     .w(px(KEYS_W))
@@ -1360,6 +1359,7 @@ impl Editor {
                                     .child(crate::lanes::lane(self, entity.clone(), param, slot))
                                     .when(slot == 0, |d| d.child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::Lane)))),
                             )
+                            .edge(("lane-line", slot), Edge::Top)
                     }));
                 let (docked_lanes, tray_lanes) = if phone { (None, Some(lanes)) } else { (Some(lanes), None) };
                 let page = div()
@@ -1377,8 +1377,6 @@ impl Editor {
                                 .h(px(46.0))
                                 .flex_none()
                                 .flex()
-                                .border_b_1()
-                                .border_color(th.shade)
                                 .child(
                                     crate::ui::adw::lane("tempo-head", false).centre()
                                         .w(px(KEYS_W))
@@ -1391,7 +1389,8 @@ impl Editor {
                                         .relative()
                                         .child(crate::lanes::tempo_lane(entity.clone()))
                                         .child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::TempoLane))),
-                                ),
+                                )
+                                .edge("tempo-line", Edge::Bottom),
                         )
                     })
                     // Piano Roll + Keyboard + Ruler
@@ -1453,8 +1452,6 @@ impl Editor {
                                 .h(px(PHONEME_LANE_H))
                                 .flex_none()
                                 .flex()
-                                .border_t_1()
-                                .border_color(th.shade)
                                 .child(
                                     crate::ui::adw::lane("phoneme-head", false).centre()
                                         .w(px(KEYS_W))
@@ -1468,7 +1465,8 @@ impl Editor {
                                         .key_context("EditorLane")
                                         .child(timeline_phoneme_lane(entity.clone()))
                                         .when(!(phone && self.lane_tray), |d| d.child(div().absolute().inset_0().child(self.playback.anchor(crate::clock::Surface::PhonemeLane)))),
-                                ),
+                                )
+                                .edge("phoneme-line", Edge::Top),
                         )
                     })
                     // Piano Roll Horizontal Scroll / Zoom Bar

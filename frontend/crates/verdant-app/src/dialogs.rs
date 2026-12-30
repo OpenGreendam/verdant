@@ -1,6 +1,7 @@
 //! Structured graphical modal dialogs and inline audio-clip inspector controls,
 //! with exact numeric prompts alongside the visual controls.
 
+use crate::ui::adw::Edged as _;
 use gpui::{
     Context, Div, Entity, FontWeight, IntoElement, Role,
     SharedString, Window, div, prelude::*, px,
@@ -469,8 +470,7 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
             .gap(px(6.0))
             .px(px(12.0))
             .py(px(12.0))
-            .border_b_1()
-            .border_color(th.shade)
+            .edge("clip-line", crate::ui::adw::Edge::Bottom)
             .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(th.text_secondary).child("音频片段 (伴奏 / 参考音)"))
             .child(div().text_xs().truncate().text_color(th.text).child(format!("♫ {file_name}")))
             .child(

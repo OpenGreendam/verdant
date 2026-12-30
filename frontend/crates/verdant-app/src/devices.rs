@@ -467,7 +467,7 @@ fn fill_under(window: &mut Window, plot: Plot, pts: &[(f64, f64)], base: f64, co
 
 #[allow(clippy::too_many_arguments)]
 fn graph(editor: Entity<Editor>, target: Target, params: Vec<ParamDesc>, name: &str, label: &str, th: Theme,
-    painter: Painter, handles: Vec<Handle>, menu: Option<HandleMenu>, double: Option<DoubleClick>) -> gpui::Stateful<gpui::Div> {
+    painter: Painter, handles: Vec<Handle>, menu: Option<HandleMenu>, double: Option<DoubleClick>) -> crate::ui::adw::Surface {
     graph_control::graph(editor,target,params,name,label,th,painter,handles,menu,double)
 }
 

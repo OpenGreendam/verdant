@@ -116,8 +116,8 @@ impl Editor {
             }
             ed.show_menu(anchor, items, window, cx);
         };
-        controls = controls.child(
-            crate::ui_controls::combo_row("track-language-picker", Some("globe"), lang_display, "选择演唱语言").border_t_1().border_color(self.theme.shade)
+        controls = controls.child(crate::ui::adw::line("language-line")).child(
+            crate::ui_controls::combo_row("track-language-picker", Some("globe"), lang_display, "选择演唱语言")
                 .authority(crate::ui::UiAuthority::for_editor(self))
                 .on_click(cx.listener(move |ed, ev: &crate::ui::Activation, window, cx| open_lang_menu(ed, ev.position(), window, cx))),
         );

@@ -508,7 +508,7 @@ fn fader_scale(way: impl Fn(f64) -> f64, th: Theme) -> impl IntoElement {
                 .flex().items_center().gap(px(4.0)).text_size(px(9.0)).line_height(px(12.0))
                 .text_color(if db == 0.0 { th.text_secondary } else { th.text_tertiary })
                 .child(label)
-                .child(div().w(px(if db == 0.0 { 8.0 } else { 5.0 })).h(px(1.0)).bg(if db == 0.0 { th.text_secondary } else { th.text_tertiary }))
+                .child(crate::ui::adw::tick(label, db == 0.0))
         }))
 }
 

@@ -200,15 +200,8 @@ impl RenderOnce for Point {
                     && !crate::ui::gesture_surface::has_contact(entity.entity_id(), cx)
             })
         };
-        let th = self.theme;
         let draw = move |proj: &GraphPointProjection| {
-            div()
-                .size_full()
-                .rounded_full()
-                .when(proj.focus_visible, |el| {
-                    el.border_2().border_color(th.accent)
-                })
-                .into_any_element()
+            crate::ui::adw::ring("point-ring", proj.focus_visible).into_any_element()
         };
 
         let event_target = self.target.clone();
@@ -344,18 +337,12 @@ pub(super) fn graph(
     handles: Vec<Handle>,
     menu: Option<HandleMenu>,
     double: Option<DoubleClick>,
-) -> gpui::Stateful<gpui::Div> {
+) -> crate::ui::adw::Surface {
     let name = name.to_string();
     let label = label.to_string();
     let draw_editor = editor.clone();
     let source_key = format!("device-graph-{}-{name}", target.key.0);
-    div()
-        .id(SharedString::from(format!("{name}-{}", target.slot)))
-        .rounded(gpui::rems(10.0 / 16.0))
-        .bg(th.view)
-        .border_1()
-        .border_color(th.shade)
-        .overflow_hidden()
+    crate::ui::adw::graph(SharedString::from(format!("{name}-{}", target.slot)))
         .child(surface(
             editor,
             source_key,

@@ -13,7 +13,7 @@ use gpui::{
     Pixels, RenderOnce, Styled, Subscription, Window, div, prelude::FluentBuilder, px, relative,
 };
 
-use super::adw::{resolve, theme};
+use super::adw::resolve;
 use adw_indicator::{AdwIndicator, AdwIndicatorProps};
 use adw_sheet::{AdwSheet, AdwSheetProps};
 use verdant_drag_region::{VerdantDragRegion, VerdantDragRegionProps, VerdantDragRegionSignal};
@@ -215,7 +215,7 @@ impl RenderOnce for Sheet {
         let mut content = self.children;
         if grips {
             content.insert(0, div().relative().w_full().h(px(GRIP)).flex_none().flex().items_center().justify_center()
-                .child(div().w(px(36.)).h(px(4.)).rounded_full().bg(crate::theme::with_alpha(theme().text, 0.25)))
+                .child(crate::ui::adw::grip())
                 .child(grip).into_any_element());
         }
         children.replace(content);

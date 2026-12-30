@@ -5,6 +5,7 @@
 //! `WorkflowShortcut`, `FileCommand`, `CommandId`, and `SuiteAction` with one
 //! compile-time-exhaustive `AppCommand` GPUI action.
 
+use crate::ui::adw::Edged as _;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -1506,8 +1507,7 @@ impl Render for HistoryPanel {
             .child(
                 div()
                     .p(px(12.0))
-                    .border_t_1()
-                    .border_color(th.shade)
+                    .edge("history-line", crate::ui::adw::Edge::Top)
                     .text_xs()
                     .text_color(th.text_secondary)
                     .child("上下键选择，Home/End 到两端，Enter 或空格跳转。点击状态立即跳转；新编辑会清除后续历史。"),

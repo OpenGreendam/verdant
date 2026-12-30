@@ -6,6 +6,7 @@
 //! Home/End and PageUp/PageDown for larger jumps, Up/Down for one undoable
 //! value step, and Escape/Enter to return to notes. Tab at either end also
 //! returns to notes; re-entry restores the same PointId, not its old index.
+use crate::ui::adw::Edged as _;
 use std::collections::HashMap;
 
 use gpui::{AccessibleAction, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Role, SharedString, Window, div, prelude::*, px, uniform_list};
@@ -185,7 +186,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
         .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
         .on_key_down(move |event, window, cx| crate::ui::collection::key(&key_handle, event, window, cx))
         .child(div().flex_none().h(px(34.0)).px(px(12.0)).flex().items_center().gap(px(12.0)).text_xs()
-            .text_color(ed.theme.text_secondary).border_b_1().border_color(ed.theme.shade)
+            .text_color(ed.theme.text_secondary).edge("note-table-head-line", crate::ui::adw::Edge::Bottom)
             .child(div().flex_1().min_w_0().child(format!("歌词 · {count} 个音符")))
             .child(div().flex_1().min_w_0().child("读音"))
             .child(div().flex_none().w(px(PITCH_W)).child("音高"))
@@ -196,7 +197,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
         }).track_scroll(&ed.table_scroll).on_scroll(move |_,window,cx| engine.notify_input(window,cx)).flex_1().min_h_0())
         .when(point_count > 0, |table| table
             .child(div().flex_none().h(px(30.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
-                .border_t_1().border_color(ed.theme.shade).child(format!("所选音符的曲线 · {point_count} 点")))
+                .edge("note-table-curve-line", crate::ui::adw::Edge::Top).child(format!("所选音符的曲线 · {point_count} 点")))
             .child(div().h(px(140.0)).min_h_0().children(point_note.map(|note| point_collection(ed, points, note))))).into_any_element()
 }
 

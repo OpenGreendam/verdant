@@ -35,6 +35,14 @@ const VARIANTS = [
   'popup',
   'entry',
   'line',
+  'line-upright',
+  'graph',
+  'ring',
+  'thumb',
+  'mark',
+  'grip',
+  'tick',
+  'key-lit',
 ] as const;
 
 /**
@@ -42,7 +50,8 @@ const VARIANTS = [
  *
  * It has no meaning of its own: what it holds, such as a text input, names itself. `focused` and
  * `invalid` say what that content is doing, and `current` marks the switch or the check that is on,
- * the piano key that sounds, the window in front and the lane that is edited.
+ * the piano key that sounds, the window in front, the lane that is edited, the
+ * point that has the focus and the zero of a scale.
  */
 export default definePrototype({
   name: 'adw-surface',
@@ -100,6 +109,17 @@ export default definePrototype({
     variant('popup', 'w-full bg-popover text-foreground edge-all rounded-control shadow-popover');
     variant('entry', 'size-full bg-popover text-foreground edge-accent rounded-control shadow-popover');
     variant('line', 'w-full h-line bg-line');
+    variant('line-upright', 'h-full w-line bg-line');
+    // The box of a drawing, and what lies on a drawing: the ring of the point that has the focus,
+    // a step of a scale and the light on a piano key.
+    variant('graph', 'size-full bg-view edge-all rounded-graph clip');
+    variant('ring', 'size-full rounded-full');
+    variant('tick', 'size-full bg-tick');
+    variant('key-lit', 'size-full bg-key-lit');
+    // The parts of a switch and a radio button, and the handle of a sheet.
+    variant('thumb', 'size-full bg-thumb rounded-full');
+    variant('mark', 'size-full bg-mark rounded-full');
+    variant('grip', 'size-full bg-bar rounded-full');
     def.rule({
       when: (read) =>
         (read.get(props.variant) === 'pane' || read.get(props.variant) === 'lane') &&
@@ -133,6 +153,14 @@ export default definePrototype({
     def.rule({
       when: (read) => read.get(props.variant) === 'switch' && read.get(props.current),
       style: tw('bg-accent'),
+    });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'ring' && read.get(props.current),
+      style: tw('edge-ring'),
+    });
+    def.rule({
+      when: (read) => read.get(props.variant) === 'tick' && read.get(props.current),
+      style: tw('bg-tick-current'),
     });
     def.rule({ when: (read) => read.get(props.focused), style: tw('ring-field') });
     def.rule({

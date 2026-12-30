@@ -1,4 +1,5 @@
 //! Shared typed modulation routing. Native parameter indices remain the saved ABI.
+use crate::ui::adw::Edged as _;
 use super::*;
 use crate::commands::{AppCommand, ParamWrite};
 use crate::ui::UiAuthority;
@@ -216,7 +217,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
     let state = workflow::read_workspace(ed, &target);
     let toggle_target = target.clone();
     let used = (1..=8).filter(|n| param(params, &format!("mod{n}_source")).is_some_and(|d| d.value > 0.)).count();
-    let mut panel = div().flex().flex_col().gap(gpui::rems(12./16.)).pt(gpui::rems(12./16.)).border_t_1().border_color(th.shade)
+    let mut panel = div().flex().flex_col().gap(gpui::rems(12./16.)).pt(gpui::rems(12./16.)).edge("modulation-line", crate::ui::adw::Edge::Top)
         .child(crate::ui::adw::button(format!("mod-open-{slot}"), format!("调制与 MIDI · {used} / 8 连线")).selected(state.matrix_open)
             .authority(suite::action_authority(ed,&target))
             .on_click(cx.listener(move |ed, _, _, cx| {

@@ -165,7 +165,7 @@ pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
         // Its outline takes no room, so the list starts where the popover does.
         "shadow-popover" => {
             let mut s = s.shadow_xl();
-            let outline = BoxShadow { inset: false, spread_radius: px(1.), ..ring(th.shade).remove(0) };
+            let outline = BoxShadow { inset: false, spread_radius: px(1.), ..halo(th.shade).remove(0) };
             s.box_shadow.get_or_insert_default().push(outline);
             s
         }
@@ -212,6 +212,14 @@ pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-accent-soft" => s.bg(with_alpha(th.accent, 0.18)),
         "px-pill" => s.px(px(8.)),
         "h-line" => s.h(px(1.)),
+        "w-line" => s.w(px(1.)),
+        "bg-view" => s.bg(th.view),
+        "rounded-graph" => s.rounded(rem(10.)),
+        "edge-ring" => s.border_2().border_color(th.accent),
+        "bg-tick" => s.bg(th.text_tertiary),
+        "bg-tick-current" => s.bg(th.text_secondary),
+        "bg-key-lit" => s.bg(with_alpha(th.accent, 0.6)),
+        "bg-mark" => s.bg(th.accent_text),
         "rounded-key" => s.rounded(px(4.)),
         "shadow-window" => s.shadow(window_shadow(th, 0.22)),
         "shadow-window-front" => s.shadow(window_shadow(th, 0.36)),
@@ -225,10 +233,10 @@ pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
         "px-field" => s.px(px(10.)),
         "px-toast" => s.px(px(18.)),
         "py-toast" => s.py(px(9.)),
-        "ring-field" => s.shadow(ring(th.accent)),
-        "ring-invalid" => s.shadow(ring(th.error)),
+        "ring-field" => s.shadow(halo(th.accent)),
+        "ring-invalid" => s.shadow(halo(th.error)),
         "opacity-50" => s.opacity(0.5),
-        "ring-focus" => s.shadow(ring(with_alpha(th.accent, 0.5))),
+        "ring-focus" => s.shadow(halo(with_alpha(th.accent, 0.5))),
         _ => {
             debug_assert!(false, "unknown Adwaita token {token}");
             s
@@ -245,7 +253,7 @@ fn window_shadow(th: Theme, strength: f32) -> Vec<BoxShadow> {
 }
 
 /// Inside, as in libadwaita. An outer one would show through a translucent fill.
-fn ring(color: gpui::Rgba) -> Vec<BoxShadow> {
+fn halo(color: gpui::Rgba) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: color.into(),
         offset: Default::default(),
@@ -346,7 +354,7 @@ impl Surface {
 /// The picture of a switch, for a control that carries its role and its press (GtkSwitch).
 pub(crate) fn switch(on: bool) -> Surface {
     Surface { current: on, ..Surface::new("switch", "switch") }
-        .child(div().when(on, |d| d.ml(px(20.))).size(px(20.)).rounded_full().bg(gpui::rgb(0xffffff)).shadow_sm())
+        .child(Surface::new("thumb", "thumb").when(on, |d| d.ml(px(20.))).size(px(20.)))
 }
 
 /// Things that belong together, one under the other. The padding is the caller's.
@@ -1166,6 +1174,43 @@ pub(crate) fn entry(id: impl Into<ElementId>, composing: bool) -> Surface {
 /// The line between two groups.
 pub(crate) fn line(id: impl Into<ElementId>) -> Surface { Surface::new(id, "line").w_full() }
 
+/// A side of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Edge { Top, Bottom, Left }
+
+pub(crate) trait Edged: ParentElement + Styled + Sized {
+    /// A line along one side of a box, over what the box already holds. It takes no room.
+    fn edge(self, id: impl Into<ElementId>, edge: Edge) -> Self {
+        let line = match edge {
+            Edge::Top => line(id).top_0().left_0(),
+            Edge::Bottom => line(id).bottom_0().left_0(),
+            Edge::Left => Surface::new(id, "line-upright").h_full().top_0().left_0(),
+        };
+        self.relative().child(line.absolute())
+    }
+}
+
+impl<T: ParentElement + Styled> Edged for T {}
+
+/// The box of a drawing.
+pub(crate) fn graph(id: impl Into<ElementId>) -> Surface { Surface::new(id, "graph") }
+
+/// The ring of a point on a drawing.
+pub(crate) fn ring(id: impl Into<ElementId>, shown: bool) -> Surface {
+    Surface { current: shown, ..Surface::new(id, "ring") }.size_full()
+}
+
+/// The handle by which a sheet is dragged.
+pub(crate) fn grip() -> Surface { Surface::new("grip", "grip").w(px(36.)).h(px(4.)) }
+
+/// A step of a scale.
+pub(crate) fn tick(id: impl Into<ElementId>, zero: bool) -> Surface {
+    Surface { current: zero, ..Surface::new(id, "tick") }.w(px(if zero { 8. } else { 5. })).h(px(1.))
+}
+
+/// The light on a piano key that is part of a drawing.
+pub(crate) fn key_light() -> Surface { Surface::new("key-light", "key-lit").size_full() }
+
 /// The box of a check button (GtkCheckButton).
 pub(crate) fn check(on: bool) -> Surface {
     Surface { current: on, ..Surface::new("check", "check") }
@@ -1175,7 +1220,7 @@ pub(crate) fn check(on: bool) -> Surface {
 /// The dot of a radio button (a grouped GtkCheckButton).
 pub(crate) fn radio(on: bool) -> Surface {
     Surface { current: on, ..Surface::new("radio", "radio") }
-        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(THEME.get().accent_text)))
+        .when(on, |d| d.child(Surface::new("mark", "mark").size(px(8.))))
 }
 
 /// A control that shows its state in its content, such as a switch.
