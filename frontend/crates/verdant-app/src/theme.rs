@@ -356,7 +356,7 @@ pub fn appearance_controls(editor: &crate::editor::Editor, cx: &mut gpui::Contex
     div().id("appearance-preference").flex().items_center().gap(px(4.0))
         .text_xs().text_color(theme.text)
         .child(div().mr(px(4.0)).text_color(theme.text_secondary).child("外观"))
-        .child(crate::ui::adw::linked().children([
+        .child(crate::ui::adw::linked("appearance").children([
             ("appearance-system", "随系统", AppearancePreference::System),
             ("appearance-light", "浅色", AppearancePreference::Light),
             ("appearance-dark", "深色", AppearancePreference::Dark),
@@ -379,7 +379,7 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
         .child(div().flex_1().min_w_0().flex().flex_col()
             .child(div().text_sm().text_color(theme.text).child("彩虹主题"))
             .child(div().text_xs().text_color(theme.text_secondary).child("自动：5·17、6·28、10·11")))
-        .child(div().flex_none().flex().child(crate::ui::adw::linked().children([
+        .child(div().flex_none().flex().child(crate::ui::adw::linked("pride").children([
             ("pride-auto", "自动", PridePreference::Auto),
             ("pride-on", "开", PridePreference::On),
             ("pride-off", "关", PridePreference::Off),

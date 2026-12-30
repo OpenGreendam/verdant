@@ -1321,7 +1321,7 @@ impl HistoryPanel {
         handle: &CollectionHandle,
         authority: &UiAuthority,
         cx: &mut Context<Self>,
-    ) -> Vec<gpui::Stateful<gpui::Div>> {
+    ) -> Vec<crate::ui::adw::Row> {
         let Some(owner) = self.editor.upgrade() else {
             return Vec::new();
         };
@@ -1341,39 +1341,19 @@ impl HistoryPanel {
                 let future = position > history.position;
                 let click_handle = handle.clone();
                 let click_auth = authority.clone();
-                let a11y_handle = handle.clone();
-                let a11y_auth = authority.clone();
-                div()
-                    .id(SharedString::from(format!("history-{position}")))
-                    .role(Role::ListBoxOption)
-                    .aria_label(format!(
-                        "{position} · {label}{}",
-                        if current {
-                            " · 当前状态"
-                        } else if future {
-                            " · 可重做"
-                        } else {
-                            ""
-                        }
-                    ))
-                    .aria_selected(current)
+                let state = if current { " · 当前状态" } else if future { " · 可重做" } else { "" };
+                crate::ui::adw::row(
+                    SharedString::from(format!("history-{position}")),
+                    crate::ui::adw::List::Table,
+                    format!("{position} · {label}{state}"),
+                )
+                    .kind(Role::ListBoxOption)
+                    .selected(current)
+                    .current(position == cursor)
+                    .w_full()
                     .aria_position_in_set(position + 1)
                     .aria_size_of_set(history.entries.len() + 1)
-                    .when(position == cursor, |row| row.aria_active_descendant())
-                    .h(px(34.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .bg(if current {
-                        th.selection
-                    } else if position == cursor {
-                        th.control
-                    } else {
-                        th.surface
-                    })
-                    .text_color(if future { th.text_secondary } else { th.text })
-                    .hover(|row| row.bg(th.control_pressed))
+                    .when(future, |row| row.text_color(th.text_secondary))
                     .child(
                         div()
                             .w(px(24.0))
@@ -1390,15 +1370,11 @@ impl HistoryPanel {
                     } else {
                         ""
                     }))
-                    .on_click(move |_, window, cx| {
+                    .on_press(move |_, window, cx| {
                         click_handle.focus_self(window, cx);
                         click_handle.choose(position, false, &click_auth, window, cx);
                         window.prevent_default();
                         cx.stop_propagation();
-                    })
-                    .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                        a11y_handle.focus_self(window, cx);
-                        a11y_handle.choose(position, false, &a11y_auth, window, cx);
                     })
             })
             .collect()

@@ -20,7 +20,7 @@ impl Render for Harness {
         });
         div().size_full()
             .child(div().w(px(420.0)).h(px(16.0)).child(bar))
-            .child(canvas(|_, _, _| {}, |_, _, window, _| {
+            .child(gpui::canvas(|_, _, _| {}, |_, _, window, _| {
                 window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
                     if phase == DispatchPhase::Bubble { cx.stop_propagation(); }
                 });

@@ -181,17 +181,6 @@ mod __pui_generated {
                         ],
                     ),
                     (
-                        __pui_cse_0 == "menu-item",
-                        &[
-                            "flex",
-                            "items-center",
-                            "w-full",
-                            "h-menu-item",
-                            "px-menu-item",
-                            "rounded-control",
-                        ],
-                    ),
-                    (
                         __pui_cse_0 == "spin",
                         &[
                             "flex",
@@ -236,12 +225,129 @@ mod __pui_generated {
                             "bg-switch",
                         ],
                     ),
+                    (
+                        __pui_cse_0 == "card",
+                        &[
+                            "w-full",
+                            "bg-card",
+                            "text-foreground",
+                            "rounded-card",
+                            "clip",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "well",
+                        &["w-full", "bg-control", "rounded-control"],
+                    ),
+                    (
+                        __pui_cse_0 == "badge",
+                        &[
+                            "px-badge",
+                            "py-badge",
+                            "bg-control",
+                            "text-secondary",
+                            "rounded-control-compact",
+                            "text-label",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "linked",
+                        &[
+                            "flex",
+                            "items-center",
+                            "p-linked",
+                            "bg-control",
+                            "rounded-control",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "check",
+                        &[
+                            "flex",
+                            "items-center",
+                            "justify-center",
+                            "size-check",
+                            "bg-check",
+                            "rounded-control-compact",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "radio",
+                        &[
+                            "flex",
+                            "items-center",
+                            "justify-center",
+                            "size-check",
+                            "bg-check",
+                            "rounded-full",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "window",
+                        &[
+                            "size-full",
+                            "bg-surface",
+                            "text-foreground",
+                            "rounded-dialog",
+                            "shadow-window",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "window-full",
+                        &["size-full", "bg-surface", "text-foreground"],
+                    ),
+                    (
+                        __pui_cse_0 == "key-white",
+                        &[
+                            "size-full",
+                            "bg-key-white",
+                            "text-foreground",
+                            "edge-key",
+                            "rounded-key",
+                            "text-label",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "key-black",
+                        &[
+                            "size-full",
+                            "bg-key-black",
+                            "text-secondary",
+                            "edge-key",
+                            "rounded-key",
+                            "text-label",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "hint",
+                        &[
+                            "px-hint",
+                            "py-hint",
+                            "bg-hint",
+                            "text-on-hint",
+                            "rounded-control",
+                            "text-body",
+                        ],
+                    ),
                 ],
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
-            if __pui_cse_0 == "menu-item" && self.props.current {
-                (self.resolve_token)("bg-flat-hover", node.style());
+            if __pui_cse_0 == "window" && self.props.current {
+                (self.resolve_token)("shadow-window-front", node.style());
+            }
+            if (__pui_cse_0 == "check" || __pui_cse_0 == "radio") && self.props.current {
+                (self.resolve_token)("bg-accent", node.style());
+            }
+            if (__pui_cse_0 == "key-white" || __pui_cse_0 == "key-black") && self.props.current {
+                (self.resolve_token)("bg-accent", node.style());
+            }
+            if __pui_cse_0 == "badge" && self.props.invalid {
+                p::style_tokens(
+                    &["bg-error", "text-accent-foreground"],
+                    Some(self.resolve_token.as_ref()),
+                    node.style(),
+                );
             }
             if __pui_cse_0 == "switch" && self.props.current {
                 (self.resolve_token)("bg-accent", node.style());
@@ -249,7 +355,7 @@ mod __pui_generated {
             if self.props.focused {
                 (self.resolve_token)("ring-field", node.style());
             }
-            if self.props.invalid {
+            if self.props.invalid && __pui_cse_0 != "badge" {
                 (self.resolve_token)("ring-invalid", node.style());
             }
             if self.props.disabled {

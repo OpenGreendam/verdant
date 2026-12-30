@@ -15,6 +15,26 @@
       "name": "AdwButton",
       "generated": "proto-ui-04/generated/adw-button/Component.rs"
     },
+    "adw-caption": {
+      "source": "proto-ui-04/src/adw-caption.proto.ts",
+      "name": "AdwCaption",
+      "generated": "proto-ui-04/generated/adw-caption/Component.rs"
+    },
+    "adw-dial": {
+      "source": "proto-ui-04/src/adw-dial.proto.ts",
+      "name": "AdwDial",
+      "generated": "proto-ui-04/generated/adw-dial/Component.rs"
+    },
+    "adw-row": {
+      "source": "proto-ui-04/src/adw-row.proto.ts",
+      "name": "AdwRow",
+      "generated": "proto-ui-04/generated/adw-row/Component.rs"
+    },
+    "adw-scale": {
+      "source": "proto-ui-04/src/adw-scale.proto.ts",
+      "name": "AdwScale",
+      "generated": "proto-ui-04/generated/adw-scale/Component.rs"
+    },
     "adw-surface": {
       "source": "proto-ui-04/src/adw-surface.proto.ts",
       "name": "AdwSurface",

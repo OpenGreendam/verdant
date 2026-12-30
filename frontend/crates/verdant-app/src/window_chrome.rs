@@ -185,25 +185,18 @@ pub fn caption_buttons(chrome: ChromeState, height: f32, th: crate::theme::Theme
             Caption::Maximize => ("window-maximize", if windows { "square" } else { "window-maximize" }, "最大化", WindowControlArea::Max),
             Caption::Close => ("window-close", if windows { "x" } else { "window-close" }, "关闭", WindowControlArea::Close),
         };
-        let close = caption == Caption::Close;
-        let fg = if enabled { th.text } else { th.text_tertiary };
-        let glyph = |size: f32| svg().path(icon(name)).size(px(size)).text_color(fg);
-        let button = crate::ui::adw::bare(id, label).disabled(!enabled).h_full().child(if windows {
-            // Windows keeps its own caption layout: 46 px cells, red close.
-            let hover = if close { gpui::rgb(0xc42b1c) } else { th.control_pressed };
-            div().w(px(46.0)).h(px(height)).flex().items_center().justify_center()
-                .child(glyph(if caption == Caption::Maximize { 12.0 } else { 15.0 }))
-                .when(enabled, |b| b.hover(move |s| s.bg(hover)))
-        } else {
-            // GNOME: a 24 px round button with a faint fill, darker on hover
-            // and pressed, inside a larger hit area.
-            let fill = |alpha| crate::theme::with_alpha(th.text, alpha);
-            let (base, hover, pressed) = (fill(0.10), fill(0.16), fill(0.26));
-            div().w(px(34.0)).h(px(height)).flex().items_center().justify_center().group(id)
-                .child(div().id(SharedString::from(format!("{id}-disc"))).size(px(24.0)).rounded(px(12.0)).flex().items_center().justify_center().bg(base)
-                    .group_hover(id, move |s| s.bg(hover)).group_active(id, move |s| s.bg(pressed))
-                    .child(glyph(16.0)))
-        });
+        // Windows keeps its own caption layout: 46 px cells and a red close button. GNOME has a
+        // 24 px disc in a larger area.
+        use crate::ui::adw::{Size, Variant};
+        let (variant, size, glyph) = match (windows, caption) {
+            (false, _) => (Variant::Bare, Size::Caption, 16.0),
+            (true, Caption::Close) => (Variant::Close, Size::CaptionWide, 15.0),
+            (true, Caption::Maximize) => (Variant::Flat, Size::CaptionWide, 12.0),
+            (true, Caption::Minimize) => (Variant::Flat, Size::CaptionWide, 15.0),
+        };
+        let button = crate::ui::adw::bare(id, label).variant(variant).size(size)
+            .disabled(!enabled).h(px(height))
+            .child(svg().path(icon(name)).size(px(glyph)).text_color(th.text));
         // Windows retains non-client mouse hit testing (including snap layouts).
         // GPUI keyboard and assistive routes, and every non-Windows click, pass
         // through the compiled action before this native window command.

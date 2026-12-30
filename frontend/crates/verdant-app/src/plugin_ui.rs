@@ -189,12 +189,9 @@ impl PluginBrowserWindow {
         let entries=self.browser.entries(); let count=entries.len();
         for (index,desc) in entries.into_iter().enumerate() {
             let choose=handle.clone();let choose_basis=basis.clone();let select=handle.clone();let select_basis=basis.clone();
-            let selected=self.selected==index; let chosen=crate::theme::with_alpha(th.text,0.13);
-            rows=rows.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(format!("plugin-row-{index}"))).role(gpui::Role::ListBoxOption)
-                .aria_label(desc.name.clone()).aria_selected(self.selected==index).flex_none().flex().items_center().gap(px(10.))
-                .px(px(12.)).py(px(8.)).rounded(px(9.)).bg(if selected{chosen}else{gpui::rgba(0)})
-                .hover(move|s|s.bg(if selected{chosen}else{th.hover})),
-                move|_,window,cx| {
+            rows=rows.child(crate::ui::adw::row(SharedString::from(format!("plugin-row-{index}")),crate::ui::adw::List::Plain,desc.name.clone())
+                .selected(self.selected==index).w_full()
+                .on_press(move|_,window,cx| {
                     if window.default_prevented(){return;}
                     select.select_and_focus(index, false, &select_basis, window, cx);
                     window.prevent_default();cx.stop_propagation();
@@ -219,7 +216,7 @@ impl PluginBrowserWindow {
         #[cfg(not(target_os = "android"))]
         let choices=[("全部",None),("CLAP",Some(verdant_plugins::PluginFormat::Clap)),("VST3",Some(verdant_plugins::PluginFormat::Vst3)),
             ("AUv2",Some(verdant_plugins::PluginFormat::Au)),("内置",Some(verdant_plugins::PluginFormat::Builtin))];
-        let mut formats=crate::ui::adw::linked().id("plugin-browser-formats").role(gpui::Role::TabList);
+        let mut formats=crate::ui::adw::linked("plugin-browser-formats").role(gpui::Role::TabList);
         for(index,(label,format))in choices.into_iter().enumerate(){
             let view=cx.entity();
             formats=formats.child(crate::ui::adw::segment(label,label,self.browser.format==format).role(gpui::Role::Tab)

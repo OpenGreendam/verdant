@@ -406,11 +406,9 @@ impl Library {
             let selected = !rows.is_empty() && cursor == index;
             let pick = handle.clone(); let pick_auth = authority.clone();
             let favorite = row.id.clone();
-            list = list.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(row.id.clone())).flex_none()
-                .role(Role::ListBoxOption).aria_label(row.preset.name.clone()).aria_selected(selected)
-                .rounded(px(9.)).bg(if selected { th.checked } else { gpui::rgba(0) }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
-                .px(px(12.)).py(px(8.)).flex().items_center().gap(px(10.)),
-                move |_, window, cx| {
+            list = list.child(crate::ui::adw::row(SharedString::from(row.id.clone()), crate::ui::adw::List::Plain, row.preset.name.clone())
+                .selected(selected).w_full()
+                .on_press(move |_, window, cx| {
                     if window.default_prevented() { return; }
                     pick.select_and_focus(index, false, &pick_auth, window, cx);
                     window.prevent_default(); cx.stop_propagation();
@@ -449,7 +447,7 @@ impl Library {
         let list = div().flex_1().min_w_0().min_h_0().child(self.results(overlay.clone(), overlay_auth.clone(), cx));
         let selected = self.rows.iter().find(|r| Some(&r.id) == self.selected.as_ref());
         let can_update = selected.is_some_and(|r|r.path.is_some());
-        let mut details = div().flex().flex_col().gap(px(5.)).p(px(12.)).rounded(px(12.)).bg(th.card);
+        let mut details = div().flex().flex_col().gap(px(5.)).p(px(12.));
         if let Some(row) = selected {
             let mut status = if self.loaded.as_ref() == Some(&row.id) { "当前声音".to_string() } else { "选中预设".to_string() };
             if self.loaded.as_ref() == Some(&row.id) {
@@ -465,7 +463,7 @@ impl Library {
                 .child(div().text_sm().text_color(th.text_secondary).child(if row.preset.description.is_empty() { row.preset.tags.join(" · ") } else { row.preset.description.clone() }));
         } else { details = details.child(div().text_sm().text_color(th.text_secondary).child("选择预设查看作者、适用场景与使用建议")); }
         let button = |id: &'static str, label: &'static str| crate::ui::adw::button(id, label).flat().compact();
-        let mut source = crate::ui::adw::linked();
+        let mut source = crate::ui::adw::linked("preset-source");
         for (value, label) in [(0u8, "全部"), (1, "内置预设"), (2, "我的预设")] {
             source = source.child(crate::ui::adw::segment(format!("preset-source-{value}"), label, self.source_filter == value)
                 .on_click(cx.listener(move |v, _, _, cx| { v.source_filter = value; cx.notify(); })));
@@ -497,7 +495,7 @@ impl Library {
                 .child(button("preset-export", "导出").on_click(cx.listener(|v, _, _, cx| v.export(cx))))
                 .child(crate::ui::adw::button("preset-save-panel", "保存当前声音").flat().compact().selected(self.save_open).on_click(cx.listener(|v, _, _, cx| { v.save_open = !v.save_open; cx.notify(); }))))
             .child(div().flex_1().min_h_0().flex().gap(px(12.)).child(category_list).child(list))
-            .child(details)
+            .child(crate::ui::adw::card("preset-details", 0.).child(details))
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
                 .child(crate::ui::adw::button("preset-audition", "载入试听").compact().suggested().disabled(count == 0).on_click(cx.listener(|v, _, window, cx| {
                     let Some(source) = v.browser.clone() else { return };

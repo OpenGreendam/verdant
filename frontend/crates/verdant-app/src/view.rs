@@ -256,7 +256,7 @@ impl IntoElement for Group {
             .mt(px(18.0))
             // The heading starts on the card's edge (AdwPreferencesGroup).
             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(th.text).child(self.title))
-            .child(div().flex().flex_col().rounded(px(12.0)).bg(th.card).overflow_hidden()
+            .child(crate::ui::adw::card("group", 0.0)
                 .children(self.rows.into_iter().enumerate().map(|(i, (row, flush))| {
                     div().min_h(px(50.0)).flex().flex_col().justify_center().gap(px(8.0))
                         .when(!flush, |d| d.px(px(12.0)).py(px(8.0)))
@@ -380,7 +380,7 @@ impl Editor {
             // Empty header stretches move the window.
             .child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx))
             // Centre: transport as one linked group, then the LCD.
-            .child(crate::ui::adw::linked().id("transport")
+            .child(crate::ui::adw::linked("transport")
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::GoToStart, "skip-back", "回到开头", "go-start", None, cx)))
             .child(command_icon(self, AppCommand::TogglePlay, if playing { "pause" } else { "play" }, "播放 / 暂停 (Space)", "play", Some(playing), cx))
             .child(command_icon(self, AppCommand::Stop, "square", "停止", "stop", None, cx))
@@ -458,11 +458,12 @@ impl Editor {
                 })
                 .on_click(cx.listener(move |ed, _, w, cx| ed.show_bottom(view, w, cx)))
         }).collect::<Vec<_>>();
-        if bar {
-            div().w_full().flex_none().px(px(6.0)).py(px(4.0)).flex().gap(px(4.0)).bg(th.headerbar).border_t_1().border_color(th.shade)
+        let place = if bar {
+            div().w_full().flex_none().px(px(6.0)).py(px(4.0)).flex().gap(px(4.0)).bg(th.headerbar).border_t_1().border_color(th.shade).children(tabs)
         } else {
-            crate::ui::adw::linked()
-        }.children(tabs).id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
+            div().flex_none().child(crate::ui::adw::linked("views").children(tabs))
+        };
+        place.id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
     }
 
     /// The current track's voice and language, below the selection in the 属性 panel. Its level,
@@ -993,7 +994,7 @@ impl Editor {
             .border_b_1()
             .border_color(th.shade)
             // Tools: an icon toggle group (labels are the tooltips / names).
-            .child(crate::ui::adw::linked().id("tool-group").role(Role::RadioGroup).aria_label("编辑工具")
+            .child(crate::ui::adw::linked("tool-group").role(Role::RadioGroup).aria_label("编辑工具")
                 .children([
                     (Tool::Pointer, "mouse-pointer-2", "指针 (V)"),
                     (Tool::Pencil, "pencil", "铅笔 (P)"),
@@ -1046,7 +1047,7 @@ impl Editor {
             .border_t_1()
             .border_color(th.shade);
         // Parameter lanes: one toggle group (AdwToggleGroup).
-        let mut group = crate::ui::adw::linked().id("lane-group").role(Role::TabList).aria_label("参数泳道");
+        let mut group = crate::ui::adw::linked("lane-group").role(Role::TabList).aria_label("参数泳道");
         for (index,(param, has_data)) in params::ALL.into_iter().zip(self.active_param_data()).enumerate() {
             let active = param == self.param;
             let shown = self.integrations.lanes.contains(&param);
@@ -1070,7 +1071,7 @@ impl Editor {
             .when(self.param == Param::Pit, |d| {
                 d.child(generated_select_button(self, SelectId::PitchRangeCents, Arg::None, "pitch-range-select", cx).compact().flat().w(px(104.0)))
             })
-            .child(crate::ui::adw::linked().id("lane-tool-group").role(Role::RadioGroup).aria_label("曲线工具")
+            .child(crate::ui::adw::linked("lane-tool-group").role(Role::RadioGroup).aria_label("曲线工具")
                 .children([
                     (LaneTool::Pencil, "pencil", "自由绘制", "curve-Pencil"),
                     (LaneTool::Line, "spline", "直线", "curve-Line"),

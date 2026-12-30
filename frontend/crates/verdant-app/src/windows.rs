@@ -18,7 +18,7 @@ use gpui::{
 
 use crate::devices::DeviceTarget;
 use crate::editor::Editor;
-use crate::window_chrome::{CORNER_RADIUS, resize_edge};
+use crate::window_chrome::resize_edge;
 
 /// Height of the header bar: a 34 px control with 6 px around it, and the line below.
 pub(crate) const HEADER: f32 = 47.0;
@@ -278,7 +278,6 @@ impl Editor {
     /// The layer with all inner windows, over the workspace and under dialogs.
     pub(crate) fn inner_window_layer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.inner_windows.list.is_empty() { return None; }
-        let th = self.theme;
         let area = self.inner_area(window);
         let origin = area.origin - crate::window_chrome::content_origin(self.window_chrome);
         let zoom = self.prefs.extra.get("plugin_ui_zoom").and_then(serde_json::Value::as_f64).unwrap_or(1.).clamp(0.75, 2.);
@@ -293,7 +292,6 @@ impl Editor {
             let frame = InnerFrame { editor: Some(editor.downgrade()), id };
             let close = frame.clone();
             let escape = frame.clone();
-            let radius = px(if inner.maximized { 0. } else { CORNER_RADIUS });
             let zoom = if inner.options.owner.is_some() { zoom as f32 } else { 1. };
             let content = Zoom { rem: px(crate::ui_controls::rem_size(self.touch_ui) * zoom), child: Some(inner.view.clone().into_any_element()) };
             let at = bounds.origin - area.origin;
@@ -301,11 +299,7 @@ impl Editor {
             layer = layer.child(div().id(("inner-window", id)).role(Role::Dialog).aria_label(inner.options.title.clone())
                 .key_context("InnerWindow").track_focus(&inner.focus)
                 .absolute().left(at.x).top(at.y).w(bounds.size.width).h(bounds.size.height)
-                .occlude().rounded(radius).bg(th.surface).text_color(th.text)
-                .shadow(vec![
-                    gpui::BoxShadow { color: gpui::hsla(0., 0., 0., if index + 1 == count { 0.36 } else { 0.22 }), offset: point(px(0.), px(6.)), blur_radius: px(28.), spread_radius: px(0.), inset: false },
-                    gpui::BoxShadow { color: th.shade.into(), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(1.), inset: false },
-                ])
+                .occlude()
                 // The workspace below never sees a press meant for the window.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -317,7 +311,7 @@ impl Editor {
                         cx.stop_propagation();
                     }
                 })
-                .flex().flex_col()
+                .child(crate::ui::adw::window("ground", inner.maximized, index + 1 == count)
                 .when(!inner.options.own_header, |panel| panel.child(
                     div().flex_none().h(px(HEADER)).flex().items_center().px(px(6.))
                         .child(div().w(px(34.)))
@@ -325,7 +319,7 @@ impl Editor {
                             .child(div().truncate().text_size(px(14.)).font_weight(FontWeight::BOLD).child(inner.options.title.clone())))
                         .child(crate::ui::adw::icon_button(("inner-close", id), "window-close", "关闭")
                             .on_click(move |_, window, cx| close.close(window, cx)))))
-                .child(div().relative().flex_1().min_h_0().child(content))
+                .child(div().relative().flex_1().min_h_0().child(content)))
                 .when(resizable, |panel| panel.child(canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                     |bounds, hitbox, window, _| {

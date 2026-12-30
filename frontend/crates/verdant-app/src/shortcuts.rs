@@ -451,8 +451,8 @@ fn key_caps(keys: &str, th: crate::theme::Theme) -> gpui::Div {
         for key in held.split('+').filter(|key| !key.is_empty()).chain([last]) {
             let name = if key.chars().count() == 1 { key.to_uppercase() } else { key.to_string() };
             caps = caps.child(
-                div().min_w(px(24.0)).h(px(24.0)).px(px(7.0)).flex().items_center().justify_center()
-                    .rounded(px(6.0)).bg(th.control).text_xs().child(name),
+                crate::ui::adw::badge(SharedString::from(format!("cap-{index}-{name}")), false).h(px(24.0)).child(
+                    div().min_w(px(14.0)).h_full().flex().items_center().justify_center().text_color(th.text).child(name)),
             );
         }
     }

@@ -3,7 +3,7 @@
 
 use gpui::{
     Context, Div, Entity, FontWeight, IntoElement, Role,
-    SharedString, Window, canvas, div, fill, prelude::*, px,
+    SharedString, Window, div, prelude::*, px,
 };
 #[cfg(test)]
 use gpui::{MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
@@ -11,7 +11,6 @@ use verdant_domain::model::{NoteModulationParameter, VibratoPreset};
 use verdant_domain::{Command, CommandBatch, Revision, TrackId, Vibrato};
 
 use crate::editor::{ActiveInteraction, Editor};
-use crate::paint::b;
 use crate::theme::Theme;
 use crate::ui::{Activation, UiAuthority};
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
@@ -84,9 +83,9 @@ pub enum ModalDialog {
 /// Draft dialogs echo preview values; project/plugin owners may accept only the
 /// commit. Both use the same keyboard, assistive and cancellation path.
 pub fn horizontal_slider(editor: Entity<Editor>, id: impl Into<SharedString>,
-    value: f64, min: f64, max: f64, default_val: Option<f64>, th: Theme,
+    value: f64, min: f64, max: f64, default_val: Option<f64>,
     on_change: impl Fn(&mut Editor, f64, bool, &mut Context<Editor>) + Clone + 'static) -> impl IntoElement {
-    horizontal_slider_with_precision(editor, id, value, min, max, default_val, SliderPrecision::Continuous, th, on_change)
+    horizontal_slider_with_precision(editor, id, value, min, max, default_val, SliderPrecision::Continuous, on_change)
 }
 
 /// Precision is part of each host value's representation, independent of its
@@ -114,7 +113,7 @@ impl SliderPrecision {
 }
 
 fn horizontal_slider_with_precision(editor: Entity<Editor>, id: impl Into<SharedString>,
-    value: f64, min: f64, max: f64, default_val: Option<f64>, precision: SliderPrecision, th: Theme,
+    value: f64, min: f64, max: f64, default_val: Option<f64>, precision: SliderPrecision,
     on_change: impl Fn(&mut Editor, f64, bool, &mut Context<Editor>) + Clone + 'static) -> impl IntoElement {
     use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let id: SharedString = id.into();
@@ -131,31 +130,22 @@ fn horizontal_slider_with_precision(editor: Entity<Editor>, id: impl Into<Shared
     spec.preview_echo = true;
     let control = scalar(editor, id.clone(), spec,
         move |sample, bounds, initial| {
-            let width = (f64::from(bounds.size.width) - 12.0).max(1.0);
-            let candidate = min + (sample.position.x - 6.0) / width * (max-min);
+            let end = f64::from(crate::ui::adw::SCALE_END);
+            let width = (f64::from(bounds.size.width) - 2.0 * end).max(1.0);
+            let candidate = min + (sample.position.x - end) / width * (max-min);
             Sample {
                 value: precision.canonical(candidate),
                 fine: precision.canonical(initial + (candidate-initial)*0.1),
                 jump: true,
             }
         },
-        move |display, _, _, _| canvas(|_, _, _| {}, move |bounds, _, window, _| {
-            let (w, h) = (f64::from(bounds.size.width), f64::from(bounds.size.height));
-            let pad = 6.0;
-            let track_w = (w - 2.0*pad).max(1.0);
-            let fraction = if max > min { ((display.value-min)/(max-min)).clamp(0.0, 1.0) } else { 0.0 };
-            let thumb_x = pad + fraction*track_w;
-            let o = bounds.origin;
-            window.paint_quad(gpui::quad(b(pad, h*0.5-2.5, track_w, 5.0, o), px(2.5), th.lcd, px(1.0), th.separator, gpui::BorderStyle::Solid));
-            if min < 0.0 && max > 0.0 {
-                let zero = pad + ((-min)/(max-min)).clamp(0.0, 1.0)*track_w;
-                let (a, z) = if thumb_x < zero { (thumb_x, zero) } else { (zero, thumb_x) };
-                window.paint_quad(fill(b(a, h*0.5-2.0, (z-a).max(1.0), 4.0, o), th.accent));
-                window.paint_quad(fill(b(zero-0.5, h*0.5-5.0, 1.0, 10.0, o), th.text_tertiary));
-            } else { window.paint_quad(fill(b(pad, h*0.5-2.0, (thumb_x-pad).max(0.0), 4.0, o), th.accent)); }
-            window.paint_quad(gpui::quad(b(thumb_x-5.5, h*0.5-5.5, 11.0, 11.0, o), px(5.5),
-                if display.active { th.accent } else { th.text }, px(if display.focus_visible { 2.0 } else { 1.0 }), th.accent, gpui::BorderStyle::Solid));
-        }).size_full().into_any_element(),
+        move |display, _, _, _| {
+            let share = |value: f64| if max > min { (value - min) / (max - min) } else { 0.0 };
+            let at = share(display.value);
+            crate::ui::adw::scale(crate::ui::adw::Shape::Slider, at)
+                .fill(at, if min < 0.0 && max > 0.0 { share(0.0) } else { 0.0 })
+                .state(display).into_any_element()
+        },
         move |ed, event, _, cx| match event.kind {
             EventKind::Preview | EventKind::Cancel => on_change(ed, event.value, false, cx),
             EventKind::Commit => on_change(ed, event.value, true, cx),
@@ -505,7 +495,6 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
                 -48.0,
                 12.0,
                 Some(0.0),
-                th,
                 move |ed, db, commit, cx| {
                     if !commit { return; }
                     if let Some(tr) = ed.project().track(&t_gain) {
@@ -539,7 +528,6 @@ pub fn audio_clip_inspector_section(ed: &Editor, entity: Entity<Editor>, cx: &mu
                 -100.0,
                 100.0,
                 Some(0.0),
-                th,
                 move |ed, pct, commit, cx| {
                     if !commit { return; }
                     if let Some(tr) = ed.project().track(&t_pan) {
@@ -718,7 +706,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
         .child(div().text_xs().text_color(th.text_secondary).child("选择主音（Root）与调式预设，或单独开关 12 个半音音级。卷帘与琴键将高亮音阶内音高。"))
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("主音 (Root)"))
         .child(
-            div().flex().child(crate::ui::adw::linked().children((0u8..12).map(|r| {
+            div().flex().child(crate::ui::adw::linked("scale-roots").children((0u8..12).map(|r| {
                 crate::ui::adw::segment(SharedString::from(format!("scale-root-{r}")), NOTE_ROOT_NAMES[r as usize], root == r)
                     .on_click(cx.listener(move |ed, _, _, cx| {
                         if let Some(ModalDialog::Scale { root: cur, .. }) = ed.interaction.modal_mut() {
@@ -937,7 +925,7 @@ fn render_vibrato_body(
                     .child(div().text_color(th.text_secondary).child(label))
                     .child(readout),
             )
-            .child(horizontal_slider_with_precision(entity.clone(), key, val, min, max, Some(def), precision, th, move |ed, v, _, cx| {
+            .child(horizontal_slider_with_precision(entity.clone(), key, val, min, max, Some(def), precision, move |ed, v, _, cx| {
                 if let Some(d) = ed.interaction.modal_mut() {
                     setter(d, v);
                     cx.notify();
@@ -1074,7 +1062,7 @@ fn render_transform_body(
                 .child(div().text_color(th.text_secondary).child("时间平移 (tick)"))
                 .child(format!("{offset_ticks:+} tick")),
         )
-        .child(horizontal_slider_with_precision(entity.clone(), "tf-offset-ticks", offset_ticks as f64, -960.0, 960.0, Some(0.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
+        .child(horizontal_slider_with_precision(entity.clone(), "tf-offset-ticks", offset_ticks as f64, -960.0, 960.0, Some(0.0), SliderPrecision::Whole, |ed, v, _, cx| {
             if let Some(ModalDialog::TransformPoints { offset_ticks, .. }) = ed.interaction.modal_mut() {
                 *offset_ticks = v.round() as i64;
                 cx.notify();
@@ -1088,7 +1076,7 @@ fn render_transform_body(
                 .child(div().text_color(th.text_secondary).child("时间伸缩 (%)"))
                 .child(format!("{time_scale_percent:.0}%")),
         )
-        .child(horizontal_slider_with_precision(entity.clone(), "tf-time-scale", time_scale_percent, 25.0, 200.0, Some(100.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
+        .child(horizontal_slider_with_precision(entity.clone(), "tf-time-scale", time_scale_percent, 25.0, 200.0, Some(100.0), SliderPrecision::Whole, |ed, v, _, cx| {
             if let Some(ModalDialog::TransformPoints { time_scale_percent, .. }) = ed.interaction.modal_mut() {
                 *time_scale_percent = v.round();
                 cx.notify();
@@ -1102,7 +1090,7 @@ fn render_transform_body(
                 .child(div().text_color(th.text_secondary).child("数值偏移 (¢ / dB / 表达量)"))
                 .child(format!("{value_offset:+.1}")),
         )
-        .child(horizontal_slider_with_precision(entity.clone(), "tf-val-offset", value_offset, -100.0, 100.0, Some(0.0), SliderPrecision::Half, th, |ed, v, _, cx| {
+        .child(horizontal_slider_with_precision(entity.clone(), "tf-val-offset", value_offset, -100.0, 100.0, Some(0.0), SliderPrecision::Half, |ed, v, _, cx| {
             if let Some(ModalDialog::TransformPoints { value_offset, .. }) = ed.interaction.modal_mut() {
                 *value_offset = (v * 2.0).round() / 2.0;
                 cx.notify();
@@ -1116,7 +1104,7 @@ fn render_transform_body(
                 .child(div().text_color(th.text_secondary).child("数值缩放 (%)"))
                 .child(format!("{value_scale_percent:.0}%")),
         )
-        .child(horizontal_slider_with_precision(entity, "tf-val-scale", value_scale_percent, -200.0, 200.0, Some(100.0), SliderPrecision::Whole, th, |ed, v, _, cx| {
+        .child(horizontal_slider_with_precision(entity, "tf-val-scale", value_scale_percent, -200.0, 200.0, Some(100.0), SliderPrecision::Whole, |ed, v, _, cx| {
             if let Some(ModalDialog::TransformPoints { value_scale_percent, .. }) = ed.interaction.modal_mut() {
                 *value_scale_percent = v.round();
                 cx.notify();
@@ -1219,7 +1207,7 @@ fn render_clip_body(
                 .child(div().text_color(th.text_secondary).child("增益"))
                 .child(format_gain_db(gain_db)),
         )
-        .child(horizontal_slider(entity.clone(), "clip-modal-gain", gain_db, -48.0, 12.0, Some(0.0), th, |ed, v, _, cx| {
+        .child(horizontal_slider(entity.clone(), "clip-modal-gain", gain_db, -48.0, 12.0, Some(0.0), |ed, v, _, cx| {
             if let Some(ModalDialog::AudioClipEdit { gain_db, gain_changed, .. }) = ed.interaction.modal_mut() {
                 *gain_db = v;
                 *gain_changed = true;
@@ -1234,7 +1222,7 @@ fn render_clip_body(
                 .child(div().text_color(th.text_secondary).child("声像"))
                 .child(format_pan_percent(pan_percent)),
         )
-        .child(horizontal_slider(entity, "clip-modal-pan", pan_percent, -100.0, 100.0, Some(0.0), th, |ed, v, _, cx| {
+        .child(horizontal_slider(entity, "clip-modal-pan", pan_percent, -100.0, 100.0, Some(0.0), |ed, v, _, cx| {
             if let Some(ModalDialog::AudioClipEdit { pan_percent, pan_changed, .. }) = ed.interaction.modal_mut() {
                 *pan_percent = v;
                 *pan_changed = true;
@@ -1365,9 +1353,9 @@ mod slider_precision_tests {
                 let initial = (case.read)(host.editor.read(cx).interaction.modal().unwrap());
                 (bounds, min, max, initial)
             }).unwrap();
-            assert!(bounds.size.width > px(12.0) && bounds.size.height > px(0.0));
-            let start = point(bounds.origin.x + px((6.0 + (initial-min)/(max-min)
-                * (f64::from(bounds.size.width)-12.0)) as f32), bounds.center().y);
+            assert!(bounds.size.width > px(16.0) && bounds.size.height > px(0.0));
+            let start = point(bounds.origin.x + px((8.0 + (initial-min)/(max-min)
+                * (f64::from(bounds.size.width)-16.0)) as f32), bounds.center().y);
             cx.update_window(window.into(), |_, window, cx| {
                 window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent {
                     position: start, button: MouseButton::Left, ..Default::default()
@@ -1380,9 +1368,9 @@ mod slider_precision_tests {
                 let (bounds, _, _, _, _) = window.update(cx, |_, window, cx| {
                     crate::ui::scalar::test_scalar_info(window, case.id, cx).unwrap()
                 }).unwrap();
-                let width = f64::from(bounds.size.width) - 12.0;
-                last = point(bounds.origin.x + px((6.0 + fraction*width) as f32), bounds.center().y);
-                let candidate = min + (f64::from(last.x)-f64::from(bounds.origin.x)-6.0)/width*(max-min);
+                let width = f64::from(bounds.size.width) - 16.0;
+                last = point(bounds.origin.x + px((8.0 + fraction*width) as f32), bounds.center().y);
+                let candidate = min + (f64::from(last.x)-f64::from(bounds.origin.x)-8.0)/width*(max-min);
                 let requested = if fine { initial + (candidate-initial)*0.1 } else { candidate };
                 expected = (requested*case.units).round()/case.units;
                 cx.update_window(window.into(), |_, window, cx| {

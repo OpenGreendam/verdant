@@ -191,14 +191,13 @@ pub fn instrument_card(ed: &mut Editor, editor: &Entity<Editor>, track: &TrackId
     let chooser = crate::devices::dropdown_button(SharedString::from("instrument-choose"), "换乐器".into(), th, crate::ui::UiAuthority::for_editor(ed), move |ed| instrument_menu(ed, &chooser_track), cx);
     let Some(params) = synth_params(t) else {
         let format = spec.get("format").and_then(serde_json::Value::as_str).unwrap_or("").to_uppercase();
-        return Some(div().id("instrument-card").role(Role::Group).aria_label(format!("乐器：{name}"))
-            .flex_none().w(px(360.0)).p(px(14.0)).rounded(px(12.0)).bg(th.card).shadow_sm().flex().flex_col().gap(px(10.0))
-            .border_1().border_color(crate::theme::with_alpha(th.accent, 0.35))
+        return Some(crate::ui::adw::card("instrument-card", 0.0).role(Role::Group).aria_label(format!("乐器：{name}"))
+            .w(px(360.0)).child(div().p(px(14.0)).flex().flex_col().gap(px(10.0))
             .child(div().flex().items_center().gap(px(10.0)).h(px(32.0))
                 .child(gpui::svg().path(crate::assets::icon("instrument")).size(px(18.0)).text_color(th.accent))
                 .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(name))
                 .child(chooser))
-            .child(div().text_sm().text_color(th.text_secondary).child(format!("{format} 乐器插件 · 音符在后台离线渲染，改动后自动更新")))
+            .child(div().text_sm().text_color(th.text_secondary).child(format!("{format} 乐器插件 · 音符在后台离线渲染，改动后自动更新"))))
             .into_any_element());
     };
     let id = spec.get("id").and_then(serde_json::Value::as_str).unwrap_or(SYNTH_ID);
@@ -208,16 +207,15 @@ pub fn instrument_card(ed: &mut Editor, editor: &Entity<Editor>, track: &TrackId
     let presets = preset_button(ed, track, id, key, cx);
     let body = crate::devices::synth_editor(ed, editor, track, key, &descs, cx);
     let open_track = track.clone();
-    Some(div().id("instrument-card").role(Role::Group).aria_label(format!("乐器：{name}"))
-        .flex_none().w(px(640.0)).flex().flex_col().gap(px(10.0)).p(px(14.0)).rounded(px(12.0)).bg(th.card).shadow_sm()
-        .border_1().border_color(crate::theme::with_alpha(th.accent, 0.35))
+    Some(crate::ui::adw::card("instrument-card", 0.0).role(Role::Group).aria_label(format!("乐器：{name}"))
+        .w(px(640.0)).child(div().flex().flex_col().gap(px(10.0)).p(px(14.0))
         .child(div().flex().items_center().gap(px(10.0)).h(px(32.0))
             .child(gpui::svg().path(crate::assets::icon("instrument")).size(px(18.0)).text_color(th.accent))
             .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(name))
             .child(crate::ui::adw::button("instrument-open", "打开界面")
                 .on_click(cx.listener(move |ed, _, _, cx| ed.open_builtin_instrument_editor(&open_track, cx))))
             .child(presets).child(chooser))
-        .child(body)
+        .child(body))
         .into_any_element())
 }
 

@@ -29,6 +29,10 @@ NODE_BIN="${NODE_BIN:-${PROTO_NODE:-node}}"
 
 ALL_CONTROLS=(
   "adw-button:AdwButton"
+  "adw-caption:AdwCaption"
+  "adw-dial:AdwDial"
+  "adw-row:AdwRow"
+  "adw-scale:AdwScale"
   "adw-surface:AdwSurface"
   "adw-toggle:AdwToggle"
   "runtime-status:VerdantRuntimeStatus"

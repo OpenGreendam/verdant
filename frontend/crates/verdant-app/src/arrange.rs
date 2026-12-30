@@ -239,22 +239,16 @@ fn native_track_headers(
         let select_auth = authority.clone();
         let menu = handle.clone();
         let menu_auth = authority.clone();
-        let assistive = handle.clone();
-        let assistive_auth = authority.clone();
         let route_label = crate::ui_controls::route_short_name(verdant_backend::adapter::desktop_route(ed.project(), track, ed.scheduler.capabilities.as_ref()));
         let _hdr_h = px(crate::ui_controls::HDR_BTN_H);
-        div().id(SharedString::from(format!("track-{}", track.id))).role(gpui::Role::ListBoxOption).aria_label(track.name.clone()).aria_selected(selected)
-            .h(px(ed.arrange_track_height as f32)).flex_none().w_full().flex().flex_col().justify_center().gap(px(4.0)).px(px(10.0))
-            .bg(if selected { mix(th.surface, th.accent, 0.14) } else { th.surface }).border_b_1().border_color(th.shade)
+        crate::ui::adw::row(SharedString::from(format!("track-{}", track.id)), crate::ui::adw::List::Tracks, track.name.clone())
+            .selected(selected).h(px(ed.arrange_track_height as f32)).w_full()
             // Row events transport the hit-tested index to one authored list
             // owner. Nested Action roots claim their own activation first.
-            .on_click(move |_, window, cx| {
+            .on_press(move |_, window, cx| {
                 if window.default_prevented() { return; }
                 select.select_and_focus(i, false, &select_auth, window, cx);
                 window.prevent_default(); cx.stop_propagation();
-            })
-            .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
-                assistive.select_and_focus(i, false, &assistive_auth, window, cx);
             })
             .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                 menu.context_at(i, Some(event.position), false, &menu_auth, window, cx);

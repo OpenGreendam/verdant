@@ -82,9 +82,9 @@ fn license_block(title: &'static str, text: &'static str, th: Theme) -> gpui::Di
     div().flex_none().flex().flex_col().gap(px(4.0))
         .child(div().flex_none().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(th.text).child(title))
         .child(
-            div().flex_none().w_full().p(px(8.0)).rounded(px(5.0)).bg(th.control).border_1().border_color(th.shade)
+            crate::ui::adw::well(title).w_full().child(div().p(px(8.0))
                 .text_xs().text_color(th.text_secondary).font_family("monospace")
-                .child(text),
+                .child(text)),
         )
 }
 
@@ -161,7 +161,7 @@ impl Disclosures {
                     .flex_none().flex().flex_col().gap(px(6.0))
                     .child(heading(locale.text(Key::Language), th))
                     .child(body(locale.text(Key::LanguageHelp), th))
-                    .child(div().flex().child(crate::ui::adw::linked().children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
+                    .child(div().flex().child(crate::ui::adw::linked("languages").children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
                         let entity = cx.entity();
                         crate::ui::adw::segment(choice.code(), choice.native_name(), choice == locale).role(Role::RadioButton)
                             .navigation(index, Locale::ALL.len(), move |index, _, cx| {

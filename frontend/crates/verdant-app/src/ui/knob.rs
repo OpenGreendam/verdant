@@ -8,9 +8,9 @@ use std::{
 };
 
 use gpui::{
-    AccessibleAction, App, AppContext as _, Bounds, Context, CursorStyle, ElementId, Entity, FocusHandle, Focusable, HitboxBehavior,
+    AccessibleAction, App, AppContext as _, Bounds, Context, ElementId, Entity, FocusHandle, Focusable, HitboxBehavior,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, RenderOnce, Role, SharedString, WeakEntity, Window, canvas, div,
-    prelude::*, px, quad,
+    prelude::*,
 };
 use proto_ui_gpui_support::ActionOutcome;
 use verdant_normalized_knob::{VerdantNormalizedKnob, VerdantNormalizedKnobProps, VerdantNormalizedKnobSignal};
@@ -22,7 +22,6 @@ use crate::{
     devices::{DeviceTarget, format_value, from_norm, to_norm},
     editor::Editor,
     host_pointer::OwnedPointerCapture,
-    paint::{b, polyline},
     theme::Theme,
 };
 
@@ -740,6 +739,7 @@ impl RenderOnce for Knob {
         #[cfg(test)]
         let test_label = self.label.clone();
 
+        let zero = if desc.min < 0.0 && desc.max > 0.0 { to_norm(&desc, 0.0) } else { 0.0 };
         let (exact_id, exact_name) = (desc.id.clone(), desc.name.clone());
 
         div()
@@ -818,7 +818,7 @@ impl RenderOnce for Knob {
             .on_a11y_action(AccessibleAction::Click, move |_, _, cx| {
                 KnobState::request(&a11y_click_state, KnobRequest::Exact, cx);
             })
-            .child(
+            .child(div().relative().size(gpui::rems(size / 16.0)).child(super::adw::Dial { size, at: display_norm, zero, focused }).child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
                     move |bounds, hitbox, window, cx| {
@@ -840,37 +840,6 @@ impl RenderOnce for Knob {
                         if let Some(lease) = &lease {
                             lease.install(bounds, &hitbox, window);
                         }
-                        let o = bounds.origin;
-                        let side = f64::from(bounds.size.width.min(bounds.size.height));
-                        let (c, r, start, sweep) = (side / 2.0, side / 2.0 - 3.0, 135.0, 270.0);
-                        let zero = if desc.min < 0.0 && desc.max > 0.0 { to_norm(&desc, 0.0) } else { 0.0 };
-                        polyline(window, o, arc(c, c, r, start, start + sweep), 3.5, th.control_pressed);
-                        let (a, z) = if display_norm < zero { (display_norm, zero) } else { (zero, display_norm) };
-                        if z - a > 0.002 {
-                            polyline(window, o, arc(c, c, r, start + sweep * a, start + sweep * z), 3.5, th.accent);
-                        }
-                        let body = r - 7.0;
-                        window.paint_quad(quad(
-                            b(c - body, c - body, body * 2.0, body * 2.0, o),
-                            px(body as f32),
-                            th.control,
-                            px(if focused { 2.0 } else { 1.0 }),
-                            if focused { th.accent } else { th.shade },
-                            gpui::BorderStyle::Solid,
-                        ));
-                        let angle = (start + sweep * display_norm).to_radians();
-                        let (ix, iy) = (c + (body - 4.0) * angle.cos(), c + (body - 4.0) * angle.sin());
-                        window.paint_quad(quad(
-                            b(ix - 2.5, iy - 2.5, 5.0, 5.0, o),
-                            px(2.5),
-                            th.text,
-                            px(0.0),
-                            th.text,
-                            gpui::BorderStyle::Solid,
-                        ));
-                        if hitbox.is_hovered(window) {
-                            window.set_cursor_style(CursorStyle::ResizeUpDown, &hitbox);
-                        }
                         let dc = double_click.clone();
                         let hb = hitbox.clone();
                         window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
@@ -880,8 +849,8 @@ impl RenderOnce for Knob {
                         });
                     },
                 )
-                .size(gpui::rems(size / 16.0)),
-            )
+                .absolute().inset_0().size_full(),
+            ))
             .child(div().text_xs().text_color(th.text_secondary).child(self.label))
             .child(
                 super::adw::bare(
@@ -901,7 +870,7 @@ impl RenderOnce for Knob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::TestAppContext;
+    use gpui::{TestAppContext, px};
 
     struct DeviceKnob(Entity<Editor>);
 
