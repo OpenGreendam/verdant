@@ -195,7 +195,7 @@ fn command_icon(
     ed: &Editor,
     cmd: AppCommand,
     name: &'static str,
-    label: &'static str,
+    label: impl Into<SharedString>,
     key: &'static str,
     active: Option<bool>,
     cx: &mut Context<Editor>,
@@ -361,32 +361,6 @@ impl Editor {
             .child(div().max_w_full().truncate().text_xs().text_color(if errors > 0 { th.error } else { th.text_secondary })
                 .child(format!("{state} · {voice}")))
             .on_click(cx.listener(|ed, _, _, cx| ed.open_right_dock(RightDockTab::RenderInserts, cx)));
-        // View switcher: a linked toggle group, like AdwToggleGroup.
-        // GPUI's default accessible Click synthesizes mouse down/up. During
-        // a captured parameter drag that up would commit its toolbar-position
-        // sample before the view switch could cancel it. Semantic activation
-        // must call the same command directly, without inventing pointer input.
-        let view_switcher = crate::ui::adw::linked().id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
-            .child(toggle("editor-toggle", "piano", "钢琴卷帘 (E)", self.bottom == Bottom::Editor).role(Role::Tab)
-                .navigation(0, 4, { let editor = cx.entity(); move |index, window, cx| {
-                    if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
-                } })
-                .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Editor, w, cx))))
-            .child(toggle("mixer-toggle", "sliders-vertical", "混音器 (X)", self.bottom == Bottom::Mixer).role(Role::Tab)
-                .navigation(1, 4, { let editor = cx.entity(); move |index, window, cx| {
-                    if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
-                } })
-                .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Mixer, w, cx))))
-            .child(toggle("table-toggle", "keyboard", "音符表 (T)", self.bottom == Bottom::Table).role(Role::Tab)
-                .navigation(2, 4, { let editor = cx.entity(); move |index, window, cx| {
-                    if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
-                } })
-                .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Table, w, cx))))
-            .child(toggle("devices-toggle", "sliders-horizontal", "效果器链", self.bottom == Bottom::Devices).role(Role::Tab)
-                .navigation(3, 4, { let editor = cx.entity(); move |index, window, cx| {
-                    if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
-                } })
-                .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Devices, w, cx))));
         let corners = crate::window_chrome::corner_radii(chrome);
 
         div()
@@ -407,10 +381,9 @@ impl Editor {
             .border_b_1()
             .border_color(th.shade)
             // Start: views, history, title.
-            .when(!phone, |bar| bar.child(view_switcher))
-            .when(!phone, |bar| bar
-                .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", None, cx))
-                .child(command_icon(self, AppCommand::Redo, "redo-2", "重做 (Ctrl+Shift+Z)", "redo", None, cx)))
+            .when(!phone, |bar| bar.child(self.view_switcher(false, cx)))
+            .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", None, cx))
+            .child(command_icon(self, AppCommand::Redo, "redo-2", "重做 (Ctrl+Shift+Z)", "redo", None, cx))
             .when(medium_up, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-title-l", chrome, cx).max_w(px(24.0))).child(window_title))
             // Empty header stretches move the window.
             .child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx))
@@ -435,7 +408,7 @@ impl Editor {
             .child(div().h(px(36.0)).when(phone, |d| d.flex_1().min_w(px(112.0)).max_w(px(252.0))).when(!phone, |d| d.w(px(252.0)).flex_none())
                 .child(self.playback.anchor(crate::clock::Surface::Lcd)))
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleLoop, "repeat", "循环播放", "transport-loop", Some(pb.looping), cx)))
-            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "bell", "节拍器", "transport-click", Some(pb.metronome), cx)))
+            .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "metronome", "节拍器", "transport-click", Some(pb.metronome), cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
             .when(medium_up, |bar| bar.child(crate::ui::runtime_status::chip(runtime_label, runtime_tone, th, cx)))
             // End: render (badge carries errors), primary menu, dock.
@@ -464,6 +437,40 @@ impl Editor {
                     }
                 }).absolute().top_0().left_0().w_full().h(px(2.0)),
             ))
+    }
+
+    /// The main views: a linked group in the title bar (AdwViewSwitcher), or in
+    /// narrow windows labelled tabs along the bottom (AdwViewSwitcherBar).
+    fn view_switcher(&self, bar: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        const VIEWS: [(&str, &str, &str, &str, Bottom); 4] = [
+            ("editor-toggle", "piano", "卷帘", "钢琴卷帘 (E)", Bottom::Editor),
+            ("mixer-toggle", "sliders-vertical", "混音", "混音器 (X)", Bottom::Mixer),
+            ("table-toggle", "keyboard", "音符表", "音符表 (T)", Bottom::Table),
+            ("devices-toggle", "sliders-horizontal", "效果器", "效果器链", Bottom::Devices),
+        ];
+        let th = self.theme;
+        let tabs = VIEWS.into_iter().enumerate().map(|(index, (id, glyph, short, name, view))| {
+            let active = self.bottom == view;
+            let editor = cx.entity();
+            let tab = if bar {
+                crate::ui::adw::bare(id, name).tile().selected(active).flex_1()
+                    .child(div().flex().flex_col().items_center().gap(px(3.0))
+                        .child(svg().path(icon(glyph)).size(px(16.0)).text_color(th.text))
+                        .child(div().text_xs().child(short)))
+            } else {
+                toggle(id, glyph, name, active)
+            };
+            tab.role(Role::Tab)
+                .navigation(index, VIEWS.len(), move |index, window, cx| {
+                    editor.update(cx, |ed, cx| ed.show_bottom(VIEWS[index].4, window, cx));
+                })
+                .on_click(cx.listener(move |ed, _, w, cx| ed.show_bottom(view, w, cx)))
+        }).collect::<Vec<_>>();
+        if bar {
+            div().w_full().flex_none().px(px(6.0)).py(px(4.0)).flex().gap(px(4.0)).bg(th.headerbar).border_t_1().border_color(th.shade)
+        } else {
+            crate::ui::adw::linked()
+        }.children(tabs).id("view-switcher").role(Role::TabList).aria_label("主要编辑视图")
     }
 
     /// Left Track & Voice Panel: sleek track setup, Singer/Language/Engine `<Select>` dropdowns,
@@ -585,7 +592,7 @@ impl Editor {
                 RightDockTab::Dictionary => self.right_dock_dictionary_tab(&project, cx),
                 RightDockTab::HistorySystem => self.right_dock_history_system_tab(cx),
             };
-            div().w(px(self.layout.right_dock_width)).h_full().flex_none().flex().flex_col().border_l_1().border_color(th.shade)
+            div().w(px(self.layout.right_dock_width.min(self.dock_column_max))).h_full().flex_none().flex().flex_col().border_l_1().border_color(th.shade)
                 .child(div().h(px(46.0)).flex_none().pl(px(12.0)).pr(px(4.0)).flex().items_center().gap(px(8.0))
                     .border_b_1().border_color(th.shade)
                     .child(div().flex_1().text_sm().font_weight(FontWeight::BOLD).child(tab.label()))
@@ -1212,10 +1219,16 @@ impl Editor {
                 })))
             .child(numeric_pill(self, Num::SnapGridTicks, Arg::None, "snap", true, cx).flex_none())
             .child(numeric_pill(self, Num::DefaultNoteTicks, Arg::None, "new-note-length", true, cx).flex_none())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::TogglePhonemeLane, "mic-vocal", "音素条", "roll-phoneme-toggle", Some(self.layout.show_phoneme_lane), cx))
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::ToggleTempoLane, "BPM 线", "roll-tempo-toggle", Some(self.layout.show_tempo_lane), cx))
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenScaleDialog, "sliders-horizontal", scale_label, "roll-scale-btn", Some(scale_active), cx))
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleOtherTracks, "layers", "多轨重影", "roll-ghost-notes", Some(self.integrations.other_tracks), cx))
+            .children([
+                (AppCommand::TogglePhonemeLane, "mic-vocal", "音素条".into(), "roll-phoneme-toggle", self.layout.show_phoneme_lane),
+                (AppCommand::ToggleTempoLane, "gauge", "速度线".into(), "roll-tempo-toggle", self.layout.show_tempo_lane),
+                (AppCommand::OpenScaleDialog, "sliders-horizontal", scale_label.to_string(), "roll-scale-btn", scale_active),
+                (AppCommand::ToggleOtherTracks, "layers", "多轨重影".into(), "roll-ghost-notes", self.integrations.other_tracks),
+            ].map(|(command, glyph, label, id, on)| if self.width_class < WidthClass::Medium {
+                command_icon(self, command, glyph, label, id, Some(on), cx)
+            } else {
+                crate::ui_controls::flat_icon_command_button(self, command, glyph, label, id, Some(on), cx)
+            }))
             .child(div().flex_1())
             .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitView, "maximize-2", "适合音符", "fit-notes", None, cx))
             .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleF0Overlay, "activity", "F0 对照", "show-f0", Some(self.show_f0), cx))
@@ -1754,7 +1767,8 @@ impl Editor {
                                     .on_click(cx.listener(|ed, _, _, cx| { ed.drawer = None; cx.notify(); })))
                                 .child({
                                     // Budget the drawer border outside the panel viewport and rail.
-                                    let width = self.layout.right_dock_total_width() + 1.0;
+                                    let (columns, widest) = self.layout.dock_columns(window.viewport_size().width.as_f32());
+                                    let width = crate::ui_controls::PANEL_RAIL_WIDTH + columns as f32 * self.layout.right_dock_width.min(widest) + 1.0;
                                     div().id("side-drawer").absolute().top_0().bottom_0().right_0()
                                         .w(px(width)).max_w(gpui::relative(0.92)).flex().occlude()
                                         .border_l_1().border_color(th.shade)
@@ -1763,19 +1777,20 @@ impl Editor {
                                 })),
                     )
                     .when(docked && has_track && self.layout.show_right_dock, |d| {
-                        let columns = self.layout.visible_dock_columns(window.viewport_size().width.as_f32());
-                        let width = crate::ui_controls::PANEL_RAIL_WIDTH + columns * self.layout.right_dock_width;
-                        d.when(columns > 0.0, |d| d.child(splitter_bar(entity, SplitterKind::RightDockWidth, th)))
+                        let (columns, widest) = self.layout.dock_columns(window.viewport_size().width.as_f32());
+                        let width = crate::ui_controls::PANEL_RAIL_WIDTH + columns as f32 * self.layout.right_dock_width.min(widest);
+                        d.when(columns > 0, |d| d.child(splitter_bar(entity, SplitterKind::RightDockWidth, th)))
                             .child(div().w(px(width)).h_full().flex_none()
                                 .child(cached_view(&self.chrome.property_dock, StyleRefinement::default().size_full(), a11y)))
                     })
 
             )
+            .when(self.width_class == WidthClass::Phone, |d| d.child(self.view_switcher(true, cx)))
             // No status bar, as in GNOME apps: transient messages are an
             // AdwToast at the bottom centre; project facts live in the title
             // and the system tab.
             .children(self.notices.back().map(|notice| {
-                div().absolute().bottom(px(18.0)).left_0().right_0().flex().justify_center()
+                div().absolute().bottom(px(if self.width_class == WidthClass::Phone { 68.0 } else { 18.0 })).left_0().right_0().flex().justify_center()
                     .child(crate::ui::adw::toast("toast-box").max_w(px(560.0)).child(div().id("toast").role(Role::Status).aria_label(notice.text.clone())
                         .min_h(px(22.0)).flex().items_center().gap(px(12.0))
                         .child(div().flex_1().min_w_0().child(notice.text.clone()))
@@ -1804,7 +1819,9 @@ impl Render for Editor {
             .filter(|menu| menu.window == window.window_handle()).and_then(|menu| menu.anchor_owner()));
         let rem = px(crate::ui_controls::rem_size(self.touch_ui));
         if window.rem_size() != rem { window.set_rem_size(rem); }
-        let class = WidthClass::of(window.viewport_size().width.as_f32());
+        let width = window.viewport_size().width.as_f32();
+        self.dock_column_max = self.layout.dock_columns(width).1;
+        let class = WidthClass::of(width);
         if class != self.width_class {
             // Drawers belong to narrow layouts; docked panels keep their prefs.
             self.width_class = class;
@@ -1940,7 +1957,7 @@ mod right_dock_tests {
 
     #[gpui::test]
     fn native_dock_and_drawer_keep_rail_visible_and_panels_reachable(cx: &mut TestAppContext) {
-        for (width, count) in [(640.0, 2), (1100.0, 5)] {
+        for (width, count, whole) in [(640.0, 2, 1.0), (1100.0, 5, 1.0), (1480.0, 5, 2.0)] {
             let window = cx.open_window(size(px(width), px(600.0)), |window, cx| {
                 Editor::for_native_test(instrument_project(), window, cx)
             });
@@ -1963,7 +1980,8 @@ mod right_dock_tests {
                 assert!(bounds.right() <= rail.left() && rail.right() <= px(width));
                 if count == 5 {
                     assert!(bounds.left() >= px(500.0), "keep room for the editor");
-                    assert!(bounds.size.width > px(450.0), "without the old left inspector, more than one column fits");
+                    let column = crate::ui_controls::LayoutPrefs::default().right_dock_width;
+                    assert!((bounds.size.width.as_f32() - whole * column).abs() <= 1.0, "panels are shown whole");
                 }
                 assert_eq!(has_splitter(window, cx), count == 5);
                 assert!(engine.max_offset().x > px(0.0));

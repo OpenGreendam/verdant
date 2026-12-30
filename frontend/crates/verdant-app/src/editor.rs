@@ -597,6 +597,8 @@ pub struct Editor {
     pub bottom: Bottom,
     /// Current window-width class (updated every render).
     pub width_class: crate::ui_controls::WidthClass,
+    /// The widest a panel of the dock may be in this window.
+    pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
     pub drawer: Option<crate::ui_controls::Drawer>,
     /// Touch input has been used: toolbar controls grow to touch size.
@@ -844,6 +846,7 @@ impl Editor {
             lane_tool: LaneTool::default(),
             bottom: Bottom::Editor,
             width_class: Default::default(),
+            dock_column_max: f32::MAX,
             drawer: None,
             // Touch layout: a saved choice, Android tablet default, or VERDANT_TOUCH=1;
             // otherwise the first touch event switches it on.

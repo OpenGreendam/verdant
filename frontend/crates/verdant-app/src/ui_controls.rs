@@ -139,6 +139,7 @@ impl RightDockTab {
 const DEFAULT_RIGHT_PANELS: u8 = 1 << RightDockTab::VoiceTimbre as u8;
 /// Width of the right dock's vertical panel bar.
 pub const PANEL_RAIL_WIDTH: f32 = 52.0;
+const MIN_PANEL_WIDTH: f32 = 280.0;
 const MAX_PANEL_WIDTH: f32 = 480.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -181,7 +182,7 @@ impl LayoutPrefs {
     pub fn clamped(self) -> Self {
         Self {
             inspector_width: if self.inspector_width.is_finite() { self.inspector_width.clamp(260.0, 440.0) } else { 300.0 },
-            right_dock_width: if self.right_dock_width.is_finite() { self.right_dock_width.clamp(280.0, MAX_PANEL_WIDTH) } else { 340.0 },
+            right_dock_width: if self.right_dock_width.is_finite() { self.right_dock_width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH) } else { 340.0 },
             show_right_dock: self.show_right_dock,
             right_dock_tab: self.right_dock_tab,
             right_panels: self.right_panels & RightDockTab::ORDER.iter().fold(0, |mask, tab| mask | tab.bit()),
@@ -198,18 +199,17 @@ impl LayoutPrefs {
 
     pub fn panel_open(&self, tab: RightDockTab) -> bool { self.right_panels & tab.bit() != 0 }
 
-    /// The right dock's width: the panel bar plus one column per open panel.
-    pub fn right_dock_total_width(&self) -> f32 {
-        PANEL_RAIL_WIDTH + self.right_panels.count_ones() as f32 * self.right_dock_width
-    }
-
-    /// Reserve a third of the window width for the editor, while
-    /// always allowing one complete column in docked windows. A fractional
-    /// column shows that more content can be scrolled into view. Use the maximum
-    /// column width so this factor stays constant throughout a splitter drag.
-    pub fn visible_dock_columns(&self, window_width: f32) -> f32 {
-        let budget = window_width * (2.0 / 3.0) - PANEL_RAIL_WIDTH;
-        (budget / MAX_PANEL_WIDTH).max(1.0).min(self.right_panels.count_ones() as f32)
+    /// How many panels stand side by side, and how wide each may be. Half of
+    /// the window stays with the editor, or a strip of it beside a drawer. Panels are shown whole: they get
+    /// narrower before one is left out, and those left out scroll into view.
+    /// The count does not depend on the width the user chose, so it cannot
+    /// change under a splitter that is being dragged.
+    pub fn dock_columns(&self, window_width: f32) -> (u32, f32) {
+        let share = if WidthClass::of(window_width).docks_panels() { 0.5 } else { 0.92 };
+        let budget = window_width * share - PANEL_RAIL_WIDTH;
+        let fit = (budget / MIN_PANEL_WIDTH).max(1.0) as u32;
+        let columns = fit.min(self.right_panels.count_ones());
+        (columns, (budget / columns.max(1) as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH))
     }
 
     pub fn set_panel_open(&mut self, tab: RightDockTab, open: bool) {
@@ -660,15 +660,15 @@ impl gpui::RenderOnce for Splitter {
         let th = self.theme;
         let ed = self.editor.read(cx);
         let defaults = LayoutPrefs::default();
+        let (columns, widest) = ed.layout.dock_columns(window.viewport_size().width.as_f32());
         let (id, label, value, default, min, max, vertical, sign) = match kind {
-            SplitterKind::RightDockWidth => ("splitter-right-dock", "右侧面板宽度", ed.layout.right_dock_width, defaults.right_dock_width, 280.0, f64::from(MAX_PANEL_WIDTH), true, -1.0),
+            SplitterKind::RightDockWidth => ("splitter-right-dock", "右侧面板宽度", ed.layout.right_dock_width.min(widest), defaults.right_dock_width, f64::from(MIN_PANEL_WIDTH), f64::from(widest), true, -1.0),
             SplitterKind::ArrangeHeight => ("splitter-arrange", "编曲区高度", ed.layout.arrange_height, defaults.arrange_height, 92.0, 460.0, false, 1.0),
             SplitterKind::LaneHeight => ("splitter-lane", "参数轨高度", ed.layout.lane_height, defaults.lane_height, 112.0, 420.0, false, -1.0),
         };
         let scale = if kind == SplitterKind::RightDockWidth {
-            ed.layout.visible_dock_columns(window.viewport_size().width.as_f32())
+            f64::from(columns.max(1))
         } else { 1.0 };
-        let scale = f64::from(scale.max(1.0));
         let mut spec = Spec::slider(value as f64, min, max, label);
         spec.role = Role::Splitter;
         spec.step = 8.0 / scale; spec.fine_step = 1.0 / scale; spec.default_value = default as f64;
@@ -1298,7 +1298,7 @@ mod width_class_tests {
         assert_eq!(layout.inspector_width, 300.0);
         // Layouts from before stackable panels open the default set.
         assert!(layout.panel_open(RightDockTab::VoiceTimbre) && !layout.panel_open(RightDockTab::Synthesis));
-        assert_eq!(layout.right_dock_total_width(), PANEL_RAIL_WIDTH + layout.right_dock_width);
+        assert_eq!(layout.dock_columns(1100.0).0, 1);
     }
 
     #[test]
