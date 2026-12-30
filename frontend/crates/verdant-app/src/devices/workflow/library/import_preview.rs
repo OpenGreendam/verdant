@@ -90,7 +90,7 @@ impl Preview {
                 .on_click(move |_, window, cx| accept.choose(1, &accept_auth, window, cx)));
         }
         div().size_full().p(px(18.)).bg(th.surface).text_color(th.text)
-            .font_family(crate::theme::system_ui_font(&cx.text_system().all_font_names()))
+            .font(crate::theme::window_font(cx))
             .flex().flex_col().gap(px(12.))
             .child(div().text_lg().font_weight(FontWeight::BOLD).child("检查预设参数映射"))
             .child(div().text_sm().text_color(th.text_secondary)

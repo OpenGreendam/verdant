@@ -97,7 +97,7 @@ export function setupPressable(def: Definition, selectable: boolean) {
   size('icon-compact', 'size-control-compact rounded-control-compact');
   size('mini', 'size-control-mini rounded-control-compact text-label');
   size('tile', 'w-tile py-tile rounded-control');
-  size('row', 'min-h-row px-row w-full text-body');
+  size('row', 'min-h-row px-row w-full rounded-row text-body');
 
   def.rule({
     when: (read) => read.get(props.variant) !== 'bare',
@@ -117,7 +117,12 @@ export function setupPressable(def: Definition, selectable: boolean) {
     style: tw('bg-control-active'),
   });
   def.rule({
-    when: (read) => read.get(props.variant) === 'flat' && read.get(props.selected),
+    // A radio or a check shows the choice itself.
+    when: (read) =>
+      read.get(props.variant) === 'flat' &&
+      read.get(props.selected) &&
+      read.get(props.role) !== 'radio' &&
+      read.get(props.role) !== 'checkbox',
     style: tw('bg-flat-selected'),
   });
   def.rule({

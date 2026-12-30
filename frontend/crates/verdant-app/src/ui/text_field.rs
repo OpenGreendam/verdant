@@ -902,7 +902,8 @@ impl Render for Field {
                         (bounds, shaped)
                     },
                     move |bounds, (_req_bounds, shaped), window, cx| {
-                        let text_y = bounds.top() + (bounds.size.height - window.line_height()).max(px(0.0)) * 0.5;
+                        // The line is as tall as its type; `paint` below takes the same height.
+                        let text_y = bounds.top() + (bounds.size.height - font_size) * 0.5;
                         let origin = Point::new(bounds.left(), text_y);
 
                         // Paint selection highlight

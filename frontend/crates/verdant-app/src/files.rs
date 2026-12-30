@@ -710,7 +710,7 @@ impl ScoreExportDialog {
         controls.extend((0..tracks.len()).map(|i|Track(Some(i))));
         controls.extend([Cancel, Export]);
         let text = options.midi_ppq.map(|p|p.to_string()).unwrap_or_default();
-        let ppq = Field::with_options("MIDI PPQ（留空自动）", &text, crate::theme::Theme::for_appearance(window.appearance()),
+        let ppq = Field::with_options("MIDI PPQ（留空自动）", &text, crate::ui::adw::theme(),
             Options { auto_focus: format == verdant_exchange::Format::Midi, select_all: true, submit_on_enter: true, cancel_on_escape: true,
                 numeric: Some(Numeric { min:1., max:32767., step:1., default:480. }), ..Default::default() }, window, cx);
         cx.subscribe_in(&ppq, window, |view, _, event, window, cx| {
@@ -792,21 +792,23 @@ impl ScoreExportDialog {
     }
 
     fn control(&self, kind:ScoreOptionControl, label:String, selected:bool, handle:&crate::ui::overlay::OverlayHandle,
-        authority:&crate::ui::UiAuthority, window:&Window, cx:&Context<Self>) -> crate::ui::controls::Action {
+        authority:&crate::ui::UiAuthority, cx:&Context<Self>) -> crate::ui::adw::Button {
+        use ScoreOptionControl::*;
+        use crate::ui::adw;
         let index = self.controls.iter().position(|control|*control == kind).expect("dialog control");
-        let th = crate::theme::Theme::for_appearance(window.appearance());
-        let role = match kind { ScoreOptionControl::Preserve => gpui::Role::CheckBox,
-            ScoreOptionControl::Utf8 | ScoreOptionControl::Cp932 | ScoreOptionControl::Track(_) => gpui::Role::RadioButton, _ => gpui::Role::Button };
+        let id = gpui::SharedString::from(format!("score-option-{index}"));
         let source = handle.clone(); let basis = authority.clone();
         let entity = cx.entity().downgrade();
-        let mut control = crate::ui::controls::action(gpui::SharedString::from(format!("score-option-{index}")), label.clone()).role(role)
-            .authority(authority.clone().with_scope(format!("score-option-{index}")))
-            .when(matches!(role, gpui::Role::CheckBox | gpui::Role::RadioButton), |control| control.aria_selected(selected))
-            .p(px(8.)).rounded(px(4.)).border_1().border_color(th.control)
-            .focus(move |style| style.border_color(th.accent))
-            .bg(if selected { th.selection } else { th.control }).text_sm().text_color(th.text).child(label)
+        let control = match kind {
+            Utf8 | Cp932 => adw::segment(id, label, selected).role(gpui::Role::RadioButton),
+            Track(_) => adw::button(id, label).flat().row().fill().role(gpui::Role::RadioButton).selected(selected).leading(adw::radio(selected)),
+            Preserve => adw::button(id, label).flat().row().fill().role(gpui::Role::CheckBox).selected(selected).leading(adw::check(selected)),
+            Export => adw::button(id, label).suggested(),
+            _ => adw::button(id, label),
+        };
+        let mut control = control.authority(authority.clone().with_scope(format!("score-option-{index}")))
             .on_click(move |event, window, cx| {
-                if kind == ScoreOptionControl::Preserve {
+                if kind == Preserve {
                     let next = event.selected();
                     let _ = entity.update(cx, |view, cx| view.accept_selection(index, next, &basis, cx));
                 } else {
@@ -830,31 +832,46 @@ impl ScoreExportDialog {
         control
     }
 
-    fn native_content(&self, handle:&crate::ui::overlay::OverlayHandle, authority:&crate::ui::UiAuthority, window:&mut Window, cx:&mut Context<Self>) -> gpui::AnyElement {
+    /// The two answers sit in the title bar, as in the editor's own dialogs.
+    fn title_bar(&self, handle:&crate::ui::overlay::OverlayHandle, authority:&crate::ui::UiAuthority, cx:&Context<Self>) -> gpui::Div {
         use ScoreOptionControl::*;
-        let th = crate::theme::Theme::for_appearance(window.appearance());
-        let mut form = div().w_full().flex().flex_col().gap(px(10.)).p(px(20.)).bg(th.surface).text_color(th.text)
-            .child(div().text_lg().child(format!("{} 导出选项", score_format_name(self.format))))
-            .child(div().text_sm().text_color(th.text_secondary).child("导出后显示逐字段格式报告，并保存到“最近交换报告”。"));
+        div().flex_none().h(px(48.)).px(px(8.)).flex().items_center().gap(px(8.))
+            .child(div().w(px(132.)).flex().child(self.control(Cancel, "取消".into(), false, handle, authority, cx).tooltip("Esc")))
+            .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(gpui::FontWeight::BOLD)
+                .child(format!("导出 {}", score_format_name(self.format))))
+            .child(div().w(px(132.)).flex().justify_end().child(self.control(Export, "选择保存位置…".into(), false, handle, authority, cx).tooltip("Enter")))
+    }
+
+    fn native_content(&self, handle:&crate::ui::overlay::OverlayHandle, authority:&crate::ui::UiAuthority, cx:&mut Context<Self>) -> gpui::AnyElement {
+        use ScoreOptionControl::*;
+        use crate::view::section;
+        let th = crate::ui::adw::theme();
+        let note = |text: &'static str| div().mx(px(12.)).mt(px(8.)).text_xs().text_color(th.text_secondary).child(text);
+        let mut form = div().w_full().flex().flex_col().pb(px(20.));
+        if let Some(error) = &self.error { form = form.child(div().mx(px(12.)).mt(px(12.)).text_sm().text_color(th.error).child(error.clone())); }
         if self.format == verdant_exchange::Format::Ust {
-            form = form.child("歌词编码").child(div().flex().gap(px(8.))
-                .child(self.control(Utf8, "UTF-8".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Utf8), handle, authority, window, cx))
-                .child(self.control(Cp932, "CP932（日文 Windows）".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Cp932), handle, authority, window, cx)));
+            form = form.child(section("文件", th).child(div().flex().items_center().gap(px(12.)).text_sm()
+                .child(div().flex_1().child("歌词编码"))
+                .child(crate::ui::adw::linked()
+                    .child(self.control(Utf8, "UTF-8".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Utf8), handle, authority, cx))
+                    .child(self.control(Cp932, "CP932（日文 Windows）".into(), matches!(self.options.ust_encoding,verdant_exchange::UstEncoding::Cp932), handle, authority, cx)))));
         }
         if self.format == verdant_exchange::Format::Midi {
-            form = form.child("MIDI PPQ（每四分音符 tick 数，1–32767）").child(self.ppq.clone())
-                .child(div().text_xs().text_color(th.text_secondary).child("直接输入数字；↑↓ 微调，Delete 清空为自动。自动保留来源分辨率；来源超过 32767 时使用 960。"));
+            form = form.child(section("文件", th).child(div().flex().items_center().gap(px(12.)).text_sm()
+                    .child(div().flex_1().child("每四分音符的 tick 数（PPQ）")).child(div().w(px(180.)).child(self.ppq.clone()))))
+                .child(note("1–32767。留空时沿用来源的分辨率，来源超过 32767 时使用 960。"));
         }
-        form = form.child(self.control(Preserve, format!("{} 保留来源扩展", if self.options.preserve_extensions { "☑" } else { "☐" }), self.options.preserve_extensions, handle, authority, window, cx))
-            .child(div().text_xs().text_color(th.text_secondary).child("仅兼容的来源字段可随文件保留；未支持、保留和量化字段均列入报告。"))
-            .child(if self.format == verdant_exchange::Format::Ust { "导出轨道（UST 仅支持单轨）" } else { "导出轨道" });
-        if self.format != verdant_exchange::Format::Ust { form = form.child(self.control(Track(None), "全部轨道".into(), self.options.track.is_none(), handle, authority, window, cx)); }
-        for (index,name) in self.tracks.iter().enumerate() { form = form.child(self.control(Track(Some(index)), format!("第 {} 轨 · {}",index+1,name), self.options.track==Some(index), handle, authority, window, cx)); }
-        if let Some(error) = &self.error { form = form.child(div().text_sm().text_color(th.error).child(error.clone())); }
-        form.child(div().text_xs().text_color(th.text_secondary).child("Tab 切换，空格选择，Enter 继续，Esc 取消。"))
-            .child(div().flex().justify_end().gap(px(8.))
-                .child(self.control(Cancel, "取消 · Esc".into(), false, handle, authority, window, cx))
-                .child(self.control(Export, "选择保存位置… · Enter".into(), false, handle, authority, window, cx))).into_any_element()
+        let ust = self.format == verdant_exchange::Format::Ust;
+        let mut tracks = section("轨道", th);
+        if !ust { tracks = tracks.flush_child(self.control(Track(None), "全部轨道".into(), self.options.track.is_none(), handle, authority, cx)); }
+        for (index,name) in self.tracks.iter().enumerate() {
+            tracks = tracks.flush_child(self.control(Track(Some(index)), format!("第 {} 轨 · {}",index+1,name), self.options.track==Some(index), handle, authority, cx));
+        }
+        form = form.child(tracks);
+        if ust { form = form.child(note("UST 文件只能存放一条轨道。")); }
+        form.child(section("兼容性", th).flush_child(self.control(Preserve, "保留来源扩展".into(), self.options.preserve_extensions, handle, authority, cx)))
+            .child(note("只有兼容的来源字段能随文件保留。导出后会显示逐字段报告，并存入“最近交换报告”。"))
+            .into_any_element()
     }
 }
 
@@ -874,18 +891,22 @@ impl Render for ScoreExportDialog {
             ..Default::default()
         };
         let entity = cx.entity(); let basis = authority.clone();
-        let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle:&crate::ui::overlay::OverlayHandle, _focus:&gpui::FocusHandle, _window:&mut Window, _cx:&mut gpui::App| {
+        let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle:&crate::ui::overlay::OverlayHandle, _focus:&gpui::FocusHandle, _window:&mut Window, cx:&mut gpui::App| {
+            let bar = entity.update(cx, |view, cx| view.title_bar(handle, &basis, cx));
             let handle = handle.clone(); let auth = basis.clone(); let entity = entity.clone();
-            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, window, cx| {
+            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, _, cx| {
                 let scroll = engine.expect("score export viewport binding").handle(cx);
                 let form = entity.update(cx, |view,cx| {
                     view.overlay = Some((handle.clone(), auth.clone()));
-                    view.native_content(&handle,&auth,window,cx)
+                    view.native_content(&handle,&auth,cx)
                 });
                 div().id("score-export-form").size_full().overflow_y_scroll().track_scroll(&scroll)
                     .child(form).into_any_element()
             });
-            crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false).into_any_element()
+            let th = crate::ui::adw::theme();
+            div().size_full().flex().flex_col().bg(th.surface).text_color(th.text).font(crate::theme::window_font(cx)).child(bar)
+                .child(div().flex_1().min_h_0().child(crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false)))
+                .into_any_element()
         });
         let entity = cx.entity().downgrade(); let basis = authority;
         let response: crate::ui::overlay::Response = std::rc::Rc::new(move |index:usize, window:&mut Window, cx:&mut gpui::App| {

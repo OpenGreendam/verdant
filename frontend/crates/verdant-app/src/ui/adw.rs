@@ -31,6 +31,12 @@ pub(crate) fn set_theme(theme: Theme, touch: bool) {
     TOUCH.set(touch);
 }
 
+/// The theme of the editor, for its other windows. They follow the look the user chose,
+/// which can differ from that of the system.
+pub(crate) fn theme() -> Theme {
+    THEME.get()
+}
+
 /// Heights, radii and type of libadwaita. Measures follow the root font size,
 /// which is larger for touch.
 fn resolve(token: &str, style: &mut StyleRefinement) {
@@ -52,6 +58,8 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "text-label" => s.text_xs(),
         "w-tile" => s.w(rem(44.)),
         "py-tile" => s.py(rem(6.)),
+        // The corner of the card that holds the rows.
+        "rounded-row" => s.rounded(px(12.)),
         "min-h-row" => s.min_h(rem(50.)),
         "px-control-text" => s.px(px(14.)),
         "px-control-compact" => s.px(px(10.)),
@@ -556,6 +564,20 @@ pub(crate) fn check(on: bool) -> Div {
         .justify_center()
         .bg(if on { th.accent } else { with_alpha(th.text, 0.15) })
         .when(on, |d| d.child(svg().path(crate::assets::icon("check")).size(px(14.)).text_color(th.accent_text)))
+}
+
+/// The dot of a radio button (a grouped GtkCheckButton).
+pub(crate) fn radio(on: bool) -> Div {
+    let th = THEME.get();
+    div()
+        .flex_none()
+        .size(px(20.))
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if on { th.accent } else { with_alpha(th.text, 0.15) })
+        .when(on, |d| d.child(div().size(px(8.)).rounded_full().bg(th.accent_text)))
 }
 
 /// A control that shows its state in its content, such as a switch.

@@ -671,7 +671,7 @@ mod __pui_generated {
                     ),
                     (
                         __pui_cse_0 == "row",
-                        &["min-h-row", "px-row", "w-full", "text-body"],
+                        &["min-h-row", "px-row", "w-full", "rounded-row", "text-body"],
                     ),
                 ],
                 __pui_cse_2,
@@ -700,7 +700,10 @@ mod __pui_generated {
                         &["bg-control-active"],
                     ),
                     (
-                        __pui_cse_1 == "flat" && self.props.selected,
+                        __pui_cse_1 == "flat"
+                            && self.props.selected
+                            && self.props.role.as_str() != "radio"
+                            && self.props.role.as_str() != "checkbox",
                         &["bg-flat-selected"],
                     ),
                     (

@@ -163,7 +163,7 @@ impl Editor {
             }, move |window, cx| {
                 window.set_window_title("插入效果浏览器 — Verdant");
                 cx.new(|cx| {
-                    let search = TextField::with_options("按名称、厂商或标识搜索插件", "", Theme::for_appearance(window.appearance()),
+                    let search = TextField::with_options("按名称、厂商或标识搜索插件", "", crate::ui::adw::theme(),
                         TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
                     cx.subscribe_in(&search, window, |view: &mut PluginBrowserWindow, _, event, window, cx| {
                         match event {
@@ -258,9 +258,9 @@ impl PluginBrowserWindow {
             Err(_)=>{self.message="工程窗口已关闭".into();cx.notify();},
         }
     }
-    fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,window:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
+    fn rows(&mut self,handle:&crate::ui::collection::CollectionHandle,basis:&UiAuthority,engine:crate::ui::scroll::EngineBinding,_:&Window,cx:&mut Context<Self>)->gpui::AnyElement {
         self.collection=Some(handle.clone());
-        let th=Theme::for_appearance(window.appearance()); let keyboard=handle.clone();
+        let th=crate::ui::adw::theme(); let keyboard=handle.clone();
         let mut rows=div().id("plugin-browser-rows").size_full().overflow_y_scroll().track_scroll(&engine.handle(cx)).flex().flex_col().gap(px(6.))
             .on_scroll(move|_,window,cx|engine.notify_input(window,cx))
             .on_key_down(move|event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx));
@@ -288,7 +288,7 @@ impl PluginBrowserWindow {
     }
     fn native_content(&mut self,window:&mut Window,cx:&mut Context<Self>)->gpui::AnyElement {
         use crate::ui::collection::{CollectionEvent, CollectionMode, CollectionProps};
-        let th=Theme::for_appearance(window.appearance());
+        let th=crate::ui::adw::theme();
         self.browser.query=self.search.read(cx).value().to_owned();
         #[cfg(target_os = "android")]
         let choices = [("全部", None), ("内置", Some(verdant_plugins::PluginFormat::Builtin))];
@@ -341,7 +341,7 @@ impl PluginBrowserWindow {
         }, draw, sink)
             .scroll_engine(crate::ui::scroll::Engine::Native(viewport));
         div().id("plugin-browser").size_full().p(px(18.)).bg(th.surface).text_color(th.text)
-            .font_family(crate::theme::system_ui_font(&cx.text_system().all_font_names()))
+            .font(crate::theme::window_font(cx))
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
             .child(div().flex().items_center().gap(px(10.)).child(div().flex_1().text_lg().child(format!("插入效果 · 槽位 {}",self.slot+1)))
                 .child(browser_button("rescan",if self.scanning{"扫描中…"}else{"重新扫描"},false).disabled(self.scanning)

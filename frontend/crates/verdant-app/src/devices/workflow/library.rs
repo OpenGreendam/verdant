@@ -95,7 +95,7 @@ impl Library {
             rows:factory.clone(), factory, selected, loaded:None, last_applied:None, original:None,
             browser:None, scroll:cx.new(|_| gpui::ScrollHandle::new()),
             category_filter:String::new(), source_filter:0, save_open:false, favorites_only:false,
-            busy:false, message:"选择预设查看用途 · ↑↓ 浏览 · Enter 载入试听".into(), th, font }
+            busy:false, message:"↑↓ 浏览 · Enter 载入试听 · 关闭后保留当前声音".into(), th, font }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -423,8 +423,11 @@ impl Library {
                     .on_key_down(move |event, window, cx| { keys.handle_key(Some(index), event, window, cx); })
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(row.preset.name.clone()))
-                        .child(div().text_xs().truncate().text_color(th.text_secondary).child(format!("{}{}{}", row.preset.category,
-                            if row.preset.category.is_empty() || row.preset.tags.is_empty() { "" } else { " · " }, row.preset.tags.join(" · ")))))
+                        .child(div().text_xs().truncate().text_color(th.text_secondary).child(
+                            // The category is often one of the tags as well.
+                            std::iter::once(row.preset.category.as_str()).filter(|category| !category.is_empty())
+                                .chain(row.preset.tags.iter().map(String::as_str).filter(|tag| !tag.eq_ignore_ascii_case(&row.preset.category)))
+                                .collect::<Vec<_>>().join(" · "))))
                     .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" })))
                 .child(crate::ui::adw::button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "★" } else { "☆" }).flat().compact().selected(row.preset.favorite)
                     .aria_label(if row.preset.favorite { "取消收藏预设" } else { "收藏预设" })
@@ -468,9 +471,9 @@ impl Library {
                 .child(div().text_sm().text_color(th.text_secondary).child(if row.preset.description.is_empty() { row.preset.tags.join(" · ") } else { row.preset.description.clone() }));
         } else { details = details.child(div().text_sm().text_color(th.text_secondary).child("选择预设查看作者、适用场景与使用建议")); }
         let button = |id: &'static str, label: &'static str| crate::ui::adw::button(id, label).flat().compact();
-        let mut source = div().flex().items_center().gap(px(4.));
+        let mut source = crate::ui::adw::linked();
         for (value, label) in [(0u8, "全部"), (1, "内置预设"), (2, "我的预设")] {
-            source = source.child(crate::ui::adw::button(format!("preset-source-{value}"), label).flat().compact().selected(self.source_filter == value)
+            source = source.child(crate::ui::adw::segment(format!("preset-source-{value}"), label, self.source_filter == value)
                 .on_click(cx.listener(move |v, _, _, cx| { v.source_filter = value; cx.notify(); })));
         }
         let field = |label: &'static str, entity: Entity<TextField>| div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
@@ -509,8 +512,7 @@ impl Library {
                     let authority = UiAuthority::new("preset-results", v.generation, v.result_revision(cx));
                     source.choose_current(false, &authority, window, cx);
                 })))
-                .when(self.original.is_some(), |d| d.child(button("preset-restore", "返回原音").on_click(cx.listener(|v, _, _, cx| v.restore(cx)))))
-                .child(div().flex_1()).child(div().text_xs().text_color(th.text_secondary).child("↑↓ 浏览 · Enter 载入 · 关闭保留当前声音"))))
+                .when(self.original.is_some(), |d| d.child(button("preset-restore", "返回原音").on_click(cx.listener(|v, _, _, cx| v.restore(cx)))))))
             .when(self.save_open, |d| d.child(viewport("preset-save-form", "保存预设", ScrollAxis::Vertical).flex_1().min_h_0().flex().flex_col().gap(px(10.)).border_t_1().border_color(th.shade).pt(px(10.))
                 .child(div().text_sm().text_color(th.text_secondary).child("保存插件当前参数。内置预设将另存为用户预设；再次点击“保存当前声音”返回浏览。"))
                 .child(div().flex().gap(px(10.)).child(field("名称", self.name.clone())).child(field("类别", self.category.clone())))

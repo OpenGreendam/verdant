@@ -619,7 +619,8 @@ mod __pui_generated {
             }
             self.focus_events
                 .watch(&self.focus_handle, window, cx, Self::__pui_focus_changed);
-            let __pui_role = self.props.role.as_str();
+            let __pui_cse_0 = self.props.role.as_str();
+            let __pui_role = __pui_cse_0;
             let __pui_role = match __pui_role {
                 "button" => g::Role::Button,
                 "switch" => g::Role::Switch,
@@ -633,12 +634,12 @@ mod __pui_generated {
             };
             let mut node = g::div().id(("AdwButton", cx.entity_id())).role(__pui_role);
             node = node.aria_label(Str::from(self.props.label.as_str()));
-            let __pui_cse_0 = self.props.size.as_str();
-            let __pui_cse_2 = self.scope.resolve_token.as_deref();
+            let __pui_cse_1 = self.props.size.as_str();
+            let __pui_cse_3 = self.scope.resolve_token.as_deref();
             p::style_rules(
                 &[
                     (
-                        __pui_cse_0 == "default",
+                        __pui_cse_1 == "default",
                         &[
                             "h-control",
                             "px-control-text",
@@ -647,7 +648,7 @@ mod __pui_generated {
                         ],
                     ),
                     (
-                        __pui_cse_0 == "compact",
+                        __pui_cse_1 == "compact",
                         &[
                             "h-control-compact",
                             "px-control-compact",
@@ -655,42 +656,42 @@ mod __pui_generated {
                             "text-body",
                         ],
                     ),
-                    (__pui_cse_0 == "icon", &["size-control", "rounded-control"]),
+                    (__pui_cse_1 == "icon", &["size-control", "rounded-control"]),
                     (
-                        __pui_cse_0 == "icon-compact",
+                        __pui_cse_1 == "icon-compact",
                         &["size-control-compact", "rounded-control-compact"],
                     ),
                     (
-                        __pui_cse_0 == "mini",
+                        __pui_cse_1 == "mini",
                         &["size-control-mini", "rounded-control-compact", "text-label"],
                     ),
                     (
-                        __pui_cse_0 == "tile",
+                        __pui_cse_1 == "tile",
                         &["w-tile", "py-tile", "rounded-control"],
                     ),
                     (
-                        __pui_cse_0 == "row",
-                        &["min-h-row", "px-row", "w-full", "text-body"],
+                        __pui_cse_1 == "row",
+                        &["min-h-row", "px-row", "w-full", "rounded-row", "text-body"],
                     ),
                 ],
-                __pui_cse_2,
+                __pui_cse_3,
                 node.style(),
             );
-            let __pui_cse_1 = self.props.variant.as_str();
+            let __pui_cse_2 = self.props.variant.as_str();
             p::style_rules(
                 &[
                     (
-                        __pui_cse_1 != "bare",
+                        __pui_cse_2 != "bare",
                         &["flex", "items-center", "justify-center", "text-foreground"],
                     ),
-                    (__pui_cse_1 == "default", &["bg-control", "font-control"]),
+                    (__pui_cse_2 == "default", &["bg-control", "font-control"]),
                     (
-                        __pui_cse_1 == "default"
+                        __pui_cse_2 == "default"
                             && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-control-hover"],
                     ),
                     (
-                        __pui_cse_1 == "default"
+                        __pui_cse_2 == "default"
                             && (Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,
@@ -699,24 +700,27 @@ mod __pui_generated {
                         &["bg-control-active"],
                     ),
                     (
-                        __pui_cse_1 == "flat" && self.props.selected,
+                        __pui_cse_2 == "flat"
+                            && self.props.selected
+                            && __pui_cse_0 != "radio"
+                            && __pui_cse_0 != "checkbox",
                         &["bg-flat-selected"],
                     ),
                     (
-                        __pui_cse_1 == "caution",
+                        __pui_cse_2 == "caution",
                         &["bg-warning", "text-on-warning", "font-control"],
                     ),
                     (
-                        __pui_cse_1 == "segment" && self.props.selected,
+                        __pui_cse_2 == "segment" && self.props.selected,
                         &["bg-raised", "shadow-raised"],
                     ),
                     (
-                        (__pui_cse_1 == "flat" || __pui_cse_1 == "segment" && !self.props.selected)
+                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
                             && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-flat-hover"],
                     ),
                     (
-                        (__pui_cse_1 == "flat" || __pui_cse_1 == "segment" && !self.props.selected)
+                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
                             && Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,
@@ -725,20 +729,20 @@ mod __pui_generated {
                         &["bg-flat-active"],
                     ),
                     (
-                        __pui_cse_1 == "suggested",
+                        __pui_cse_2 == "suggested",
                         &["bg-accent", "text-accent-foreground", "font-control"],
                     ),
                     (
-                        __pui_cse_1 == "destructive",
+                        __pui_cse_2 == "destructive",
                         &["bg-destructive", "text-accent-foreground", "font-control"],
                     ),
                     (
-                        __pui_cse_1 == "suggested"
+                        __pui_cse_2 == "suggested"
                             && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-accent-hover"],
                     ),
                     (
-                        __pui_cse_1 == "suggested"
+                        __pui_cse_2 == "suggested"
                             && Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,
@@ -747,12 +751,12 @@ mod __pui_generated {
                         &["bg-accent-active"],
                     ),
                     (
-                        __pui_cse_1 == "destructive"
+                        __pui_cse_2 == "destructive"
                             && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-destructive-hover"],
                     ),
                     (
-                        __pui_cse_1 == "destructive"
+                        __pui_cse_2 == "destructive"
                             && Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,
@@ -763,7 +767,7 @@ mod __pui_generated {
                     (self.field_1, &["ring-focus"]),
                     (self.props.disabled, &["opacity-50"]),
                 ],
-                __pui_cse_2,
+                __pui_cse_3,
                 node.style(),
             );
             if !self.props.disabled {

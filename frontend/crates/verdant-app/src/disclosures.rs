@@ -185,7 +185,7 @@ impl Render for Disclosures {
 
 impl Disclosures {
     fn native_content(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let th = Theme::for_appearance(window.appearance());
+        let th = crate::ui::adw::theme();
         let locale = i18n::current(cx);
         window.set_window_title(locale.text(Key::DisclosuresWindowTitle));
         let mut content = div()
@@ -193,7 +193,7 @@ impl Disclosures {
             .w_full()
             .bg(th.surface)
             .text_color(th.text)
-            .font_family(self.font.clone())
+            .font(crate::theme::ui_font(self.font.clone()))
             .p(px(20.0))
             .flex()
             .flex_col()

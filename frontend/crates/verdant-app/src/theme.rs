@@ -434,6 +434,12 @@ pub const EMBEDDED_UI: &str = "Inter";
 pub const EMBEDDED_CJK: &str = "Noto Sans CJK SC";
 
 /// Plug-in editors use the same face as the rest of the UI.
+/// The interface face for a window that has no editor to ask. The list of installed fonts is read once.
+pub fn window_font(cx: &gpui::App) -> gpui::Font {
+    thread_local! { static FAMILY: std::cell::OnceCell<gpui::SharedString> = const { std::cell::OnceCell::new() }; }
+    ui_font(FAMILY.with(|family| family.get_or_init(|| system_ui_font(&cx.text_system().all_font_names()).into()).clone()))
+}
+
 pub fn plugin_ui_font(family: impl Into<gpui::SharedString>) -> gpui::Font { ui_font(family) }
 
 /// The platform UI face, chosen for a reason rather than by default:

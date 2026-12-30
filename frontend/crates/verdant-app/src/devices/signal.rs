@@ -68,7 +68,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         let output_color = with_alpha(th.accent, if stale { 0.5 } else { 1. });
         if waveform {
             let axis = Axis::lin(-1., 1.);
-            let xs = [0., 0.5, 1.].map(|n| (n, format!("{:.0} ms", (n - 1.) * wave_ms)));
+            let xs = [0., 0.5, 1.].map(|n| (n, before_now((n - 1.) * wave_ms)));
             paint_grid(window, plot, th, &xs, &[(0.25, "−0.5".into()), (0.75, "+0.5".into())], Some(0.5), texts);
             for (points, color) in [(&measured.waveform_input, input_color), (&measured.waveform_output, output_color)] {
                 for (index, point) in points.iter().enumerate() {
@@ -163,6 +163,11 @@ fn meters(label: &str, peaks: [f32; 2], rms: [f32; 2], color: gpui::Rgba, th: Th
         })).into_any_element()
 }
 
+/// A time on an axis that ends now. The scale is empty until there is a signal.
+fn before_now(ms: f64) -> String {
+    if ms > -0.5 { String::new() } else { format!("{ms:.0} ms") }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,7 +248,7 @@ pub(super) fn history(ed: &Editor, editor: &Entity<Editor>, target: Target, cx: 
     let painter: Painter = Rc::new(move |window, plot, _, texts| {
         let axis = Axis::lin(-72., 6.);
         let ms = measured.as_ref().map_or(0., |s| waveform_frames(s.frames_total, s.waveform_input.len()) as f64 / s.sample_rate.max(1.) * 1000.);
-        let xs = [0., 0.5, 1.].map(|x| (x, format!("{:.0} ms", (x - 1.) * ms)));
+        let xs = [0., 0.5, 1.].map(|x| (x, before_now((x - 1.) * ms)));
         let ys = [-60., -36., -12., 0.].map(|x| (axis.norm(x), if x == 0. { String::new() } else { format!("{x:.0} dBFS") }));
         paint_grid(window, plot, th, &xs, &ys, None, texts);
         let Some(s) = measured.as_ref() else {
