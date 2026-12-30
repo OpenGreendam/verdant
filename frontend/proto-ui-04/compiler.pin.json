@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "f0d270b5e685f158584fba2650cf18ac1fd57508"
+    "revision": "9a41df86d2d9f607efd3a767084052682d813b11"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -115,10 +115,20 @@
       "name": "VerdantRuntimeStatus",
       "generated": "proto-ui-04/generated/runtime-status/Component.rs"
     },
-    "scroll-region": {
-      "source": "proto-ui-04/src/scroll-region.proto.ts",
-      "name": "VerdantScrollRegion",
-      "generated": "proto-ui-04/generated/scroll-region/Component.rs"
+    "scroll-both": {
+      "source": "proto-ui-04/src/scroll-both.proto.ts",
+      "name": "VerdantScrollBoth",
+      "generated": "proto-ui-04/generated/scroll-both/Component.rs"
+    },
+    "scroll-horizontal": {
+      "source": "proto-ui-04/src/scroll-horizontal.proto.ts",
+      "name": "VerdantScrollHorizontal",
+      "generated": "proto-ui-04/generated/scroll-horizontal/Component.rs"
+    },
+    "scroll-vertical": {
+      "source": "proto-ui-04/src/scroll-vertical.proto.ts",
+      "name": "VerdantScrollVertical",
+      "generated": "proto-ui-04/generated/scroll-vertical/Component.rs"
     },
     "text-field": {
       "source": "proto-ui-04/src/text-field.proto.ts",

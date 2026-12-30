@@ -22,7 +22,7 @@ use gpui::ScrollHandle;
 
 use super::{
     UiAuthority,
-    scroll::{Engine, EngineBinding},
+    scroll::{Engine},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub(crate) enum CollectionEvent {
 }
 
 pub(crate) type Draw = Rc<
-    dyn Fn(&CollectionHandle, &FocusHandle, Option<EngineBinding>, &mut Window, &mut App) -> gpui::AnyElement,
+    dyn Fn(&CollectionHandle, &FocusHandle, Option<Engine>, &mut Window, &mut App) -> gpui::AnyElement,
 >;
 pub(crate) type Sink = Rc<dyn Fn(CollectionEvent, &mut Window, &mut App)>;
 type KeyFallback = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
@@ -407,8 +407,7 @@ impl CollectionHandle {
             let Some(index) = state.control.pending_reveal.take() else { return };
             let Some(engine) = &state.engine else { return };
             if state.cursor(cx) == index {
-                let horizontal = state.props.orientation == CollectionOrientation::Horizontal;
-                super::scroll::reveal_measured_item(&engine.handle(cx), index, horizontal, window);
+                engine.port().reveal(index, window);
             }
         });
     }
@@ -767,10 +766,10 @@ impl RenderOnce for Collection {
             });
         }
 
-        let binding = self.engine.as_ref().map(|e| EngineBinding::new(e.clone()));
+        let binding = self.engine.clone();
         #[cfg(test)]
         {
-            let test_scroll = self.engine.as_ref().map(|e| e.handle(cx));
+            let test_scroll = self.engine.as_ref().map(Engine::handle);
             let test_label = self.props.label.to_string();
             let test_handle = handle.clone();
             if cx.try_global::<TestCollectionRegistry>().is_none() {

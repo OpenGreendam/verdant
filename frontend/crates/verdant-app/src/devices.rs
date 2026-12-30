@@ -29,7 +29,7 @@ use crate::commands::{AppCommand, ParamWrite, SuiteCommand};
 use crate::editor::Editor;
 use crate::paint::{Texts, b, flush_texts, p, polyline};
 use crate::theme::{Theme, with_alpha};
-use crate::ui::scroll::viewport;
+use crate::ui::scroll::{ScrollAxis, viewport};
 use crate::ui::{Activation, UiAuthority};
 
 pub(crate) mod suite;
@@ -1420,7 +1420,12 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
             .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
             .child(div().flex_1().min_w_0().truncate().text_sm().text_color(th.text_secondary).child(if count == 0 { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") }))
             .when(!empty, |d| d.child(add_button(ed, &track, count, cx))))
-        .child(viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
+        .child((if empty {
+            // The choices wrap to the width there is.
+            viewport("effect-picker", "效果器链", ScrollAxis::Vertical)
+        } else {
+            viewport("device-chain", "效果器链", ScrollAxis::Both)
+        }).flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
             .children(cards)
             .when(empty, |d| d.child(effect_picker(ed, &track, cx))))
         .into_any_element()

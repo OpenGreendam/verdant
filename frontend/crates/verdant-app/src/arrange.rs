@@ -25,7 +25,7 @@ use crate::ui::Activation;
 use crate::ui::gesture_surface::{
     self, PointerPhase, SelectionPolicy, SurfaceCommand, SurfaceOperation,
 };
-use crate::ui::scroll::EngineBinding;
+use crate::ui::scroll::Engine;
 
 pub const HEADER_W: f32 = 228.0;
 pub const HEADER_W_PHONE: f32 = 116.0;
@@ -160,7 +160,7 @@ pub fn track_headers(ed: &Editor, cx: &mut Context<Editor>) -> impl IntoElement 
     let draw = std::rc::Rc::new(
         move |handle: &CollectionHandle,
               _focus: &gpui::FocusHandle,
-              _engine: Option<EngineBinding>,
+              _engine: Option<Engine>,
               _window: &mut Window,
               cx: &mut App| {
             *source_owner.borrow_mut() = Some(handle.clone());

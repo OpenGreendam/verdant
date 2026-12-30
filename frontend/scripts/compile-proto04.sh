@@ -49,7 +49,9 @@ ALL_CONTROLS=(
   "normalized-knob:VerdantNormalizedKnob"
   "overlay-control:VerdantOverlayControl"
   "performance-key:VerdantPerformanceKey"
-  "scroll-region:VerdantScrollRegion"
+  "scroll-both:VerdantScrollBoth"
+  "scroll-horizontal:VerdantScrollHorizontal"
+  "scroll-vertical:VerdantScrollVertical"
   "text-field:VerdantTextField"
 )
 

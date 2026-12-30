@@ -894,18 +894,13 @@ impl Render for ScoreExportDialog {
         let draw: crate::ui::overlay::Draw = std::rc::Rc::new(move |handle:&crate::ui::overlay::OverlayHandle, _focus:&gpui::FocusHandle, _window:&mut Window, cx:&mut gpui::App| {
             let bar = entity.update(cx, |view, cx| view.title_bar(handle, &basis, cx));
             let handle = handle.clone(); let auth = basis.clone(); let entity = entity.clone();
-            let content: crate::ui::scroll::Draw = std::rc::Rc::new(move |_, engine, _, cx| {
-                let scroll = engine.expect("score export viewport binding").handle(cx);
-                let form = entity.update(cx, |view,cx| {
-                    view.overlay = Some((handle.clone(), auth.clone()));
-                    view.native_content(&handle,&auth,cx)
-                });
-                div().id("score-export-form").size_full().overflow_y_scroll().track_scroll(&scroll)
-                    .child(form).into_any_element()
+            let form = entity.update(cx, |view,cx| {
+                view.overlay = Some((handle.clone(), auth.clone()));
+                view.native_content(&handle,&auth,cx)
             });
             let th = crate::ui::adw::theme();
             div().size_full().flex().flex_col().text_color(th.text).font(crate::theme::window_font()).child(bar)
-                .child(div().flex_1().min_h_0().child(crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false)))
+                .child(crate::ui::scroll::viewport("score-export-form", "导出设置", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0().child(form))
                 .into_any_element()
         });
         let entity = cx.entity().downgrade(); let basis = authority;

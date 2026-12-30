@@ -412,7 +412,7 @@ impl Render for NativePluginWindow {
                     .child(button("native-zoom-reset", "100%", ToolbarAction::ZoomReset))
                     .child(button("native-maximize", "铺满", ToolbarAction::Maximize))))
                 .child(crate::devices::modulation_source_bar(ed, &editor, target, slot, if generic { None } else { modulation_key }))
-                .child(crate::ui::scroll::viewport("native-plugin-scroll", "插件编辑器", "both").flex_1().min_h_0()
+                .child(crate::ui::scroll::viewport("native-plugin-scroll", "插件编辑器", crate::ui::scroll::ScrollAxis::Both).flex_1().min_h_0()
                     .p(gpui::rems(12./16.)).child(body))
                 .when(instrument_window && keyboard_open, |root| root.child(div().flex_none().px(gpui::rems(12./16.)).pt(gpui::rems(8./16.)).edge("keyboard-line", crate::ui::adw::Edge::Top)
                     .child(performance_keyboard(&native_entity,&keyboard_scope,crate::ui::UiAuthority::for_editor(ed).with_scope(self.binding.identity()),th))))

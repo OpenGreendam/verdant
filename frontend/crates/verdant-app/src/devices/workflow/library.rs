@@ -5,7 +5,7 @@ use gpui::{App, AppContext, Render, WeakEntity};
 use std::rc::Rc;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection};
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
-use crate::ui::scroll::{Engine, EngineBinding, ScrollAxis, viewport};
+use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
 use crate::ui::text_field::{Event as TextEvent, Options as TextOptions};
 use crate::ui::UiAuthority;
 
@@ -52,7 +52,7 @@ struct Library {
     rows: Vec<Row>, factory: Vec<Row>, selected: Option<String>, loaded: Option<String>,
     last_applied: Option<Vec<(String, f64)>>, original: Option<Vec<(String, f64)>>,
     browser: Option<CollectionHandle>,
-    scroll: Entity<gpui::ScrollHandle>,
+    scroll: Port,
     category_filter: String, source_filter: u8, save_open: bool,
     favorites_only: bool, busy: bool, message: String, th: Theme, font: gpui::Font,
 }
@@ -91,7 +91,7 @@ impl Library {
         let selected = factory.first().map(|r| r.id.clone());
         Self { frame: InnerFrame::default(), editor, target, generation, device, params, search, name, tags, category, author, description,
             rows:factory.clone(), factory, selected, loaded:None, last_applied:None, original:None,
-            browser:None, scroll:cx.new(|_| gpui::ScrollHandle::new()),
+            browser:None, scroll:Port::new(ScrollAxis::Vertical, cx),
             category_filter:String::new(), source_filter:0, save_open:false, favorites_only:false,
             busy:false, message:"↑↓ 浏览 · Enter 载入试听 · 关闭后保留当前声音".into(), th, font }
     }
@@ -389,16 +389,15 @@ impl Library {
             draw,
             sink,
         )
-        .scroll_engine(Engine::Native(self.scroll.clone()))
+        .scroll_engine(Engine::Port(self.scroll.clone()))
     }
 
     fn render_results(&mut self, rows: &[Row], handle: CollectionHandle, authority: UiAuthority,
-        engine: EngineBinding, cx: &mut Context<Self>) -> gpui::AnyElement {
+        engine: Engine, cx: &mut Context<Self>) -> gpui::AnyElement {
         self.browser = Some(handle.clone());
         let cursor = handle.cursor(cx);
         let th = self.th; let keys = handle.clone();
-        let mut list = div().id("preset-list").size_full().min_w_0().min_h_0().overflow_y_scroll()
-            .track_scroll(&engine.handle(cx)).on_scroll(move |_, window, cx| engine.notify_input(window, cx))
+        let mut list = viewport("preset-list", "匹配的预设", ScrollAxis::Vertical).port(engine.port()).size_full().min_w_0().min_h_0()
             .on_key_down(move |event, window, cx| { keys.handle_key(None, event, window, cx); })
             .flex().flex_col().gap(px(3.));
         for (index, row) in rows.iter().enumerate() {
