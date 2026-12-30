@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "9a41df86d2d9f607efd3a767084052682d813b11"
+    "revision": "428fa417f99d5f6ecef43d72b4939204628a121c"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -84,11 +84,6 @@
       "source": "proto-ui-04/src/drag-source.proto.ts",
       "name": "VerdantDragSource",
       "generated": "proto-ui-04/generated/drag-source/Component.rs"
-    },
-    "gesture-surface": {
-      "source": "proto-ui-04/src/gesture-surface.proto.ts",
-      "name": "VerdantGestureSurface",
-      "generated": "proto-ui-04/generated/gesture-surface/Component.rs"
     },
     "graph-point": {
       "source": "proto-ui-04/src/graph-point.proto.ts",

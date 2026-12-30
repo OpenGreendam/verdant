@@ -938,15 +938,21 @@ mod pointer_boundary_tests {
                 window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                     position: point(px(70.0), px(25.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
+            }).unwrap();
+            window.update(cx, |_, window, cx| {
                 let outside = point(px(-20.0), px(40.0));
                 if terminal {
                     window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
                 } else {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
                 }
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 assert!(owner(host, cx).is_none());
                 assert!(window.captured_hitbox().is_none());
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(70.0), px(25.0)), button: MouseButton::Left, ..Default::default() }), cx);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
             }).unwrap();
         } }
@@ -960,6 +966,8 @@ mod pointer_boundary_tests {
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                     position: point(px(200.0), px(60.0)), button: MouseButton::Left, ..Default::default()
                 }), cx);
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 1);
                 if tempo { assert!(host.editor.read(cx).project().tempo_map.iter().any(|point| point.tick == 200)); }
                 assert!(owner(host, cx).is_none());
@@ -979,10 +987,17 @@ mod pointer_boundary_tests {
                     position: point(px(-20.0), px(40.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
                 assert_eq!(owner(host, cx), Some(PointerId::Touch(0)));
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
+                assert_eq!(owner(host, cx), Some(PointerId::Touch(0)));
                 touch(window, cx, TouchPhase::Moved, -20.0, 40.0);
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 assert!(owner(host, cx).is_none());
                 assert!(window.captured_hitbox().is_none());
                 touch(window, cx, TouchPhase::Ended, 70.0, 25.0);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
             }).unwrap();
         }

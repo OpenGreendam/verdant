@@ -44,7 +44,6 @@ ALL_CONTROLS=(
   "continuous-control:VerdantContinuousControl"
   "drag-source:VerdantDragSource"
   "drag-region:VerdantDragRegion"
-  "gesture-surface:VerdantGestureSurface"
   "graph-point:VerdantGraphPoint"
   "normalized-knob:VerdantNormalizedKnob"
   "overlay-control:VerdantOverlayControl"

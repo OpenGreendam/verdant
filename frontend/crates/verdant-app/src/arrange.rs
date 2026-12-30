@@ -340,7 +340,7 @@ fn native_region_lanes(editor: Entity<Editor>, input: gesture_surface::Input) ->
         paint_regions(&editor, bounds, window, cx, &mut labels);
         for (clip_bounds, label) in labels { flush_texts(window, cx, clip_bounds, label); }
         let e = editor.clone(); let policy = input.clone();
-        gesture_surface::install_pointer_input(&input, bounds, &hitbox, window, move |event, window, cx| {
+        gesture_surface::install_pointer_input(&input, bounds, &hitbox,window,move |event, window, cx| {
             e.update(cx, |ed, cx| match event.phase {
                 PointerPhase::Begin | PointerPhase::Context => region_down(&policy,ed,event.x,event.y,
                     if event.phase == PointerPhase::Context { MouseButton::Right } else { MouseButton::Left },
