@@ -501,20 +501,20 @@ mod __pui_generated {
         fn __pui_action_20(&mut self, cx: &mut Cx<Self>, arg_0: f64, arg_1: bool) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
-            let mut effect_1: Option<(VerdantNormalizedKnobData0,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: String = String::from(pending_0.read().as_str());
-            if local_2.as_str() == "idle" {
+            let local_1: String = String::from(pending_0.read().as_str());
+            if local_1.as_str() == "idle" {
                 return ActionOutcome::Committed;
             }
-            if local_2.as_str() == "armed" && !arg_1 {
+            if local_1.as_str() == "armed" && !arg_1 {
                 return ActionOutcome::Committed;
             }
             pending_0.write(String::from("dragging"));
             pending_1.write(arg_0);
-            effect_1 = Some((VerdantNormalizedKnobData0 { normalized: arg_0 },));
+            let local_2: VerdantNormalizedKnobData0 =
+                VerdantNormalizedKnobData0 { normalized: arg_0 };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -528,9 +528,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantNormalizedKnobSignal::valuePreview(prepared_3.0));
-            }
+            cx.emit(VerdantNormalizedKnobSignal::valuePreview(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -611,19 +609,18 @@ mod __pui_generated {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
-            let mut effect_1: Option<(VerdantNormalizedKnobData1,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            let local_2: f64 = self.props.acceptedNorm;
+            let local_1: f64 = self.props.acceptedNorm;
             pending_0.write(String::from("idle"));
             pending_3.write(String::from(""));
-            pending_1.write(local_2);
-            effect_1 = Some((VerdantNormalizedKnobData1 {
+            pending_1.write(local_1);
+            let local_2: VerdantNormalizedKnobData1 = VerdantNormalizedKnobData1 {
                 normalized: arg_0,
-                origin: local_2,
+                origin: local_1,
                 reset: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -641,9 +638,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantNormalizedKnobSignal::valueCommit(prepared_3.0));
-            }
+            cx.emit(VerdantNormalizedKnobSignal::valueCommit(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -704,19 +699,14 @@ mod __pui_generated {
         }
 
         fn __pui_action_25(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantNormalizedKnobData3,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantNormalizedKnobData3 {
+            let local_1: VerdantNormalizedKnobData3 = VerdantNormalizedKnobData3 {
                 label: String::from(self.props.label.as_str()),
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantNormalizedKnobSignal::exactEntryRequested(
-                    prepared_2.0,
-                ));
-            }
+            cx.emit(VerdantNormalizedKnobSignal::exactEntryRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

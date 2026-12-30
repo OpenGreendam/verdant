@@ -129,7 +129,7 @@ pub(crate) fn remember_recent_file(prefs: &mut crate::files::Prefs, path: &Path)
 pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: crate::editor::Bottom, count_in: u32) -> Vec<MenuItem> {
     use crate::editor::{Bottom as B, TopMenu as T};
     use crate::ui_controls::WidthClass as W2;
-    let open = |label: &'static str, menu| MenuItem::action(label, AppCommand::OpenMenu(menu)).with_hint("›");
+    let open = |label: &'static str, menu| MenuItem::action(label, AppCommand::OpenMenu(menu));
     let mut items = vec![
         MenuItem::action("新建工程", AppCommand::NewProject).with_hint("Ctrl+N"),
         MenuItem::file("打开工程…", FileAction::Open).with_hint("Ctrl+O"),
@@ -229,7 +229,7 @@ impl MenuItem {
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
         // Stay openable even when every child is disabled, so users can see what exists.
         let enabled = !items.is_empty();
-        Self { hint: "›".into(), ..Self::new(label, Some(MenuCommand::Submenu(items))) }.enabled(enabled)
+        Self::new(label, Some(MenuCommand::Submenu(items))).enabled(enabled)
     }
     pub fn with_hint(mut self, hint: impl Into<SharedString>) -> Self { self.hint = hint.into(); self }
     pub fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
@@ -252,7 +252,7 @@ impl MenuItem {
             _ => false,
         }
     }
-    fn row_height(&self) -> f32 { if self.is_separator() { 9.0 } else if self.header { 22.0 } else { 26.0 } }
+    fn row_height(&self) -> f32 { if self.is_separator() { 11.0 } else if self.header { 26.0 } else { crate::ui::adw::MENU_ITEM } }
     fn state(&self, ed: &Editor) -> (bool, Option<bool>) {
         if let Some(MenuCommand::Boolean(target)) = &self.command {
             let current = target.current(ed);
@@ -701,6 +701,20 @@ impl Editor {
         self.show_menu(anchor, items, window, cx);
     }
 
+    /// What the piano roll shows besides the notes.
+    pub(crate) fn roll_view_items(&self) -> Vec<MenuItem> {
+        let scale = !self.integrations.scale_intervals.is_empty();
+        vec![
+            MenuItem::boolean_command("音素", AppCommand::TogglePhonemeLane, self.layout.show_phoneme_lane),
+            MenuItem::boolean_command("速度线", AppCommand::ToggleTempoLane, self.layout.show_tempo_lane),
+            MenuItem::boolean_command("其他轨道的音符", AppCommand::ToggleOtherTracks, self.integrations.other_tracks),
+            MenuItem::boolean_command("渲染音高（F0）", AppCommand::ToggleF0Overlay, self.show_f0),
+            MenuItem::action("音阶高亮…", AppCommand::OpenScaleDialog).with_hint(if scale { crate::dialogs::NOTE_ROOT_NAMES[usize::from(self.integrations.scale_root % 12)] } else { "" }),
+            MenuItem::separator(),
+            MenuItem::action("缩放到全部音符", AppCommand::FitView),
+        ]
+    }
+
     pub(crate) fn view_transport_menu_items(&self) -> Vec<MenuItem> {
         use crate::editor::integrations::IntegrationAction as I;
         let tick = self.session.snap.snap(self.tempo().tick_at(self.playhead_seconds())).max(0);
@@ -921,10 +935,13 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         let (above, below) = dropdown_room(button, win.height);
         available_height = available_height.min(above.max(below));
     }
-    let height = px(menu.items.iter().map(MenuItem::row_height).sum::<f32>() + 14.0).min(available_height).max(px(0.0));
+    // The rows follow the root font size, which is larger for touch.
+    let rem = |px: f32| gpui::rems(px / 16.0);
+    let height = (rem(menu.items.iter().map(MenuItem::row_height).sum()).to_pixels(window.rem_size()) + px(12.0)).min(available_height).max(px(0.0));
     // Reserve a check column only in menus that contain toggles.
     let checks = menu.items.iter().any(|item| item.checked.is_some());
     let selected = menu.selected;
+    let glyph = |name, color| gpui::svg().path(crate::assets::icon(name)).size(px(14.0)).text_color(color);
     let hover = {
         let editor = cx.weak_entity();
         let path = path.to_vec();
@@ -950,16 +967,15 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         .key_context("ContextMenu").occlude()
         .w_full().max_h(height).overflow_y_scroll().track_scroll(&engine.handle(cx))
         .on_scroll(move |_,window,cx| engine.notify_input(window,cx))
-        .p(px(6.0)).rounded(px(12.0)).bg(th.popover).border_1().border_color(th.shade).shadow_lg()
-        .text_sm().text_color(th.text)
+        .p(px(6.0))
         .children(menu.items.iter().enumerate().map(|(i, item)| {
             if item.is_separator() {
-                return div().h(px(9.0)).mx(px(8.0)).flex().items_center()
+                return div().h(rem(item.row_height())).flex_none().mx(px(10.0)).flex().items_center()
                     .child(div().w_full().h(px(1.0)).bg(th.shade)).into_any_element();
             }
             if item.header {
-                return div().h(px(22.0)).mx(px(4.0)).px(px(10.0)).when(checks, |d| d.pl(px(28.0)))
-                    .flex().items_end().pb(px(3.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
+                return div().h(rem(item.row_height())).flex_none().px(px(10.0)).when(checks, |d| d.pl(px(34.0)))
+                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
                     .child(item.label.clone()).into_any_element();
             }
             let (enabled, checked) = item.state(ed);
@@ -970,39 +986,52 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
             let hover = hover.clone();
             let role = if matches!(&item.command, Some(MenuCommand::Boolean(_))) { gpui::Role::MenuItemCheckBox }
                 else if checked.is_some() { gpui::Role::MenuItemRadio } else { gpui::Role::MenuItem };
-            crate::ui::controls::action(SharedString::from(format!("menu-item-{i}")), item.label.clone()).role(role)
-                .authority(authority.clone().with_scope(format!("menu-item-{i}")))
-                .tab_index(-1)
-                .disabled(!enabled)
-                .aria_label(item.label.clone())
-                .when_some(checked, |d, on| d.aria_selected(on))
-                .when(submenu, |action| action.aria_expanded(expanded))
-                .when(i == selected && enabled, |d| d.aria_active_descendant().bg(th.hover))
-                .h(px(26.0)).px(px(10.0)).flex().items_center().rounded(px(6.0))
-                .when(enabled, |d| d.active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover))))
-                .text_color(if enabled { th.text } else { th.text_tertiary })
-                .when(checks, |d| d.child(div().w(px(18.0)).flex_none().text_color(th.accent).child(if checked == Some(true) { "✓" } else { "" })))
-                .child(div().flex_1().truncate().child(item.label.clone()))
-                .when(submenu || !item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
-                    .child(if submenu && item.hint.is_empty() { "›".into() } else { item.hint.clone() })))
-                .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
-                .on_click(move |event, window, cx| {
-                    if submenu && event.is_mouse() && choose.expanded(cx) == Some(i) {
-                        if let Some((leaf, editor, path)) = &child_focus && let Some(editor) = editor.upgrade() {
-                            let ed = editor.read(cx);
-                            let current = ed.interaction.menu().filter(|root| root.window == window.window_handle()).and_then(|root| root.panel(path));
-                            if current.is_some_and(|panel| menu_authority(ed, panel, panel.branch_revision) == choose_auth)
-                                && let Some(child) = leaf.borrow().as_ref() {
-                                child.focus_self(window, cx);
-                            }
+            let id = gpui::ElementId::from(SharedString::from(format!("menu-item-{i}")));
+            #[cfg(test)]
+            crate::ui::test_press::register(&id, crate::ui::test_press::Facts {
+                label: item.label.clone(), role, selected: checked, disabled: !enabled,
+            }, None, window, cx);
+            #[cfg(test)]
+            let (test_id, window_id) = (id.clone(), window.window_handle().window_id());
+            let press = move |event: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                if submenu && matches!(event, gpui::ClickEvent::Mouse(_)) && choose.expanded(cx) == Some(i) {
+                    if let Some((leaf, editor, path)) = &child_focus && let Some(editor) = editor.upgrade() {
+                        let ed = editor.read(cx);
+                        let current = ed.interaction.menu().filter(|root| root.window == window.window_handle()).and_then(|root| root.panel(path));
+                        if current.is_some_and(|panel| menu_authority(ed, panel, panel.branch_revision) == choose_auth)
+                            && let Some(child) = leaf.borrow().as_ref() {
+                            child.focus_self(window, cx);
                         }
-                    } else if checked.is_some() {
-                        choose.choose_selection(i, event.selected(), &choose_auth, window, cx);
-                    } else {
-                        choose.choose(i, false, &choose_auth, window, cx);
                     }
-                    cx.stop_propagation();
-                }).into_any_element()
+                } else if let Some(on) = checked {
+                    choose.choose_selection(i, !on, &choose_auth, window, cx);
+                } else {
+                    choose.choose(i, false, &choose_auth, window, cx);
+                }
+                cx.stop_propagation();
+            };
+            // The keyboard stays in the list; the row only tells which one it is at.
+            div().w_full().flex_none()
+                .on_children_prepainted(move |_bounds, _, _cx| {
+                    #[cfg(test)]
+                    if let Some(bounds) = _bounds.first() { crate::ui::test_press::place(window_id, &test_id, *bounds, _cx); }
+                })
+                .child(div().id(id).role(role).aria_label(item.label.clone())
+                    .when_some(checked, |d, on| d.aria_selected(on))
+                    .when(submenu, |d| d.aria_expanded(expanded))
+                    .when(i == selected && enabled, |d| d.aria_active_descendant())
+                    .w_full().rounded(px(9.0))
+                    .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
+                    // Over the light of the current row, so a press shows as a darker one.
+                    .when(enabled, |d| proto_ui_gpui_support::on_press(d.active(move |s| s.bg(th.hover)), press))
+                    .child(crate::ui::adw::menu_item("row", (i == selected && enabled) || expanded)
+                        .text_color(if enabled { th.text } else { th.text_tertiary })
+                        .when(checks, |d| d.child(div().w(px(24.0)).flex_none().when(checked == Some(true), |d| d.child(glyph("check", th.text)))))
+                        .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
+                        .when(!item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
+                            .child(item.hint.clone())))
+                        .when(submenu, |d| d.child(div().ml(px(8.0)).flex_none().child(glyph("chevron-right", th.text_secondary))))))
+                .into_any_element()
         }))
         .when_some(outside.cloned(), |list, root| list.on_mouse_down_out(move |event, window, cx| {
             if !root.contains(event.position) { handle.dismiss(&dismiss_auth, window, cx); }
@@ -1011,7 +1040,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     let arrow = Rc::new(Cell::new(None::<(f64, bool)>));
     let paint_arrow = arrow.clone();
     let content = div().absolute().left_0().top_0().w(width).h(height)
-        .child(list)
+        .child(crate::ui::adw::menu("menu-popover").child(list))
         // The GtkPopover tail, pointing at the anchor.
         .when(matches!(menu.origin, MenuAnchor::Point(_)), |d| d.child(gpui::canvas(|_, _, _| (), move |bounds, (), window, _| {
             let Some((ax, below)) = paint_arrow.get() else { return; };
@@ -1142,7 +1171,7 @@ mod native_menu_tests {
         fn render(&mut self,window:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
             self.editor.update(cx,|ed,cx| {
                 div().size_full()
-                    .child(crate::ui::controls::action("dropdown", "Dropdown trigger").absolute().left(px(175.)).top(px(50.)).w(px(100.)).h(px(30.))
+                    .child(crate::ui::adw::bare("dropdown", "Dropdown trigger").child(div().h(px(30.))).absolute().left(px(175.)).top(px(50.)).w(px(100.)).h(px(30.))
                         .on_click(cx.listener(|ed, event: &crate::ui::Activation, window, cx| ed.show_menu(event.position(), items(), window, cx)))
                         .on_context_menu({ let editor = cx.entity(); move |position, window, cx| {
                             editor.update(cx, |ed, cx| ed.show_menu(position, items(), window, cx));

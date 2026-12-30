@@ -382,7 +382,12 @@ fn wait_for(rx: &async_channel::Receiver<(u64, WorkerMessage)>, mut pred: impl F
 fn real_rust_worker_handshake_without_models() {
     let ws = scratch("realworker");
     let binary = std::env::var_os("VERDANT_WORKER_BINARY").map(PathBuf::from).unwrap_or_else(|| {
-        std::env::current_exe().unwrap().parent().unwrap().parent().unwrap().join("verdant-worker")
+        // Cargo has moved test binaries before, so look for the worker in every directory above.
+        let test = std::env::current_exe().unwrap();
+        test.ancestors()
+            .map(|dir| dir.join(format!("verdant-worker{}", std::env::consts::EXE_SUFFIX)))
+            .find(|worker| worker.is_file())
+            .expect("build the worker first: cargo build -p verdant-worker")
     });
     let cfg = WorkerConfig::native_worker(binary, &ws, &[]);
     let (client, rx) = WorkerClient::spawn(cfg, 1).unwrap();

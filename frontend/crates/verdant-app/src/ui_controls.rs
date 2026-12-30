@@ -2,17 +2,15 @@
 //! controls, draggable pane splitters, and timeline scroll/zoom bars.
 
 use gpui::{
-    App, Context, CursorStyle, Div, Entity,
-    FontWeight, Global, HitboxBehavior, IntoElement,
+    App, Context, CursorStyle, Div, Entity, Global, HitboxBehavior, IntoElement,
     Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
-    svg,
+    
 };
 #[cfg(test)]
 use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_backend::Route;
 use verdant_domain::timing::note_name;
 
-use crate::assets::icon;
 use crate::commands::{
     self as controls, AppCommand, CommandArg as Arg, NumericId as Num, NumericPhase,
     NumericTarget as _, SelectId,
@@ -21,17 +19,15 @@ use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::b;
 use crate::theme::{Theme, with_alpha};
+use crate::ui::adw::{self, Button};
 use crate::ui::UiAuthority;
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::Activation;
 
 pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 
 /// Design-system uniform row height tokens so horizontal toolbars/rows never stair-step.
 /// libadwaita metrics: header bar buttons 32 px, toolbar controls 30 px,
 /// fields and buttons in panes 34 px.
-pub const TOP_BTN_H: f32 = 32.0;
-pub const BAR_BTN_H: f32 = 30.0;
-pub const PANEL_BTN_H: f32 = 34.0;
 pub const HDR_BTN_H: f32 = 22.0;
 
 pub fn route_display_name(route: Route) -> &'static str {
@@ -87,7 +83,6 @@ pub enum Drawer { Right }
 
 /// Toolbar control size: 28 px for a pointer, 36 px once touch input is seen
 /// (close to the 44 pt / 48 dp platform guidance within a dense toolbar).
-pub fn bar_button_size(touch: bool) -> f32 { if touch { 36.0 } else { TOP_BTN_H } }
 pub fn bar_height(touch: bool) -> f32 { if touch { 56.0 } else { 48.0 } }
 pub fn rem_size(touch: bool) -> f32 { if touch { 18.0 } else { 16.0 } }
 
@@ -102,37 +97,37 @@ pub enum RightDockTab {
     #[serde(alias = "note_phoneme")]
     VoiceTimbre,
     Dictionary,
-    /// Render queue and pre-render diagnostics.
+    /// The render queue, its diagnostics and what it does to every voice. Layouts saved with the
+    /// retired synthesis tab open here.
+    #[serde(alias = "synthesis")]
     RenderInserts,
+    /// Appearance, audio output and the backend. Saved layouts know it by the name it had when it
+    /// also held the undo history.
     HistorySystem,
-    /// Project-wide synthesis settings.
-    Synthesis,
 }
 
 impl RightDockTab {
     /// Button order in the rail, also used for older saved layouts.
-    pub const ORDER: [RightDockTab; 5] =
-        [Self::VoiceTimbre, Self::Synthesis, Self::RenderInserts, Self::Dictionary, Self::HistorySystem];
+    pub const ORDER: [RightDockTab; 4] =
+        [Self::VoiceTimbre, Self::RenderInserts, Self::Dictionary, Self::HistorySystem];
 
     pub fn bit(self) -> u8 { 1 << self as u8 }
 
     pub fn label(self) -> &'static str {
         match self {
             Self::VoiceTimbre => "属性",
-            Self::Synthesis => "合成",
             Self::RenderInserts => "渲染",
             Self::Dictionary => "词典",
-            Self::HistorySystem => "历史",
+            Self::HistorySystem => "设置",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
             Self::VoiceTimbre => "sliders-horizontal",
-            Self::Synthesis => "sparkles",
             Self::RenderInserts => "audio-waveform",
             Self::Dictionary => "languages",
-            Self::HistorySystem => "history",
+            Self::HistorySystem => "settings",
         }
     }
 }
@@ -141,6 +136,7 @@ impl RightDockTab {
 const DEFAULT_RIGHT_PANELS: u8 = 1 << RightDockTab::VoiceTimbre as u8;
 /// Width of the right dock's vertical panel bar.
 pub const PANEL_RAIL_WIDTH: f32 = 52.0;
+const MIN_PANEL_WIDTH: f32 = 280.0;
 const MAX_PANEL_WIDTH: f32 = 480.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -153,12 +149,25 @@ pub struct LayoutPrefs {
     /// Open right-dock panels, one bit per `RightDockTab`.
     pub right_panels: u8,
     /// Closest to the rail first. Closed entries keep the permutation complete.
-    pub right_panel_order: [RightDockTab; 5],
+    #[serde(deserialize_with = "panel_order")]
+    pub right_panel_order: [RightDockTab; 4],
     pub arrange_height: f32,
     pub lane_height: f32,
     pub inspector_tab: InspectorTab,
     pub show_tempo_lane: bool,
     pub show_phoneme_lane: bool,
+}
+
+/// The saved order without the panels that are gone.
+fn panel_order<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[RightDockTab; 4], D::Error> {
+    let mut order: Vec<RightDockTab> = serde::Deserialize::deserialize(deserializer)?;
+    let mut seen = 0;
+    order.retain(|tab| {
+        let new = seen & tab.bit() == 0;
+        seen |= tab.bit();
+        new
+    });
+    Ok(order.try_into().unwrap_or(RightDockTab::ORDER))
 }
 
 impl Default for LayoutPrefs {
@@ -183,7 +192,7 @@ impl LayoutPrefs {
     pub fn clamped(self) -> Self {
         Self {
             inspector_width: if self.inspector_width.is_finite() { self.inspector_width.clamp(260.0, 440.0) } else { 300.0 },
-            right_dock_width: if self.right_dock_width.is_finite() { self.right_dock_width.clamp(280.0, MAX_PANEL_WIDTH) } else { 340.0 },
+            right_dock_width: if self.right_dock_width.is_finite() { self.right_dock_width.clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH) } else { 340.0 },
             show_right_dock: self.show_right_dock,
             right_dock_tab: self.right_dock_tab,
             right_panels: self.right_panels & RightDockTab::ORDER.iter().fold(0, |mask, tab| mask | tab.bit()),
@@ -200,18 +209,17 @@ impl LayoutPrefs {
 
     pub fn panel_open(&self, tab: RightDockTab) -> bool { self.right_panels & tab.bit() != 0 }
 
-    /// The right dock's width: the panel bar plus one column per open panel.
-    pub fn right_dock_total_width(&self) -> f32 {
-        PANEL_RAIL_WIDTH + self.right_panels.count_ones() as f32 * self.right_dock_width
-    }
-
-    /// Reserve a third of the window width for the editor, while
-    /// always allowing one complete column in docked windows. A fractional
-    /// column shows that more content can be scrolled into view. Use the maximum
-    /// column width so this factor stays constant throughout a splitter drag.
-    pub fn visible_dock_columns(&self, window_width: f32) -> f32 {
-        let budget = window_width * (2.0 / 3.0) - PANEL_RAIL_WIDTH;
-        (budget / MAX_PANEL_WIDTH).max(1.0).min(self.right_panels.count_ones() as f32)
+    /// How many panels stand side by side, and how wide each may be. Half of
+    /// the window stays with the editor, or a strip of it beside a drawer. Panels are shown whole: they get
+    /// narrower before one is left out, and those left out scroll into view.
+    /// The count does not depend on the width the user chose, so it cannot
+    /// change under a splitter that is being dragged.
+    pub fn dock_columns(&self, window_width: f32) -> (u32, f32) {
+        let share = if WidthClass::of(window_width).docks_panels() { 0.5 } else { 0.92 };
+        let budget = window_width * share - PANEL_RAIL_WIDTH;
+        let fit = (budget / MIN_PANEL_WIDTH).max(1.0) as u32;
+        let columns = fit.min(self.right_panels.count_ones());
+        (columns, (budget / columns.max(1) as f32).clamp(MIN_PANEL_WIDTH, MAX_PANEL_WIDTH))
     }
 
     pub fn set_panel_open(&mut self, tab: RightDockTab, open: bool) {
@@ -239,157 +247,36 @@ impl LayoutPrefs {
     }
 }
 
-/// libadwaita state layers. Every clickable surface shows rest, hover and
-/// pressed distinctly, and a checked surface keeps its own darker ramp, so a
-/// press never looks like a hover and a toggle never looks like a press.
-///
-/// | kind   | rest            | hover          | pressed        |
-/// |--------|-----------------|----------------|----------------|
-/// | raised | `control` (10%) | `control_pressed` (15%) | `checked` (30%) |
-/// | flat   | clear           | text @ 7%      | text @ 16%     |
-/// | checked| `checked` (30%) | +7% toward text| +14% toward text|
-pub(crate) trait AdwStates: StatefulInteractiveElement + Styled + Sized {
-    fn raised_states(self, th: Theme, checked: bool) -> Self {
-        let (rest, hover, press) = states(th, checked, false);
-        self.bg(rest).border_color(rest).hover(move |s| s.bg(hover).border_color(hover)).active(move |s| s.bg(press).border_color(press))
-    }
-    fn flat_states(self, th: Theme, checked: bool) -> Self {
-        let (rest, hover, press) = states(th, checked, true);
-        self.bg(rest).hover(move |s| s.bg(hover)).active(move |s| s.bg(press))
-    }
-    /// Only the pressed layer, for surfaces whose rest and hover fills were
-    /// set where they were built (the generated command surfaces).
-    fn pressed_state(self, th: Theme, checked: bool, flat: bool) -> Self {
-        let (_, _, press) = states(th, checked, flat);
-        self.active(move |s| s.bg(press).border_color(press))
-    }
-}
-impl<T: StatefulInteractiveElement + Styled> AdwStates for T {}
-
 /// The pressed fill for a surface hovered with `hover`: 10% further toward
 /// the text colour, darker in light themes and lighter in dark ones.
 pub(crate) fn pressed_fill(th: Theme, hover: gpui::Rgba) -> gpui::Rgba { crate::theme::mix(hover, th.text, 0.10) }
 
-/// (rest, hover, pressed) fills for a surface.
-pub(crate) fn states(th: Theme, checked: bool, flat: bool) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    use crate::theme::{mix, with_alpha};
-    if checked { (th.checked, mix(th.checked, th.text, 0.07), mix(th.checked, th.text, 0.14)) }
-    else if flat { (with_alpha(th.text, 0.0), with_alpha(th.text, 0.07), with_alpha(th.text, 0.16)) }
-    else { (th.control, th.control_pressed, th.checked) }
-}
-
-/// Ordinary button with unmistakable visual active state, uniform `BAR_BTN_H` height, and WCAG >= 4.5 contrast.
-pub fn selectable_button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    active: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(active)
-        .h(px(BAR_BTN_H))
-        .px(px(11.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, active)
-        .text_sm()
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(th.text)
-        .child(label)
-}
-
-/// Button with a leading Lucide SVG icon and uniform `BAR_BTN_H` height.
-pub fn icon_selectable_button(
-    id: impl Into<SharedString>,
-    icon_name: &'static str,
-    label: impl Into<SharedString>,
-    active: bool,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    let fg = th.text;
-    action(id.into(), label.clone())
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_selected(active)
-        .h(px(BAR_BTN_H))
-        .px(px(11.0))
-        .gap(px(6.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, active)
-        .text_sm()
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
-        .text_color(fg)
-        .child(svg().path(icon(icon_name)).size(px(13.5)).flex_none().text_color(fg))
-        .child(label)
-}
-
-/// Native-style `<Select>` dropdown trigger with optional leading Lucide icon and trailing chevron.
-/// An AdwComboRow: a full-width row of a boxed list that opens a menu. Its
-/// icon and label sit at the row padding, aligned with neighbouring rows.
+/// A row of a list that opens a menu (AdwComboRow).
 pub fn combo_row(
     id: impl Into<SharedString>,
     leading_icon: Option<&'static str>,
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::ComboBox)
-        .aria_label(aria_name.into())
-        .w_full()
-        .min_h(px(50.0))
-        .px(px(12.0))
-        .gap(px(10.0))
-        .flex()
-        .items_center()
-        .flat_states(th, false)
-        .text_sm()
-        .text_color(th.text)
-        .when_some(leading_icon, |d, ic| {
-            d.child(svg().path(icon(ic)).size(px(16.0)).flex_none().text_color(th.text_secondary))
-        })
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(svg().path(icon("chevron-down")).size(px(14.0)).flex_none().text_color(th.text_secondary))
+) -> Button {
+    let row = adw::button(id.into(), label).row().drops().aria_label(aria_name);
+    match leading_icon {
+        Some(icon) => row.icon(icon),
+        None => row,
+    }
 }
 
+/// A button that shows the chosen option and opens a menu with the others.
 pub fn select_button(
     id: impl Into<SharedString>,
     leading_icon: Option<&'static str>,
     label: impl Into<SharedString>,
     aria_name: impl Into<SharedString>,
-    th: Theme,
-) -> Action {
-    let label = label.into();
-    action(id.into(), label.clone())
-        .role(Role::ComboBox)
-        .aria_label(aria_name.into())
-        .h(px(PANEL_BTN_H))
-        .px(px(12.0))
-        .gap(px(8.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border_1()
-        .raised_states(th, false)
-        .text_sm()
-        .text_color(th.text)
-        .when_some(leading_icon, |d, ic| {
-            d.child(svg().path(icon(ic)).size(px(13.5)).flex_none().text_color(th.text_secondary))
-        })
-        .child(div().flex_1().min_w_0().truncate().child(label))
-        .child(svg().path(icon("chevron-down")).size(px(13.0)).flex_none().text_color(th.text_secondary))
+) -> Button {
+    let button = adw::button(id.into(), label).fill().drops().aria_label(aria_name);
+    match leading_icon {
+        Some(icon) => button.icon(icon),
+        None => button,
+    }
 }
 
 /// Attach exactly one command consumer to a surface that has no listener yet.
@@ -397,10 +284,10 @@ pub fn select_button(
 pub(crate) fn bind_command_action(
     ed: &Editor,
     cmd: AppCommand,
-    action_el: Action,
-    active: bool,
+    action_el: Button,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
+) -> Button {
     let basis = UiAuthority::for_editor(ed);
     let authority = basis.clone().with_scope(format!("{cmd:?}"));
     let selection = ed.source_command_selection(&cmd);
@@ -421,136 +308,46 @@ pub(crate) fn bind_command_action(
     button
         .authority(authority)
         .role(if selection.is_some() { Role::Switch } else { Role::Button })
-        .aria_selected(selection.unwrap_or(active))
+        .map(|button| match selection.or(active) {
+            Some(selected) => button.selected(selected),
+            None => button,
+        })
 }
 
-/// Command button with explicit visual active state and uniform `BAR_BTN_H` height.
+/// A button that runs `cmd`, with the look and state of a toggle where the command has one.
 pub fn selectable_command_button(
     ed: &Editor,
     cmd: AppCommand,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let active = ed.source_command_selection(&cmd).unwrap_or(active);
-    let (rest, hover, _) = states(th, active, false);
-    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, action_el, active, cx)
-        .aria_label(label)
-        .h(px(BAR_BTN_H))
-        .py(px(0.0))
-        .px(px(11.0))
-        .rounded(px(6.0))
-        .text_sm()
-        .border_1()
-        .border_color(rest)
-        .pressed_state(th, active, false)
-        .font_weight(if active { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
+) -> Button {
+    bind_command_action(ed, cmd, adw::button(key, label).compact(), active, cx)
 }
 
-/// libadwaita "flat" button for header bars: no fill until hovered; the
-/// accent fill marks a toggle that is on.
-pub fn flat_command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    active: bool,
-    cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let active = ed.source_command_selection(&cmd).unwrap_or(active);
-    let (rest, hover, _) = states(th, active, true);
-    let action_el = controls::command_surface(ed, &cmd, label.clone(), key, th.text.into(), rest.into(), hover.into());
-    bind_command_action(ed, cmd, action_el, active, cx)
-        .aria_label(label)
-        .py(px(0.0))
-        .rounded(px(6.0))
-        .pressed_state(th, active, true)
-}
-
-/// Command button with a leading Lucide SVG icon, text label, and uniform `BAR_BTN_H` height.
 pub fn icon_command_button(
     ed: &Editor,
     cmd: AppCommand,
     icon_name: &'static str,
     label: impl Into<SharedString>,
     key: impl Into<gpui::ElementId>,
-    active: bool,
+    active: Option<bool>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let fg = th.text;
-    // The command surface starts with an empty text child; a flex gap would
-    // also open space before the icon and push the content off centre, so
-    // the icon carries the spacing itself.
-    selectable_command_button(ed, cmd, "", key, active, cx)
-        .aria_label(label.clone())
-        .gap(px(0.0))
-        .child(svg().path(icon(icon_name)).size(px(13.5)).flex_none().mr(px(5.0)).text_color(fg))
-        .child(label)
+) -> Button {
+    selectable_command_button(ed, cmd, label, key, active, cx).icon(icon_name)
 }
 
-/// Flat header-bar button with a leading icon and a text label.
-pub fn flat_icon_command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    icon_name: &'static str,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    active: bool,
-    cx: &mut Context<Editor>,
-) -> Action {
-    let label = label.into();
-    let th = ed.theme;
-    let fg = th.text;
-    flat_command_button(ed, cmd, "", key, active, cx)
-        .aria_label(label.clone())
-        .px(px(9.0))
-        .gap(px(0.0))
-        .text_sm()
-        .child(svg().path(icon(icon_name)).size(px(15.0)).flex_none().mr(px(6.0)).text_color(fg))
-        .child(label)
-}
-
-/// Select dropdown shell with uniform height and trailing Lucide chevron.
+/// The menu button of a generated option list.
 pub fn generated_select_button(
     ed: &Editor,
     id: SelectId,
     arg: Arg,
     key: impl Into<gpui::ElementId>,
     cx: &mut Context<Editor>,
-) -> Action {
-    let th = ed.theme;
+) -> Button {
     let current = ed.current_select_option(id, &arg);
-    let spec = controls::select(id);
-    controls::select_control(
-        ed,
-        id,
-        arg,
-        current,
-        key,
-        th.text.into(),
-        th.control.into(),
-        th.control_pressed.into(),
-        cx,
-    )
-    .role(Role::ComboBox)
-    .aria_label(spec.label)
-    .h(px(PANEL_BTN_H))
-    .py(px(0.0))
-    .px(px(12.0))
-    .gap(px(8.0))
-    .text_sm()
-    .rounded(px(6.0))
-    .border_1()
-    .border_color(th.control)
-    .child(svg().path(icon("chevron-down")).size(px(13.0)).flex_none().text_color(th.text_secondary))
+    controls::select_control(ed, id, arg, current, key, cx)
 }
 
 pub fn numeric_label_zh(id: Num) -> &'static str {
@@ -688,6 +485,16 @@ pub(crate) fn cancel_numeric_scrub(editor: gpui::EntityId, cx: &mut App) {
 /// An authored SpinButton with native Adwaita content and project-unit callbacks.
 pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
     compact: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, compact, true, cx)
+}
+
+/// The value alone, where the head of the column names it.
+pub fn numeric_cell(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, false, false, cx)
+}
+
+fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
+    compact: bool, named: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
     use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let key: SharedString = key.into();
     let spec = controls::numeric(id);
@@ -722,26 +529,22 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
             let text = if compact { format!("{label} {formatted}") } else { formatted };
             let stepper = |direction: f64, symbol: &'static str| {
                 let actions = actions.clone();
-                action(symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
-                    .disabled(disabled)
-                    .w(px(if compact { 24.0 } else { 30.0 })).h_full().flex_none()
-                    .flex().items_center().justify_center().border_l_1().border_color(th.shade)
-                    .text_color(th.text).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                    .child(svg().path(icon(symbol)).size(px(13.0)).text_color(th.text))
+                let step = crate::ui::adw::icon_button(symbol, symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
+                    .flat().disabled(disabled)
+                    // The arrow keys step the number, so Tab passes from one number to the next.
+                    .tab_stop(false)
                     .on_click(move |event, window, cx| {
                         actions.adjust(direction, event.modifiers().shift, window, cx);
                         cx.stop_propagation();
-                    })
+                    });
+                if compact { step.mini() } else { step.compact() }
             };
-            div().h(px(if compact { BAR_BTN_H } else { PANEL_BTN_H })).w_full().flex().items_center()
-                .rounded(px(6.0)).bg(th.control).border_1()
-                .border_color(if display.active || display.focus_visible { th.accent } else { th.control })
-                .overflow_hidden()
-                .child(div().h_full().px(px(if compact { 8.0 } else { 10.0 }))
+            crate::ui::adw::spin("spin", compact, display.active || display.focus_visible).plain(!named)
+                .child(div().h_full().px(px(if !named { 0.0 } else if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
                     .when(compact, |d| d.justify_center()).text_sm()
                     .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
-                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).into_any_element()
+                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()).into_any_element()
         },
         move |ed, event, window, cx| {
             if cx.try_global::<NumericScrubState>().is_none() { cx.set_global(NumericScrubState::default()); }
@@ -772,7 +575,8 @@ pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>
             Arg::Note(note) | Arg::NotePhone(note, _) => ed.index.contains(note),
             _ => true,
         });
-    let pill = div().id(key).h(px(if compact { BAR_BTN_H } else { PANEL_BTN_H }));
+    let pill = div().id(key).min_h(gpui::rems(if compact { 28.0 } else { 34.0 } / 16.0)).flex().items_center();
+    if !named { return pill.w_full().child(scalar); }
     if compact { pill.child(scalar) }
     else { pill.flex().items_center().gap(px(12.0))
         .child(div().flex_1().min_w(px(56.0)).text_sm().text_color(th.text).child(label))
@@ -786,6 +590,12 @@ pub fn show_grid_preset_menu(
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) {
+    let items = grid_preset_items(ed, id);
+    ed.show_menu(anchor, items, window, cx);
+}
+
+/// The note lengths a grid or a new note can take.
+pub(crate) fn grid_preset_items(ed: &Editor, id: Num) -> Vec<MenuItem> {
     let ppq = ed.project().ppq.max(1);
     let current = ed.numeric_value(id, Arg::None).round() as i64;
     let is_snap = id == Num::SnapGridTicks;
@@ -824,7 +634,7 @@ pub fn show_grid_preset_menu(
             );
         }
     }
-    ed.show_menu(anchor, items, window, cx);
+    items
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -849,15 +659,15 @@ impl gpui::RenderOnce for Splitter {
         let th = self.theme;
         let ed = self.editor.read(cx);
         let defaults = LayoutPrefs::default();
+        let (columns, widest) = ed.layout.dock_columns(window.viewport_size().width.as_f32());
         let (id, label, value, default, min, max, vertical, sign) = match kind {
-            SplitterKind::RightDockWidth => ("splitter-right-dock", "右侧面板宽度", ed.layout.right_dock_width, defaults.right_dock_width, 280.0, f64::from(MAX_PANEL_WIDTH), true, -1.0),
+            SplitterKind::RightDockWidth => ("splitter-right-dock", "右侧面板宽度", ed.layout.right_dock_width.min(widest), defaults.right_dock_width, f64::from(MIN_PANEL_WIDTH), f64::from(widest), true, -1.0),
             SplitterKind::ArrangeHeight => ("splitter-arrange", "编曲区高度", ed.layout.arrange_height, defaults.arrange_height, 92.0, 460.0, false, 1.0),
             SplitterKind::LaneHeight => ("splitter-lane", "参数轨高度", ed.layout.lane_height, defaults.lane_height, 112.0, 420.0, false, -1.0),
         };
         let scale = if kind == SplitterKind::RightDockWidth {
-            ed.layout.visible_dock_columns(window.viewport_size().width.as_f32())
+            f64::from(columns.max(1))
         } else { 1.0 };
-        let scale = f64::from(scale.max(1.0));
         let mut spec = Spec::slider(value as f64, min, max, label);
         spec.role = Role::Splitter;
         spec.step = 8.0 / scale; spec.fine_step = 1.0 / scale; spec.default_value = default as f64;
@@ -898,7 +708,7 @@ impl gpui::RenderOnce for Splitter {
                     cx.notify();
                 }
             });
-        div().id(id).flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
+        div().id(id).key_context("WorkspaceSplitter").flex_none().when(vertical, |d| d.w(px(5.0)).h_full())
             .when(!vertical, |d| d.h(px(5.0)).w_full()).bg(th.surface).child(control)
     }
 }
@@ -939,7 +749,7 @@ mod splitter_precision_tests {
                 let window = cx.open_window(size(px(width), px(240.0)), |window, cx| {
                     let editor = cx.new(|cx| {
                         let mut ed = Editor::for_native_test(verdant_domain::Project::new_empty(), window, cx);
-                        if multi_column { ed.layout.set_panel_open(RightDockTab::Synthesis, true); }
+                        if multi_column { ed.layout.set_panel_open(RightDockTab::RenderInserts, true); }
                         ed
                     });
                     let changed = cx.observe(&editor, |_, _, cx| cx.notify());
@@ -1088,35 +898,15 @@ pub fn horizontal_timeline_bar(editor: Entity<Editor>, is_arrange: bool, th: The
         .child(div().flex_1().h_full().key_context("TimelineScrollbar")
             .child(TimelineScrollbar { editor, arrange: is_arrange, theme: th }))
         .child(
-            action(SharedString::from(format!("{id_prefix}-zoom-out")), "水平缩小")
-                .w(px(20.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_l_1()
-                .border_color(th.shade)
-                .text_xs()
-                .text_color(th.text_secondary)
-                .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child("−")
+            crate::ui::adw::icon_button(SharedString::from(format!("{id_prefix}-zoom-out")), "minus", "水平缩小")
+                .size(crate::ui::adw::Size::Strip)
                 .on_click(cx.listener(move |ed, _, window, cx| {
                     crate::ui::gesture_surface::zoom(ed, is_arrange, false, window, cx);
                 })),
         )
         .child(
-            action(SharedString::from(format!("{id_prefix}-zoom-in")), "水平放大")
-                .w(px(20.0))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .border_l_1()
-                .border_color(th.shade)
-                .text_xs()
-                .text_color(th.text_secondary)
-                .hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child("+")
+            crate::ui::adw::icon_button(SharedString::from(format!("{id_prefix}-zoom-in")), "plus", "水平放大")
+                .size(crate::ui::adw::Size::Strip)
                 .on_click(cx.listener(move |ed, _, window, cx| {
                     crate::ui::gesture_surface::zoom(ed, is_arrange, true, window, cx);
                 })),
@@ -1201,16 +991,16 @@ mod pointer_boundary_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, WindowHandle, point, size};
 
-    struct Harness { editor: Entity<Editor>, id: Num, arg: Arg }
+    struct Harness { editor: Entity<Editor>, id: Num, arg: Arg, stop_release: bool }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let pill = self.editor.update(cx, |ed, cx| numeric_pill(ed, self.id, self.arg.clone(), "boundary-pan", true, cx));
             div().size_full().child(div().w(px(220.0)).child(pill))
-                .child(canvas(|_, _, _| {}, |_, _, window, _| {
-                    window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble { cx.stop_propagation(); }
+                .child(canvas(|_, _, _| {}, { let stop = self.stop_release; move |_, _, window, _| {
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                        if stop && phase == DispatchPhase::Bubble { cx.stop_propagation(); }
                     });
-                }).size(px(0.0)))
+                }}).size(px(0.0)))
         }
     }
     fn open(cx: &mut TestAppContext) -> WindowHandle<Harness> {
@@ -1218,6 +1008,7 @@ mod pointer_boundary_tests {
             editor: cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx)),
             id: Num::MasterPan,
             arg: Arg::None,
+            stop_release: true,
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
@@ -1287,6 +1078,24 @@ mod pointer_boundary_tests {
     }
 
     #[gpui::test]
+    fn numeric_steps_take_their_own_press_instead_of_starting_a_drag(cx: &mut TestAppContext) {
+        let window = open(cx);
+        window.update(cx, |host, _, cx| { host.stop_release = false; cx.notify(); }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        for (step, expected) in [("增加", 1.0), ("减少", 0.0)] {
+            window.update(cx, |host, window, cx| {
+                let label = format!("{}{step}", numeric_label_zh(Num::MasterPan));
+                let position = crate::ui::test_press::bounds(window, &label, cx).expect("step button").center();
+                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+            }).unwrap();
+            crate::native_test_support::frames(window, cx);
+            window.update(cx, |host, _, cx| assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), expected)).unwrap();
+        }
+    }
+
+    #[gpui::test]
     fn numeric_tap_activates_the_grid_and_double_click_opens_value_edit(cx: &mut TestAppContext) {
         for double in [false, true] {
             let window = open(cx);
@@ -1339,7 +1148,7 @@ mod pointer_boundary_tests {
                 ed.session.selection = [a.clone()].into();
                 ed
             });
-            Harness { editor, id: Num::NotePitchSemitone, arg: Arg::Note(a) }
+            Harness { editor, id: Num::NotePitchSemitone, arg: Arg::Note(a), stop_release: true }
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
@@ -1478,17 +1287,21 @@ mod width_class_tests {
         assert_eq!(WidthClass::of(1180.0), WidthClass::Medium);
         assert_eq!(WidthClass::of(1920.0), WidthClass::Wide);
         assert!(!WidthClass::Compact.docks_panels() && WidthClass::Medium.docks_panels());
-        assert!(bar_button_size(true) > bar_button_size(false));
     }
 
     #[test]
     fn layouts_saved_with_the_retired_note_tab_still_load() {
-        let layout: LayoutPrefs = serde_json::from_value(serde_json::json!({"right_dock_tab": "note_phoneme", "inspector_width": 300.0})).unwrap();
+        let layout: LayoutPrefs = serde_json::from_value(serde_json::json!({
+            "right_dock_tab": "note_phoneme", "inspector_width": 300.0,
+            "right_panel_order": ["voice_timbre", "synthesis", "dictionary", "render_inserts", "history_system"],
+        })).unwrap();
+        use RightDockTab::{Dictionary, HistorySystem, RenderInserts, VoiceTimbre};
+        assert_eq!(layout.right_panel_order, [VoiceTimbre, RenderInserts, Dictionary, HistorySystem], "the synthesis tab is part of the render tab");
         assert_eq!(layout.right_dock_tab, RightDockTab::VoiceTimbre);
         assert_eq!(layout.inspector_width, 300.0);
         // Layouts from before stackable panels open the default set.
-        assert!(layout.panel_open(RightDockTab::VoiceTimbre) && !layout.panel_open(RightDockTab::Synthesis));
-        assert_eq!(layout.right_dock_total_width(), PANEL_RAIL_WIDTH + layout.right_dock_width);
+        assert!(layout.panel_open(RightDockTab::VoiceTimbre) && !layout.panel_open(RightDockTab::RenderInserts));
+        assert_eq!(layout.dock_columns(1100.0).0, 1);
     }
 
     #[test]

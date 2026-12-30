@@ -1,20 +1,18 @@
 //! Declarative keyboard shortcut table & discoverable platform-aware cheat sheet.
 //! All application shortcuts directly emit [`crate::commands::AppCommand`].
 
-use std::cell::RefCell;
-
 use gpui::{
-    Action, App, AppContext, Bounds, Context, FontWeight, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Render, Role, Window, WindowBounds, WindowHandle, WindowOptions,
-    div, prelude::*, px, size,
+    Action, App, AppContext, Context, IntoElement, KeyBinding,
+    KeyBindingContextPredicate, Render, Role, SharedString, WeakEntity, Window,
+    div, prelude::*, px, svg,
 };
 use verdant_domain::editing::Interpolation;
 use verdant_exchange::Format;
 
 use crate::commands::AppCommand;
 use crate::editor::integrations::IntegrationAction;
-use crate::editor::{Bottom, Tool};
-use crate::theme::Theme;
+use crate::editor::{Bottom, Editor, Tool};
+use crate::windows::InnerOptions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scope {
@@ -34,13 +32,14 @@ impl Scope {
     fn predicate(self) -> &'static str {
         match self {
             Self::App => "Verdant",
-            Self::Document => "Verdant && !LyricEditor && !TextPrompt",
-            Self::Workspace => "(Arrange || PianoRoll || Mixer || NoteTable) && !LyricEditor && !TextPrompt",
+            Self::Document => "Verdant && !LyricEditor && !TextPrompt && !InnerWindow",
+            // `EditorLane` is a canvas of the editor beside the roll: its ruler, phonemes or a parameter.
+            Self::Workspace => "(Arrange || PianoRoll || EditorLane || WorkspaceSplitter || Mixer || NoteTable) && !LyricEditor && !TextPrompt",
             Self::Arrange => "Arrange && !LyricEditor && !TextPrompt",
             Self::Roll => "PianoRoll && !LyricEditor && !TextPrompt",
             Self::Notes => "(PianoRoll || NoteTable) && !LyricEditor && !TextPrompt",
-            Self::Timeline => "(Arrange || PianoRoll || Mixer) && !LyricEditor && !TextPrompt",
-            Self::Escape => "(Arrange || PianoRoll || Mixer || NoteTable || TimelineScrollbar) && !NoteTablePoint && !LyricEditor && !TextPrompt",
+            Self::Timeline => "(Arrange || PianoRoll || EditorLane || Mixer) && !LyricEditor && !TextPrompt",
+            Self::Escape => "(Arrange || PianoRoll || EditorLane || Mixer || NoteTable || TimelineScrollbar || WorkspaceSplitter) && !NoteTablePoint && !LyricEditor && !TextPrompt",
             Self::Text => "LyricEditor || TextPrompt",
             Self::Lyric => "LyricEditor",
         }
@@ -395,82 +394,69 @@ fn display_keys(keys: &str, mac: bool) -> String {
     output
 }
 
-thread_local! {
-    static OPEN: RefCell<Option<WindowHandle<Shortcuts>>> = const { RefCell::new(None) };
-}
-
 pub struct Shortcuts {
-    font: gpui::SharedString,
     rows: Vec<ShortcutRow>,
 }
 
-pub fn open(cx: &mut App) {
-    if let Some(h) = OPEN.with(|o| *o.borrow()) {
-        if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
-            return;
-        }
-    }
-    let font: gpui::SharedString = crate::theme::system_ui_font(&cx.text_system().all_font_names()).into();
-    let bounds = Bounds::centered(None, size(px(760.0), px(700.0)), cx);
-    if let Ok(h) = cx.open_window(
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("verdant".into()),
-            ..Default::default()
-        },
-        |window, cx| {
-            window.set_window_title("键盘快捷键 — Verdant");
-            cx.new(|_| Shortcuts {
-                font,
-                rows: cheat_sheet(cfg!(target_os = "macos")),
-            })
-        },
-    ) {
-        OPEN.with(|o| *o.borrow_mut() = Some(h));
-    }
+pub fn open(editor: WeakEntity<Editor>, cx: &mut App) {
+    crate::windows::embed(editor, InnerOptions::new("shortcuts", "键盘快捷键", 760.0, 700.0), cx, |_, _, cx| {
+        cx.new(|_| Shortcuts { rows: cheat_sheet(cfg!(target_os = "macos")) })
+    });
 }
 
 impl Render for Shortcuts {
-    fn render(&mut self, window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        let th = Theme::for_appearance(window.appearance());
+    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+        let th = crate::ui::adw::theme();
         crate::ui::scroll::viewport("shortcuts", "键盘快捷键", crate::ui::scroll::ScrollAxis::Vertical)
             .size_full()
-            .bg(th.surface)
             .text_color(th.text)
-            .font_family(self.font.clone())
-            .p(px(20.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("键盘快捷键"))
+            .pb(px(20.0))
             .child(
-                div()
-                    .text_sm()
-                    .text_color(th.text_secondary)
-                    .child("箭头 → 表示依次按键；先松开前一组，再按下一键。单字母仅在工作区生效；输入法组词时由文本框接管。"),
+                div().mx(px(12.0)).mt(px(4.0)).text_sm().text_color(th.text_secondary)
+                    .child("箭头表示依次按键：先松开前一组，再按下一键。单字母只在工作区生效；输入法组词时由文本框接管。"),
             )
-            .children(self.rows.iter().enumerate().map(|(index, row)| {
-                let heading = (index == 0 || self.rows[index - 1].shortcut.group != row.shortcut.group)
-                    .then(|| div().mt(px(14.0)).mb(px(6.0)).font_weight(FontWeight::SEMIBOLD).child(row.shortcut.group));
-                div().flex().flex_col().children(heading).child(
-                    div()
-                        .id(("shortcut", index))
-                        .role(Role::ListItem)
-                        .flex()
-                        .gap(px(16.0))
-                        .text_sm()
-                        .child(div().w(px(250.0)).flex_none().text_color(th.text_secondary).child(row.keys.clone()))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(row.shortcut.label)
-                                .child(div().text_xs().text_color(th.text_secondary).child(row.shortcut.scope.label())),
-                        ),
-                )
+            .children(self.rows.chunk_by(|a, b| a.shortcut.group == b.shortcut.group).map(|group| {
+                group.iter().fold(crate::view::section(group[0].shortcut.group, th), |section, row| {
+                    section.child(
+                        div()
+                            .id(SharedString::from(format!("{}-{}", row.keys, row.shortcut.label)))
+                            .role(Role::ListItem)
+                            .flex()
+                            .items_center()
+                            .gap(px(12.0))
+                            .text_sm()
+                            .child(div().flex_none().child(row.shortcut.label))
+                            .child(div().flex_1().min_w_0().truncate().text_xs().text_color(th.text_secondary).child(row.shortcut.scope.label()))
+                            .child(key_caps(&row.keys, th)),
+                    )
+                })
             }))
     }
+}
+
+/// Each key as a cap. An arrow stands between chords that follow one another.
+fn key_caps(keys: &str, th: crate::theme::Theme) -> gpui::Div {
+    let mut caps = div().flex_none().flex().items_center().gap(px(4.0));
+    for (index, chord) in keys.split(" → ").enumerate() {
+        if index > 0 {
+            caps = caps.child(svg().path(crate::assets::icon("chevron-right")).size(px(12.0)).text_color(th.text_tertiary));
+        }
+        // A chord of the plus key itself ends in two of them.
+        let (held, last) = match chord.strip_suffix('+') {
+            Some(rest) => (rest.trim_end_matches('+'), "+"),
+            None => chord.rsplit_once('+').unwrap_or(("", chord)),
+        };
+        for key in held.split('+').filter(|key| !key.is_empty()).chain([last]) {
+            let name = if key.chars().count() == 1 { key.to_uppercase() } else { key.to_string() };
+            caps = caps.child(
+                div().min_w(px(24.0)).h(px(24.0)).px(px(7.0)).flex().items_center().justify_center()
+                    .rounded(px(6.0)).bg(th.control).text_xs().child(name),
+            );
+        }
+    }
+    caps
 }
 
 #[cfg(test)]

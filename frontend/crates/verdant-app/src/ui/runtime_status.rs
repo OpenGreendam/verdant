@@ -12,10 +12,10 @@ use std::{
 
 use gpui::{
     AnyElement, AppContext as _, Context, Entity, EntityId, Global, IntoElement, StyleRefinement,
-    Styled as _, Subscription, px,
+    Styled as _, Subscription, div, prelude::*, px,
 };
 #[cfg(test)]
-use gpui::{App, Bounds, Pixels, Window, div, prelude::*};
+use gpui::{App, Bounds, Pixels, Window};
 use verdant_runtime_status::{
     VerdantRuntimeStatus, VerdantRuntimeStatusProps, VerdantRuntimeStatusSignal,
 };
@@ -209,9 +209,9 @@ pub(crate) fn chip(
     cx: &mut Context<Editor>,
 ) -> AnyElement {
     let entity = ensure_host(label, tone, th, cx);
-    let inner = entity
-        .clone()
-        .cached(StyleRefinement::default().flex_none().h(px(24.0)));
+    // Not a cached view: GPUI lays a cached view out from the given style alone,
+    // so its width would be zero and the neighbours would be drawn over it.
+    let inner = div().flex_none().h(px(24.0)).flex().items_center().child(entity.clone());
 
     #[cfg(test)]
     {
@@ -285,6 +285,7 @@ mod tests {
                     test_runtime_status_props(window, cx).expect("rendered runtime status props");
                 assert!(!label.is_empty());
                 assert_ne!(tone, "neutral");
+                assert!(bounds.size.width > px(40.0), "the chip takes the width of its label");
                 (bounds, label, tone)
             })
             .unwrap();

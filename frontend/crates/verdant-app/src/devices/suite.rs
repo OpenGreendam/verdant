@@ -6,7 +6,6 @@
 use super::*;
 use crate::commands::{AppCommand, ParamWrite, SuiteCommand};
 use crate::ui::UiAuthority;
-use crate::ui::controls::Action;
 
 pub(super) fn values(specs: &[dsp::Spec], params: &[ParamDesc]) -> Vec<f64> {
     specs
@@ -90,13 +89,12 @@ fn copy_comparison(ed: &mut Editor, target: &Target, cx: &mut Context<Editor>) {
 fn command_allowed(
     ed: &Editor,
     target: &Target,
-    scope: DeviceScope,
     project: &str,
     generation: u64,
 ) -> bool {
     ed.project().project_id == project
         && ed.document_generation == generation
-        && scope.allows(&target.track, ed)
+        && ed.shows_device_owner(&target.track)
         && device_input_available(ed)
         && target.basis(ed).is_some()
 }
@@ -105,7 +103,6 @@ fn execute_suite_action(
     ed: &mut Editor,
     target: &Target,
     action: &SuiteCommand,
-    scope: DeviceScope,
     project: &str,
     generation: u64,
     window: &mut Window,
@@ -135,7 +132,7 @@ fn execute_suite_action(
                 // a changed document/selection retires this task.
                 let allowed = cx.windows().contains(&source_window) && {
                     let ed = editor.read(cx);
-                    command_allowed(ed, &target, scope, &project, generation)
+                    command_allowed(ed, &target, &project, generation)
                         && may_begin_device_input(ed)
                 };
                 if allowed {
@@ -206,13 +203,12 @@ pub(crate) fn run_command(
         slot,
         key,
     };
-    let scope = DeviceScope::for_window(window);
     let project = ed.project().project_id.clone();
     let generation = ed.document_generation;
-    if !command_allowed(ed, &target, scope, &project, generation) || !may_begin_device_input(ed) {
+    if !command_allowed(ed, &target, &project, generation) || !may_begin_device_input(ed) {
         return;
     }
-    execute_suite_action(ed, &target, &action, scope, &project, generation, window, cx);
+    execute_suite_action(ed, &target, &action, &project, generation, window, cx);
 }
 
 pub(super) fn command(
@@ -227,8 +223,7 @@ pub(super) fn command(
     let active_target = target.clone();
     let active_project = project.clone();
     let activate = semantic_command(editor.clone(), editor.clone(), move |ed, _, window, cx| {
-        let scope = DeviceScope::for_window(window);
-        if !command_allowed(ed, &active_target, scope, &active_project, generation)
+        if !command_allowed(ed, &active_target, &active_project, generation)
             || !may_begin_device_input(ed)
         {
             return;
@@ -237,7 +232,6 @@ pub(super) fn command(
             ed,
             &active_target,
             &action,
-            scope,
             &active_project,
             generation,
             window,
@@ -249,7 +243,6 @@ pub(super) fn command(
             command_allowed(
                 editor.read(cx),
                 &target,
-                DeviceScope::for_window(window),
                 &project,
                 generation,
             )
@@ -258,10 +251,6 @@ pub(super) fn command(
             activate(event, window, cx);
         }
     })
-}
-
-pub(super) fn command_button(button: Action, command: SemanticCommand) -> Action {
-    semantic_click(button, command)
 }
 
 pub(super) fn action_authority(ed: &Editor, target: &Target) -> UiAuthority {
@@ -295,13 +284,11 @@ pub(super) fn toolbar(
         let label = if index == 0 { "A" } else { "B" };
         let selected = comparison.active == index;
         compare.push(
-            command_button(
-                presentation::segment(format!("compare-{slot}-{index}"), label, selected, th)
+            semantic_click(
+                crate::ui::adw::segment(format!("compare-{slot}-{index}"), label, selected)
                     .authority(action_authority(ed, &target))
                     .disabled(busy)
-                    .aria_label(format!("切换到参数组 {label}"))
-                    .tab_index(0)
-                    .when(busy, |button| button.opacity(0.5)),
+                    .aria_label(format!("切换到参数组 {label}")),
                 command(ed, target.clone(), SuiteCommand::Compare(index), cx),
             )
             .into_any_element(),
@@ -316,12 +303,11 @@ pub(super) fn toolbar(
         .flex()
         .items_center()
         .gap(gpui::rems(2.0 / 16.0))
-        .child(presentation::linked(compare, th))
-        .child(command_button(
-            presentation::icon_button(format!("compare-copy-{slot}"), "copy", copy_label, false, th)
+        .child(crate::ui::adw::linked().children(compare))
+        .child(semantic_click(
+            crate::ui::adw::icon_button(format!("compare-copy-{slot}"), "copy", copy_label).compact()
                 .authority(action_authority(ed, &target))
-                .disabled(busy)
-                .when(busy, |button| button.opacity(0.5)),
+                .disabled(busy),
             command(ed, target.clone(), SuiteCommand::CopyComparison, cx),
         ));
 
@@ -379,40 +365,21 @@ pub(super) fn toolbar(
         .border_b_1()
         .border_color(th.shade)
         .child(preset)
-        .child(command_button(
-            presentation::icon_button(
-                format!("device-library-{slot}"),
-                "preset-library",
-                "预设库",
-                false,
-                th,
-            )
+        .child(semantic_click(
+            crate::ui::adw::icon_button(format!("device-library-{slot}"), "preset-library", "预设库").compact()
             .authority(action_authority(ed, &target)),
             command(ed, target.clone(), SuiteCommand::Library(library_effect), cx),
         ))
         .when(param(params, "mix").is_some(), |row| {
-            row.child(command_button(
-                presentation::icon_button(
-                    format!("wet-lock-{slot}"),
-                    if wet_lock { "lock" } else { "lock-open" },
-                    "锁定干湿比（换预设时保留）",
-                    wet_lock,
-                    th,
-                )
+            row.child(semantic_click(
+                crate::ui::adw::icon_button(format!("wet-lock-{slot}"), if wet_lock { "lock" } else { "lock-open" }, "锁定干湿比（换预设时保留）").compact().selected(wet_lock)
                 .authority(action_authority(ed, &target))
-                .role(Role::Switch)
-                .aria_selected(wet_lock),
+                .role(Role::Switch),
                 command(ed, target.clone(), SuiteCommand::ToggleWetLock, cx),
             ))
         })
-        .child(command_button(
-            presentation::icon_button(
-                format!("device-reset-{slot}"),
-                "reset",
-                "全部恢复默认",
-                false,
-                th,
-            )
+        .child(semantic_click(
+            crate::ui::adw::icon_button(format!("device-reset-{slot}"), "reset", "全部恢复默认").compact()
             .authority(action_authority(ed, &target)),
             command(ed, target.clone(), SuiteCommand::Reset, cx),
         ))
@@ -1156,15 +1123,8 @@ fn band_tabs(
     );
     let segments = (0..count).map(|index| {
         let navigate = navigate.clone();
-        command_button(
-            presentation::dot_segment(
-                format!("band-tab-{slot}-{index}"),
-                format!("{prefix} {}", index + 1),
-                format!("{}", index + 1),
-                band_color(index),
-                index == selected,
-                th,
-            )
+        semantic_click(
+            crate::ui::adw::segment(format!("band-tab-{slot}-{index}"), format!("{}", index + 1), index == selected).aria_label(format!("{prefix} {}", index + 1)).leading(crate::ui::adw::dot(band_color(index)))
             .authority(action_authority(ed, &target()))
             .role(Role::Tab),
             command(ed, target(), SuiteCommand::SelectBand(index), cx),
@@ -1181,7 +1141,7 @@ fn band_tabs(
         .items_center()
         .gap(gpui::rems(8.0 / 16.0))
         .child(div().text_sm().text_color(th.text_secondary).child(prefix.to_owned()))
-        .child(presentation::linked(segments, th))
+        .child(crate::ui::adw::linked().children(segments))
         .into_any_element()
 }
 
@@ -1334,8 +1294,8 @@ pub(super) fn eq_dynamic(
         .flex_wrap()
         .items_center()
         .gap(gpui::rems(8.0 / 16.))
-        .child(command_button(
-            crate::ui_controls::selectable_button(format!("eq-solo-{slot}"), "独听频段", solo, th)
+        .child(semantic_click(
+            crate::ui::adw::button(format!("eq-solo-{slot}"), "独听频段").selected(solo)
                 .authority(action_authority(ed, &target).with_scope(format!("solo:{selected}"))),
             command(ed, target, SuiteCommand::ToggleSolo(selected), cx),
         ));
@@ -2030,16 +1990,11 @@ pub(super) fn delay(
         let navigate: Vec<_> = (0..=dsp::DELAY_TAPS)
             .map(|index| command(ed, target(), SuiteCommand::SelectBand(index), cx))
             .collect();
-        command_button(
-            crate::ui_controls::selectable_button(
-                format!("delay-tap-{slot}-{tap}"),
-                if tap == 0 { "主".to_string() } else { tap.to_string() },
-                selected == tap,
-                th,
-            )
+        semantic_click(
+            crate::ui::adw::button(format!("delay-tap-{slot}-{tap}"), if tap == 0 { "主".to_string() } else { tap.to_string() }).selected(selected == tap)
             .authority(action_authority(ed, &target()))
             .role(Role::Tab)
-            .tab_index(0)
+            
             .aria_label(if tap == 0 {
                 "主抽头".to_string()
             } else {

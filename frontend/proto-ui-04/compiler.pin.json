@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "65ecc10bdbe1496c9a4d3bb89b3640b07908371c"
+    "revision": "c2bcf40de30fd78c795f55eca81d1c6ed0d1617e"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -10,15 +10,25 @@
   },
   "target": "gpui",
   "units": {
+    "adw-button": {
+      "source": "proto-ui-04/src/adw-button.proto.ts",
+      "name": "AdwButton",
+      "generated": "proto-ui-04/generated/adw-button/Component.rs"
+    },
+    "adw-surface": {
+      "source": "proto-ui-04/src/adw-surface.proto.ts",
+      "name": "AdwSurface",
+      "generated": "proto-ui-04/generated/adw-surface/Component.rs"
+    },
+    "adw-toggle": {
+      "source": "proto-ui-04/src/adw-toggle.proto.ts",
+      "name": "AdwToggle",
+      "generated": "proto-ui-04/generated/adw-toggle/Component.rs"
+    },
     "runtime-status": {
       "source": "proto-ui-04/src/runtime-status.proto.ts",
       "name": "VerdantRuntimeStatus",
       "generated": "proto-ui-04/generated/runtime-status/Component.rs"
-    },
-    "action-control": {
-      "source": "proto-ui-04/src/action-control.proto.ts",
-      "name": "VerdantActionControl",
-      "generated": "proto-ui-04/generated/action-control/Component.rs"
     },
     "collection-control": {
       "source": "proto-ui-04/src/collection-control.proto.ts",

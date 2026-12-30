@@ -128,6 +128,8 @@ pub struct Theme {
     pub selection: Rgba,
     pub success: Rgba,
     pub error: Rgba,
+    /// Fill of a button that removes something; carries `accent_text`.
+    pub destructive: Rgba,
     pub warning: Rgba,
     /// Piano-roll field.
     pub roll_white: Rgba,
@@ -227,6 +229,7 @@ impl Theme {
             selection: rgba(0x3584e440),
             success,
             error: rgb(0xff7b63),
+            destructive: rgb(0xc01c28),
             warning,
             roll_white: rgb(0x1d1d20),
             roll_black: rgb(0x19191c),
@@ -271,6 +274,7 @@ impl Theme {
             selection: rgba(0x3584e433),
             success,
             error: rgb(0xc01c28),
+            destructive: rgb(0xc01c28),
             warning,
             roll_white: rgb(0xffffff),
             roll_black: rgb(0xf4f4f6),
@@ -298,6 +302,12 @@ impl Theme {
             _ => (0xaaaab2, 0xa3a3ac),
         };
         rgb(if self.dark { d } else { l })
+    }
+
+    /// Text on a note: dark or white, whichever stands out more. A note that
+    /// has no sound yet is darker than its track colour in the dark theme.
+    pub fn on_note(&self, body: Rgba) -> Rgba {
+        if luminance(body) > 0.18 { self.on_track() } else { white() }
     }
 
     /// Text that sits on a track-coloured fill.
@@ -346,23 +356,18 @@ pub fn appearance_controls(editor: &crate::editor::Editor, cx: &mut gpui::Contex
     div().id("appearance-preference").flex().items_center().gap(px(4.0))
         .text_xs().text_color(theme.text)
         .child(div().mr(px(4.0)).text_color(theme.text_secondary).child("外观"))
-        .children([
+        .child(crate::ui::adw::linked().children([
             ("appearance-system", "随系统", AppearancePreference::System),
             ("appearance-light", "浅色", AppearancePreference::Light),
             ("appearance-dark", "深色", AppearancePreference::Dark),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::ui::controls::action(id, format!("外观：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::adw::segment(id, label, active).aria_label(format!("外观：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[AppearancePreference::System,AppearancePreference::Light,AppearancePreference::Dark].get(index) {
                     entity.update(cx,|ed,cx|ed.set_appearance_preference(*preference,window,cx));
                 }})
-                .aria_selected(active).cursor_pointer().h(px(crate::ui_controls::BAR_BTN_H)).px(px(8.0)).flex().items_center().justify_center().rounded(px(5.0))
-                .bg(if active { theme.accent } else { theme.control })
-                .text_color(if active { theme.accent_text } else { theme.text })
-                .border_1().border_color(if active { theme.accent } else { theme.control })
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_appearance_preference(preference, window, cx)))
-                .child(label)
-        }))
+        })))
 }
 
 /// Voluntary Pride selection lives only in the existing appearance dock.
@@ -370,28 +375,28 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
     use gpui::{div, prelude::*, px};
     let theme = editor.theme;
     let selected = PridePreference::from_prefs(&editor.prefs);
-    div().flex().flex_col().gap(px(4.0)).text_xs().text_color(theme.text)
-        .child(div().text_color(theme.text_secondary).child("Pride 彩虹主题"))
-        .child(div().flex().items_center().gap(px(4.0)).children([
+    div().flex().items_center().gap(px(12.0))
+        .child(div().flex_1().min_w_0().flex().flex_col()
+            .child(div().text_sm().text_color(theme.text).child("彩虹主题"))
+            .child(div().text_xs().text_color(theme.text_secondary).child("自动：5·17、6·28、10·11")))
+        .child(div().flex_none().flex().child(crate::ui::adw::linked().children([
             ("pride-auto", "自动", PridePreference::Auto),
             ("pride-on", "开", PridePreference::On),
             ("pride-off", "关", PridePreference::Off),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::ui::controls::action(id, format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::adw::segment(id, label, active).aria_label(format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[PridePreference::Auto,PridePreference::On,PridePreference::Off].get(index) {
                     entity.update(cx,|ed,cx|ed.set_pride_preference(*preference,window,cx));
                 }})
-                .aria_selected(active).cursor_pointer().h(px(crate::ui_controls::BAR_BTN_H)).px(px(8.0))
-                .flex().items_center().justify_center().rounded(px(5.0))
-                .bg(if active { theme.accent } else { theme.control })
-                .text_color(if active { theme.accent_text } else { theme.text })
-                .border_1().border_color(if active { theme.accent } else { theme.control })
-                .hover(move |s| s.bg(if active { theme.accent } else { theme.control_pressed }))
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_pride_preference(preference, window, cx)))
-                .child(label)
-        })))
-        .child(div().text_color(theme.text_secondary).child("自动：5 月 17 日、6 月 28 日、10 月 11 日"))
+        }))))
+}
+
+/// Relative luminance (WCAG 2).
+fn luminance(c: Rgba) -> f32 {
+    let linear = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * linear(c.r) + 0.7152 * linear(c.g) + 0.0722 * linear(c.b)
 }
 
 pub fn with_alpha(c: Rgba, a: f32) -> Rgba {
@@ -430,6 +435,12 @@ pub const EMBEDDED_UI: &str = "Inter";
 pub const EMBEDDED_CJK: &str = "Noto Sans CJK SC";
 
 /// Plug-in editors use the same face as the rest of the UI.
+/// The interface face for a window that has no editor to ask. The list of installed fonts is read once.
+pub fn window_font(cx: &gpui::App) -> gpui::Font {
+    thread_local! { static FAMILY: std::cell::OnceCell<gpui::SharedString> = const { std::cell::OnceCell::new() }; }
+    ui_font(FAMILY.with(|family| family.get_or_init(|| system_ui_font(&cx.text_system().all_font_names()).into()).clone()))
+}
+
 pub fn plugin_ui_font(family: impl Into<gpui::SharedString>) -> gpui::Font { ui_font(family) }
 
 /// The platform UI face, chosen for a reason rather than by default:

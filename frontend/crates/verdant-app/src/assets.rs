@@ -1,5 +1,5 @@
 //! Embedded assets: the Lucide icons Verdant uses (ISC, see
-//! `assets/icons/LICENSE-lucide.txt`). Compiled in so the binary has no
+//! `assets/icons/LICENSE-lucide.txt`) and the `fx-` icons drawn for its effects. Compiled in so the binary has no
 //! runtime asset lookup.
 
 use std::borrow::Cow;
@@ -13,10 +13,14 @@ macro_rules! icons {
 }
 
 icons!(
+    "fx-eq", "fx-compressor", "fx-gate", "fx-deesser", "fx-limiter", "fx-multiband", "fx-saturation", "fx-filter", "fx-dual", "fx-micro", "fx-reverb", "fx-delay",
     "play",
     "pause",
     "square",
     "minus",
+    "settings",
+    "star",
+    "star-filled",
     "menu",
     "git-merge",
     "instrument",
@@ -45,16 +49,13 @@ icons!(
     "eraser",
     "keyboard",
     "audio-waveform",
-    "chevron-down",
+    "check", "chevron-down", "gauge", "metronome",
     "chevron-right",
     "mic-vocal",
     "music-2",
-    "sparkles",
     "languages",
     "cpu",
-    "history",
     "circle-dot",
-    "bell",
     "maximize-2",
     "layers",
     "activity",

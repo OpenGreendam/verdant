@@ -16,7 +16,7 @@ TEXT_CANCELED = "不应保存"
 # The isolated display prepares these symbols before Weston or Verdant starts.
 # XTest continues to deliver keyboard events; no editor/AT text write is used.
 UNICODE_KEY_INPUTS = (TEXT_INITIAL, TEXT_ASSISTIVE, TEXT_ACCEPTED, TEXT_CANCELED)
-LIBRARY_TITLE = "插件预设库 — Verdant"
+LIBRARY_TITLE = "预设库"
 # The compiled Collection owns this authored label and native ListBox role.
 COLLECTION_NAME = "匹配的预设"
 COLLECTION_ROLE = "list box"
@@ -145,8 +145,7 @@ class ControlCases:
         self.record("text-canceled", control={"expectedRevisionDelta": 0})
 
     def library_options(self):
-        from probe import nodes_in_window
-        return [node for node in nodes_in_window(self.snapshot(), self.active_frame_reference)
+        return [node for node in self.scoped(self.snapshot())
                 if node["role"] == "list item"]
 
     def collection_observation(self):
@@ -167,16 +166,8 @@ class ControlCases:
     def collection_scroll_cancel(self):
         before = self.persisted()
         self.click(self.node("预设库", "push button"))
-        def frames():
-            return [node for node in self.snapshot()["nodes"]
-                    if node["role"] in ("frame", "window") and node["name"] == LIBRARY_TITLE]
-        library = self.wait(frames, bool, "the production preset library window")
-        if len(library) != 1 or tuple(library[0]["reference"]) == self.main_frame_reference:
-            raise RuntimeError("Preset library did not identify one distinct native window")
-        self.active_frame_reference = tuple(library[0]["reference"])
-        self.active_window_name = "preset-library"
-        self.wait(self.snapshot, lambda _: self.frame is not None, "the preset library frame")
-        self.align(LIBRARY_TITLE)
+        self.enter_panel(lambda dialog, _: dialog["name"] == LIBRARY_TITLE,
+                         "the production preset library", "preset-library")
         observation = self.wait(self.collection_observation, lambda item: len(item["options"]) >= 2,
                                 "the real factory collection with multiple selectable rows")
         options = observation["options"]
@@ -219,9 +210,8 @@ class ControlCases:
         if "focused" not in focused["states"]:
             raise RuntimeError("Collection navigation stole the search textbox's focus")
         self.record("collection-search-navigation", control={**observation, "focused": focused, "text": self.text(search, "")})
-        reference = self.active_frame_reference
         self.key("Escape")
-        self.wait(self.snapshot, lambda tree: all(tuple(node["reference"]) != reference for node in tree["nodes"]),
+        self.wait(self.snapshot, self.panel_gone,
                   "Escape closes the production collection window")
         self.return_to_main()
         self.save_controls(before["trackName"], before["panPermille"], before["revision"], before)
@@ -310,13 +300,16 @@ def validate_control_trace(observations, final):
         if not condition:
             raise RuntimeError(message)
 
+    def scope(detail):
+        """The recorded window's own nodes, or those of the embedded window in use there."""
+        from probe import nodes_in_panel, nodes_in_window
+        return nodes_in_panel(nodes_in_window(detail["tree"], detail["windowReference"]), detail.get("panelReference"))
+
     def tree_node(label, reference, role, name=None):
         detail = steps[label][0]
         require(isinstance(reference, list) and len(reference) == 2,
                 f"{label}: missing platform node reference")
-        matches = [node for node in detail.get("tree", {}).get("nodes", [])
-                   if node.get("reference") == reference
-                   and node.get("windowReference") == detail.get("windowReference")]
+        matches = [node for node in scope(detail) if node.get("reference") == reference]
         require(len(matches) == 1, f"{label}: reference is absent or ambiguous in the actual window tree")
         node = matches[0]
         require(node.get("role") == role and (name is None or node.get("name") == name),
@@ -355,11 +348,14 @@ def validate_control_trace(observations, final):
             require("focused" in focus.get("states", []) and "focused" in node.get("states", []),
                     f"{label}: focus summary differs from the actual tree")
         if "viewport" in control:
+            panel = detail.get("panelReference")
+            require(any(node.get("reference") == panel and node.get("role") == "dialog"
+                        and node.get("name") == LIBRARY_TITLE for node in detail["tree"]["nodes"]),
+                    f"{label}: actual tree lacks the preset library itself")
             node = tree_node(label, control.get("viewportReference"), COLLECTION_ROLE, COLLECTION_NAME)
             require(node.get("windowExtents") == control["viewport"],
                     f"{label}: viewport bounds differ from the actual tree")
-            actual = [node for node in detail["tree"]["nodes"]
-                      if node.get("windowReference") == frame and node.get("role") == "list item"]
+            actual = [node for node in scope(detail) if node.get("role") == "list item"]
             references = [item.get("reference") for item in control["options"]]
             require(all(isinstance(reference, list) and len(reference) == 2 for reference in references),
                     f"{label}: invalid option reference")
@@ -372,8 +368,7 @@ def validate_control_trace(observations, final):
                         and ("selected" in node.get("states", [])) is item.get("selected"),
                         f"{label}: option state/bounds differ from the actual tree")
         if label == "collection-search-empty":
-            require(not any(node.get("windowReference") == frame and node.get("role") == "list item"
-                            for node in detail["tree"]["nodes"]),
+            require(not any(node.get("role") == "list item" for node in scope(detail)),
                     f"{label}: actual tree still exposes unmatched options")
         if "pan" in control:
             pan = control["pan"]

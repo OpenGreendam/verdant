@@ -2,13 +2,13 @@
 //! (`docs/PROTO-UI-04-MIGRATION-SEAM.md`).
 //!
 //! Every control family exposes plain Rust `Props`, `Projection`, and `Event`
-//! structs with `UiAuthority` stale-callback validation and `AppearanceHook`
-//! styling — zero `serde_json::Value` prop bags or dynamic interpreters.
+//! structs with `UiAuthority` stale-callback validation. Looks come from the
+//! compiled Adwaita family in `adw`.
 
 #![allow(dead_code)]
 
+pub(crate) mod adw;
 pub(crate) mod collection;
-pub(crate) mod controls;
 pub(crate) mod drag;
 pub(crate) mod gesture_surface;
 pub(crate) mod graph_point;
@@ -18,6 +18,8 @@ pub(crate) mod performance_key;
 pub(crate) mod runtime_status;
 pub(crate) mod scalar;
 pub(crate) mod scroll;
+#[cfg(test)]
+pub(crate) mod test_press;
 pub(crate) mod text_field;
 
 use std::{
@@ -26,9 +28,9 @@ use std::{
 };
 
 use gpui::{
-    App, Bounds, ClickEvent, DispatchPhase, Entity, FocusHandle, Hitbox,
+    App, Bounds, DispatchPhase, Hitbox,
     Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Point, SharedString, StyleRefinement, TouchDragEvent, TouchId, TouchPhase, Window,
+    Pixels, Point, SharedString, TouchDragEvent, TouchId, TouchPhase, Window,
 };
 
 use crate::editor::Editor;
@@ -102,8 +104,6 @@ pub(crate) struct Activation {
     pub selected: bool,
     pub position: Option<Point<Pixels>>,
     pub modifiers: Modifiers,
-    pub native: Option<ClickEvent>,
-    pub native_context: Option<MouseDownEvent>,
 }
 
 impl Activation {
@@ -116,35 +116,16 @@ impl Activation {
     }
 
     pub(crate) fn is_mouse(&self) -> bool {
-        self.native_context.is_some() || matches!(self.native, Some(ClickEvent::Mouse(_)))
+        self.origin == ActivationOrigin::Pointer
     }
 
     pub(crate) fn is_assistive(&self) -> bool {
         self.origin == ActivationOrigin::Assistive
     }
 
-    pub(crate) fn native_event(&self) -> Option<&ClickEvent> {
-        self.native.as_ref()
-    }
-
     pub(crate) fn position(&self) -> Point<Pixels> {
         self.position.unwrap_or_default()
     }
-}
-
-/// Appearance refinement hook matching Proto-UI 0.4's `with_appearance` / `set_appearance`.
-pub(crate) type AppearanceHook<Proj> = Rc<dyn Fn(&Proj, &mut StyleRefinement)>;
-
-/// Common seam for stateful UI components backed by native GPUI entities.
-pub(crate) trait UiControl<Props, Proj, Event>: Sized {
-    fn mount(props: Props, window: &mut Window, cx: &mut App) -> Entity<Self>;
-    fn update_props(&mut self, props: Props, window: &mut Window, cx: &mut gpui::Context<Self>);
-    fn projection(&self) -> Proj;
-    fn focus_handle(&self, cx: &App) -> FocusHandle;
-    fn on_event(
-        &mut self,
-        handler: impl Fn(Event, &mut Window, &mut gpui::Context<Self>) + 'static,
-    );
 }
 
 // ---------------------------------------------------------------------------

@@ -238,13 +238,16 @@ fn gui_preserves_arguments_cwd_unicode_and_never_inherits_agent_output_pipes() {
     let checked = result(Command::new(cli()).args(["gui", "--check", "--json", "--gui-binary"]).arg(&fixture).current_dir(&cwd));
     assert_eq!(PathBuf::from(checked["executable"].as_str().unwrap()).canonicalize().unwrap(), fixture.canonicalize().unwrap());
     assert_eq!(checked["launched"], false);
-    for wait in [false, true] {
-        let report = root.join(if wait { "report-wait" } else { "report-detached" });
+    for (name, wait, trailing) in [("detached", false, false), ("wait", true, false), ("trailing-wait", true, true)] {
+        let report = root.join(format!("report-{name}"));
         fs::create_dir(&report).unwrap();
         let mut command = Command::new(cli());
         command.args(["gui", "--json", "--gui-binary"]).arg(&fixture);
-        if wait { command.arg("--wait"); }
-        command.args(["--", "工程 名.verp", "--appearance", "dark"])
+        if wait && !trailing { command.arg("--wait"); }
+        if !trailing { command.arg("--"); }
+        command.args(["工程 名.verp", "--appearance", "dark"]);
+        if trailing { command.arg("--wait"); }
+        command
             .current_dir(&cwd).env("VERDANT_FIXTURE_REPORT", &report).env("VERDANT_LOG_DIR", &logs);
         let probe = GuiProbe::spawn(&mut command, &report);
         probe.ready();

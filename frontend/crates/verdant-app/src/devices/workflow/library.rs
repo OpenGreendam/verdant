@@ -1,9 +1,9 @@
 use super::*;
+use crate::windows::{InnerFrame, InnerOptions};
 use super::text_field::TextField;
-use gpui::{App, AppContext, Bounds, Render, WeakEntity, WindowBounds, WindowOptions, size};
+use gpui::{App, AppContext, Render, WeakEntity};
 use std::rc::Rc;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection};
-use crate::ui::controls::action;
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
 use crate::ui::scroll::{Engine, EngineBinding, ScrollAxis, viewport};
 use crate::ui::text_field::{Event as TextEvent, Options as TextOptions};
@@ -33,21 +33,19 @@ pub(in crate::devices) fn open(editor: Entity<Editor>, target: Target, device: S
         .and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default();
     let factory = factory_rows(&device, &favorites);
     let weak = editor.downgrade();
-    let bounds = Bounds::centered(None, size(px(900.), px(710.)), cx);
-    if let Err(error) = cx.open_window(WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)), window_min_size: Some(size(px(640.), px(480.))),
-        app_id: Some("verdant".into()), ..Default::default()
-    }, move |window, cx| {
-        window.set_window_title("插件预设库 — Verdant");
+    let key = format!("presets/{generation}/{}", target.key.0);
+    crate::windows::embed(editor.downgrade(), InnerOptions::new(key, "预设库", 900., 710.).min(640., 480.), cx, move |frame, window, cx| {
         cx.new(|cx| {
             let mut view = Library::create(weak, target, generation, device, params, factory, th, font, window, cx);
+            view.frame = frame;
             view.reload(cx);
             view
         })
-    }) { editor.update(cx, |ed, cx| { ed.notice(format!("无法打开预设库：{error}")); cx.notify(); }); }
+    });
 }
 
 struct Library {
+    frame: InnerFrame,
     editor: WeakEntity<Editor>, target: Target, generation: u64, device: String, params: Vec<ParamDesc>,
     search: Entity<TextField>, name: Entity<TextField>, tags: Entity<TextField>,
     category: Entity<TextField>, author: Entity<TextField>, description: Entity<TextField>,
@@ -91,11 +89,11 @@ impl Library {
         }).detach();
         if let Some(editor) = editor.upgrade() { cx.observe(&editor, |_, _, cx| cx.notify()).detach(); }
         let selected = factory.first().map(|r| r.id.clone());
-        Self { editor, target, generation, device, params, search, name, tags, category, author, description,
+        Self { frame: InnerFrame::default(), editor, target, generation, device, params, search, name, tags, category, author, description,
             rows:factory.clone(), factory, selected, loaded:None, last_applied:None, original:None,
             browser:None, scroll:cx.new(|_| gpui::ScrollHandle::new()),
             category_filter:String::new(), source_filter:0, save_open:false, favorites_only:false,
-            busy:false, message:"选择预设查看用途 · ↑↓ 浏览 · Enter 载入试听".into(), th, font }
+            busy:false, message:"↑↓ 浏览 · Enter 载入试听 · 关闭后保留当前声音".into(), th, font }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -231,7 +229,7 @@ impl Library {
                 view.busy = false;
                 match result {
                     Ok(imports) if imports.iter().any(|item| item.report.is_some()) =>
-                        import_preview::open(cx.entity().downgrade(), imports, view.th, cx),
+                        import_preview::open(view.editor.clone(), cx.entity().downgrade(), imports, view.th, cx),
                     Ok(imports) => view.import_presets(imports.into_iter().filter_map(|item| item.preset).collect(), cx),
                     Err(error) => { view.message = error; cx.notify(); }
                 }
@@ -407,27 +405,26 @@ impl Library {
         for (index, row) in rows.iter().enumerate() {
             let selected = !rows.is_empty() && cursor == index;
             let pick = handle.clone(); let pick_auth = authority.clone();
-            let enter = handle.clone(); let enter_auth = authority.clone();
-            let keys = handle.clone();
             let favorite = row.id.clone();
-            list = list.child(div().id(SharedString::from(row.id.clone())).flex_none()
-                .rounded(px(8.)).border_1().border_color(if selected { with_alpha(th.accent, 0.5) } else { with_alpha(th.text, 0.) })
-                .bg(if selected { th.checked } else { th.card }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
-                .pr(px(12.)).flex().items_center().gap(px(10.))
-                .child(action(format!("preset-option-{}", row.id), row.preset.name.clone())
-                    .authority(authority.clone().with_scope(format!("opt-{index}")))
-                    .role(Role::ListBoxOption).aria_selected(selected).flex_1().min_w_0().px(px(12.)).py(px(9.))
-                    .flex().items_center().gap(px(10.)).cursor_pointer()
-                    .on_click(move |_, window, cx| pick.select_and_focus(index, false, &pick_auth, window, cx))
-                    .on_enter(move |window, cx| enter.choose(index, false, &enter_auth, window, cx))
-                    .on_key_down(move |event, window, cx| { keys.handle_key(Some(index), event, window, cx); })
+            list = list.child(proto_ui_gpui_support::on_press(div().id(SharedString::from(row.id.clone())).flex_none()
+                .role(Role::ListBoxOption).aria_label(row.preset.name.clone()).aria_selected(selected)
+                .rounded(px(9.)).bg(if selected { th.checked } else { gpui::rgba(0) }).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if selected { th.checked } else { th.hover })))
+                .px(px(12.)).py(px(8.)).flex().items_center().gap(px(10.)),
+                move |_, window, cx| {
+                    if window.default_prevented() { return; }
+                    pick.select_and_focus(index, false, &pick_auth, window, cx);
+                    window.prevent_default(); cx.stop_propagation();
+                })
                     .child(div().flex_1().min_w_0().flex().flex_col().gap(px(3.))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(row.preset.name.clone()))
-                        .child(div().text_xs().truncate().text_color(th.text_secondary).child(format!("{}{}{}", row.preset.category,
-                            if row.preset.category.is_empty() || row.preset.tags.is_empty() { "" } else { " · " }, row.preset.tags.join(" · ")))))
-                    .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" })))
-                .child(presentation::button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "★" } else { "☆" }, row.preset.favorite, th)
-                    .aria_label(if row.preset.favorite { "取消收藏预设" } else { "收藏预设" })
+                        .child(div().text_xs().truncate().text_color(th.text_secondary).child(
+                            // The category is often one of the tags as well.
+                            std::iter::once(row.preset.category.as_str()).filter(|category| !category.is_empty())
+                                .chain(row.preset.tags.iter().map(String::as_str).filter(|tag| !tag.eq_ignore_ascii_case(&row.preset.category)))
+                                .collect::<Vec<_>>().join(" · "))))
+                    .child(div().text_xs().text_color(th.text_tertiary).child(if row.factory_id.is_some() { "内置" } else { "用户" }))
+                .child(crate::ui::adw::icon_button(format!("favorite-preset-{}", row.id), if row.preset.favorite { "star-filled" } else { "star" },
+                    if row.preset.favorite { "取消收藏预设" } else { "收藏预设" }).compact()
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(row) = view.rows.iter().find(|row| row.id == favorite).cloned() { view.favorite(row, cx); }
                         cx.stop_propagation();
@@ -445,14 +442,14 @@ impl Library {
         categories.insert(String::new());
         for category in categories {
             let selected = self.category_filter == category; let value = category.clone();
-            category_list = category_list.child(presentation::button(format!("preset-category-{category}"), if category.is_empty() { "全部类别".to_string() } else { category }, selected, th)
-                .justify_start().on_click(cx.listener(move |view, _, _, cx| { view.category_filter = value.clone(); cx.notify(); })));
+            category_list = category_list.child(crate::ui::adw::button(format!("preset-category-{category}"), if category.is_empty() { "全部类别".to_string() } else { category }).flat().compact().selected(selected)
+                .fill().on_click(cx.listener(move |view, _, _, cx| { view.category_filter = value.clone(); cx.notify(); })));
         }
         let count = self.rows.iter().filter(|row| self.visible(row, &query)).count();
         let list = div().flex_1().min_w_0().min_h_0().child(self.results(overlay.clone(), overlay_auth.clone(), cx));
         let selected = self.rows.iter().find(|r| Some(&r.id) == self.selected.as_ref());
         let can_update = selected.is_some_and(|r|r.path.is_some());
-        let mut details = div().flex().flex_col().gap(px(5.)).p(px(12.)).rounded(px(10.)).bg(th.card).border_1().border_color(th.shade);
+        let mut details = div().flex().flex_col().gap(px(5.)).p(px(12.)).rounded(px(12.)).bg(th.card);
         if let Some(row) = selected {
             let mut status = if self.loaded.as_ref() == Some(&row.id) { "当前声音".to_string() } else { "选中预设".to_string() };
             if self.loaded.as_ref() == Some(&row.id) {
@@ -467,17 +464,17 @@ impl Library {
                     if row.preset.category.is_empty() || row.preset.author.is_empty() { "" } else { " · " }, row.preset.author)))
                 .child(div().text_sm().text_color(th.text_secondary).child(if row.preset.description.is_empty() { row.preset.tags.join(" · ") } else { row.preset.description.clone() }));
         } else { details = details.child(div().text_sm().text_color(th.text_secondary).child("选择预设查看作者、适用场景与使用建议")); }
-        let button = |id: &'static str, label: &'static str| presentation::button(id, label, false, th);
-        let mut source = div().flex().items_center().gap(px(4.));
+        let button = |id: &'static str, label: &'static str| crate::ui::adw::button(id, label).flat().compact();
+        let mut source = crate::ui::adw::linked();
         for (value, label) in [(0u8, "全部"), (1, "内置预设"), (2, "我的预设")] {
-            source = source.child(presentation::button(format!("preset-source-{value}"), label, self.source_filter == value, th)
+            source = source.child(crate::ui::adw::segment(format!("preset-source-{value}"), label, self.source_filter == value)
                 .on_click(cx.listener(move |v, _, _, cx| { v.source_filter = value; cx.notify(); })));
         }
         let field = |label: &'static str, entity: Entity<TextField>| div().flex_1().min_w_0().flex().flex_col().gap(px(4.))
             .child(div().text_xs().text_color(th.text_secondary).child(label)).child(entity);
         let key_library = cx.entity().downgrade();
-        div().id("preset-library").role(Role::Group).aria_label("插件预设库").size_full().bg(th.surface).text_color(th.text)
-            .font(self.font.clone()).p(px(16.)).flex().flex_col().gap(px(10.))
+        div().id("preset-library").role(Role::Group).aria_label("插件预设库").size_full().text_color(th.text)
+            .font(self.font.clone()).px(px(12.)).pt(px(3.)).pb(px(12.)).flex().flex_col().gap(px(10.))
             .capture_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
                 let Some(lib) = key_library.upgrade() else { return };
                 let Some((composing, from_filter, authority, source)) = lib.read_with(cx, |view, cx| {
@@ -491,26 +488,23 @@ impl Library {
                 }) else { return };
                 source.filter_key(event, composing, from_filter, &authority, window, cx);
             })
-            .child(div().flex().items_center().gap(px(6.)).child(div().flex_1().text_lg().font_weight(FontWeight::BOLD).child("预设库"))
+            .when(!self.save_open, |d| d.child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(self.search.clone()))
+                .child(crate::ui::adw::button("preset-favorites-only", "收藏").icon("star").flat().compact().selected(self.favorites_only)
+                    .on_click(cx.listener(|view, _, _, cx| { view.favorites_only = !view.favorites_only; cx.notify(); }))))
+            .child(div().flex().items_center().gap(px(8.)).child(source)
+                .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个预设"))).child(div().flex_1())
                 .child(button("preset-import", "导入").on_click(cx.listener(|v, _, _, cx| v.import(cx))))
                 .child(button("preset-export", "导出").on_click(cx.listener(|v, _, _, cx| v.export(cx))))
-                .child(presentation::button("preset-save-panel", "保存当前声音", self.save_open, th).on_click(cx.listener(|v, _, _, cx| { v.save_open = !v.save_open; cx.notify(); })))
-                .child(button("preset-close", "关闭").on_click(move |_, window, cx| overlay.choose(0, &overlay_auth, window, cx))))
-            .when(!self.save_open, |d| d.child(div().flex().items_center().gap(px(8.)).child(div().flex_1().child(self.search.clone()))
-                .child(presentation::button("preset-favorites-only", "★ 收藏", self.favorites_only, th)
-                    .on_click(cx.listener(|view, _, _, cx| { view.favorites_only = !view.favorites_only; cx.notify(); }))))
-            .child(div().flex().items_center().gap(px(8.)).child(source).child(div().flex_1())
-                .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个预设"))))
+                .child(crate::ui::adw::button("preset-save-panel", "保存当前声音").flat().compact().selected(self.save_open).on_click(cx.listener(|v, _, _, cx| { v.save_open = !v.save_open; cx.notify(); }))))
             .child(div().flex_1().min_h_0().flex().gap(px(12.)).child(category_list).child(list))
             .child(details)
             .child(div().flex().flex_wrap().items_center().gap(px(8.))
-                .child(presentation::button("preset-audition", "载入试听", true, th).disabled(count == 0).on_click(cx.listener(|v, _, window, cx| {
+                .child(crate::ui::adw::button("preset-audition", "载入试听").compact().suggested().disabled(count == 0).on_click(cx.listener(|v, _, window, cx| {
                     let Some(source) = v.browser.clone() else { return };
                     let authority = UiAuthority::new("preset-results", v.generation, v.result_revision(cx));
                     source.choose_current(false, &authority, window, cx);
                 })))
-                .when(self.original.is_some(), |d| d.child(button("preset-restore", "返回原音").on_click(cx.listener(|v, _, _, cx| v.restore(cx)))))
-                .child(div().flex_1()).child(div().text_xs().text_color(th.text_secondary).child("↑↓ 浏览 · Enter 载入 · 关闭保留当前声音"))))
+                .when(self.original.is_some(), |d| d.child(button("preset-restore", "返回原音").on_click(cx.listener(|v, _, _, cx| v.restore(cx)))))))
             .when(self.save_open, |d| d.child(viewport("preset-save-form", "保存预设", ScrollAxis::Vertical).flex_1().min_h_0().flex().flex_col().gap(px(10.)).border_t_1().border_color(th.shade).pt(px(10.))
                 .child(div().text_sm().text_color(th.text_secondary).child("保存插件当前参数。内置预设将另存为用户预设；再次点击“保存当前声音”返回浏览。"))
                 .child(div().flex().gap(px(10.)).child(field("名称", self.name.clone())).child(field("类别", self.category.clone())))
@@ -530,6 +524,7 @@ impl Render for Library {
         let authority = UiAuthority::new(self.device.clone(), self.generation, format!("{}", self.target.key.0));
         let content_auth = authority.clone();
         let content = cx.entity().downgrade();
+        let frame = self.frame.clone();
         let draw = move |overlay: &OverlayHandle, _: &gpui::FocusHandle, window: &mut Window, cx: &mut App| {
             content.update(cx, |view, cx| view.render_content(overlay.clone(), content_auth.clone(), window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
@@ -545,7 +540,7 @@ impl Render for Library {
                 ..Default::default()
             },
             std::rc::Rc::new(draw),
-            std::rc::Rc::new(|_, window, _| window.remove_window()),
+            std::rc::Rc::new(move |_, window, cx| frame.close(window, cx)),
         )
     }
 }
@@ -568,7 +563,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { self.library.clone() }
     }
     fn open_fixture(cx: &mut TestAppContext) -> WindowHandle<Harness> {
-        let window = cx.open_window(size(px(900.), px(710.)), |window, cx| {
+        let window = cx.open_window(gpui::size(px(900.), px(710.)), |window, cx| {
             let editor = cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx));
             let track = editor.read(cx).session.track.clone(); let generation = editor.read(cx).document_generation;
             let key = crate::instrument::instrument_key_for_generation(&track, dsp::SYNTH_ID, generation);
@@ -583,6 +578,12 @@ mod tests {
             let th = editor.read(cx).theme; let font = crate::theme::plugin_ui_font(editor.read(cx).ui_font.clone());
             let weak = editor.downgrade();
             let library = cx.new(|cx| Library::create(weak, target, generation, dsp::SYNTH_ID.into(), params, rows, th, font, window, cx));
+            let shown = library.clone();
+            crate::windows::embed(editor.downgrade(), InnerOptions::new("presets", "预设库", 900., 710.), cx, move |frame, window, cx| {
+                shown.update(cx, |library, _| library.frame = frame);
+                window.focus(&shown.read(cx).search.read(cx).focus.clone(), cx);
+                shown
+            });
             Harness { editor, library }
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
@@ -652,6 +653,6 @@ mod tests {
             assert_eq!(host.editor.read(cx).revision().get(), 0);
         }).unwrap();
         cx.simulate_keystrokes(window.into(), "escape"); cx.run_until_parked();
-        assert!(!cx.windows().iter().any(|candidate| candidate.window_id() == gpui::AnyWindowHandle::from(window).window_id()), "overlay close ends the window");
+        window.update(cx, |host, _, cx| assert!(host.editor.read(cx).inner_windows.placed().is_empty(), "overlay close ends the window")).unwrap();
     }
 }

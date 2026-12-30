@@ -499,6 +499,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             .flat_map(|gesture| gesture.ids.iter())
             .filter_map(|id| ed.index.note(track, id))
             .filter(|n| n.end_tick() <= t0.floor() as i64 || n.start_tick >= (t1.ceil() as i64).saturating_add(1));
+        // Where each lyric stands; the pitch line steps back behind it.
+        let mut lyrics: HashMap<&NoteId, (f64, f64)> = HashMap::new();
         let paint_notes = |window: &mut Window| for n in visible.chain(pinned) {
             let selected = ed.session.selection.contains(&n.id) || rubber.is_some_and(|r| r.contains(&n.id));
             let error = ed.error_notes.contains(&n.id);
@@ -526,14 +528,15 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             } else if selected {
                 if th.dark { crate::theme::white() } else { crate::theme::black() }
             } else {
-                mix(color, crate::theme::black(), 0.35)
+                body
             };
             let editing = ed.interaction.lyric().is_some_and(|l| l.note_id == n.id);
             window.paint_quad(quad(
-                b(r.x, r.y + 1.0, r.w.max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
-                px(3.0),
+                // A gap, not an outline, parts a note from the next one.
+                b(r.x, r.y + 1.0, (r.w - 1.0).max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
+                px(4.0),
                 body,
-                px(if selected || error { 1.5 } else { 1.0 }),
+                px(if selected || error { 1.5 } else { 0.0 }),
                 edge,
                 BorderStyle::Solid,
             ));
@@ -547,15 +550,24 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 }
             }
             if r.w >= 24.0 && vp.row_height >= 12.0 && !editing {
-                let fs = (vp.row_height * 0.6).clamp(9.0, 14.0) as f32;
-                let ty = r.y + (r.h - fs as f64 * 1.25) / 2.0;
+                let fs = (vp.row_height * 0.65).clamp(10.0, 15.0) as f32;
+                let ty = r.y + (r.h - f64::from(fs) * 1.25) / 2.0;
+                let inset = if n.is_muted() { 14.0 } else { 6.0 };
+                let room = r.w - inset - 3.0;
                 let mut label = if n.lyric.is_empty() { "·".to_string() } else { n.lyric.clone() };
-                if r.w > 44.0 {
-                    let reading = verdant_domain::pronunciation_display(&n.pronunciation);
-                    if !reading.is_empty() && reading != n.lyric { label = format!("{label}  {}", reading); }
+                let mut width = label_width(&label, fs);
+                let reading = verdant_domain::pronunciation_display(&n.pronunciation);
+                // The phoneme lane already spells the note out.
+                if !ed.layout.show_phoneme_lane && !reading.is_empty() && reading != n.lyric {
+                    let full = format!("{label} {reading}");
+                    let full_width = label_width(&full, fs);
+                    // A reading that would run into the next note is left out.
+                    if full_width <= room { (label, width) = (full, full_width); }
                 }
-                let inset = if n.is_muted() { 14.0 } else { 5.0 };
-                texts.push((label, gpui::point(o.x + px(r.x as f32 + inset), o.y + px(ty as f32)), fs, if n.is_muted() { th.text_secondary } else { th.on_track() }));
+                if width <= room + 2.0 {
+                    lyrics.insert(&n.id, (r.x, r.x + inset + width + 3.0));
+                    texts.push((label, gpui::point(o.x + px((r.x + inset) as f32), o.y + px(ty as f32)), fs, if n.is_muted() { th.text_secondary } else { th.on_note(body) }));
+                }
             }
         };
         if disjoint_bodies {
@@ -571,8 +583,10 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
         }
 
         // Same automatic / authored contour as the phrase control track.
-        let line_color = if th.dark { with_alpha(crate::theme::white(), 0.85) } else { with_alpha(crate::theme::black(), 0.75) };
+        // It takes the hue of the track, so it reads as part of the notes.
+        let line_color = if th.dark { mix(color, crate::theme::white(), 0.6) } else { mix(color, crate::theme::black(), 0.5) };
         let mut model_contour = Vec::new();
+        let mut behind_lyrics = Vec::new();
         let mut append_contour = |n: &Note, prev: Option<&Note>, next: Option<&Note>| {
             if n.is_muted() { return; }
             let x0 = vp.tick_to_x(n.start_tick as f64).max(0.0);
@@ -600,7 +614,28 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 note_cents_in_span(n, prev, next, &tempo, t, s, e).map(|c| (x, vp.pitch_to_y(c / 100.0 + 0.5)))
             });
             model_contour.push(None);
-            model_contour.extend(pts);
+            let Some(&(left, right)) = lyrics.get(&n.id) else {
+                model_contour.extend(pts);
+                return;
+            };
+            behind_lyrics.push(None);
+            let row = vp.note_rect(n);
+            let mut last: Option<((f64, f64), bool)> = None;
+            for point in pts {
+                let Some((x, y)) = point else {
+                    model_contour.push(None);
+                    behind_lyrics.push(None);
+                    last = None;
+                    continue;
+                };
+                let behind = (left..right).contains(&x) && (row.y..row.bottom()).contains(&y);
+                let line = if behind { &mut behind_lyrics } else { &mut model_contour };
+                if let Some((previous, _)) = last.filter(|(_, was)| *was != behind) {
+                    line.extend([None, Some(previous)]);
+                }
+                line.push(point);
+                last = Some(((x, y), behind));
+            }
         };
         let (from, to) = (t0.floor() as i64, (t1.ceil() as i64).saturating_add(1));
         if preview_moving {
@@ -614,6 +649,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             }
         }
         polyline(window, o, model_contour, 1.5, line_color);
+        polyline(window, o, behind_lyrics, 1.5, with_alpha(line_color, 0.2));
 
         // Separate controls from output estimates. WORLD estimates can have
         // octave/voicing errors; none of these curves is labelled ground truth.
@@ -718,6 +754,12 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             th.text_tertiary,
         ));
     }
+}
+
+/// About how wide a lyric draws: CJK is one em, Latin a little over half.
+fn label_width(label: &str, size: f32) -> f64 {
+    let em: f64 = label.chars().map(|c| if c >= '\u{2e80}' { 1.0 } else { 0.58 }).sum();
+    em * f64::from(size)
 }
 
 /// Conservative vertical reach of a note's model pitch line, in semitones.
@@ -1352,14 +1394,48 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                     });
                 }
 
-                let mut last_label=f64::NEG_INFINITY;
-                for tick in meter.bars(t0.ceil()as i64,t1.ceil()as i64){
-                    let x=vp.tick_to_x(tick as f64);
-                    window.paint_quad(fill(b(x,hgt*0.45,1.,hgt*0.55,o),th.grid_bar));
-                    if x-last_label>=44.{texts.push((meter.position_at(tick).bar.to_string(),gpui::point(o.x+px(x as f32+4.),o.y+px(4.)),11.,th.text_secondary));last_label=x;}
+                // One line: the bar number, then what changes there. A bar
+                // number that would touch its neighbour is left out.
+                const LABEL_INSET: f64 = 7.0;
+                let mut changes = std::collections::BTreeMap::<i64, String>::new();
+                let shown = |tick: i64| (t0..t1).contains(&(tick as f64));
+                for event in ed.project().tempo_map.iter().filter(|p| shown(p.tick)) {
+                    let bpm = format!("{:.1}", event.micro_bpm as f64 / 1e6);
+                    changes.insert(event.tick, format!("♩={}", bpm.trim_end_matches(".0")));
                 }
-                for event in ed.project().tempo_map.iter().filter(|p|(p.tick as f64)>=t0&&(p.tick as f64)<t1){let x=vp.tick_to_x(event.tick as f64);texts.push((format!("♩{:.1}",event.micro_bpm as f64/1e6),gpui::point(o.x+px(x as f32+3.),o.y+px((hgt-10.)as f32)),9.,th.accent));}
-                for event in ed.project().time_signatures.iter().filter(|p|(p.tick as f64)>=t0&&(p.tick as f64)<t1){let x=vp.tick_to_x(event.tick as f64);texts.push((format!("{}/{}",event.numerator,event.denominator),gpui::point(o.x+px(x as f32+56.),o.y+px((hgt-10.)as f32)),9.,th.text_secondary));}
+                for event in ed.project().time_signatures.iter().filter(|p| shown(p.tick)) {
+                    let label = changes.entry(event.tick).or_default();
+                    if !label.is_empty() { label.push_str("  "); }
+                    label.push_str(&format!("{}/{}", event.numerator, event.denominator));
+                }
+                let mut taken = Vec::new();
+                for (tick, label) in changes {
+                    let position = meter.position_at(tick);
+                    let mut x = vp.tick_to_x(tick as f64) + LABEL_INSET;
+                    let start = x;
+                    if meter.bars(tick, tick + 1).next() == Some(tick) {
+                        let bar = position.bar.to_string();
+                        let width = label_width(&bar, 11.0);
+                        texts.push((bar, gpui::point(o.x + px(x as f32), o.y + px(3.)), 11., th.text));
+                        x += width + 8.0;
+                    }
+                    let end = x + label_width(&label, 10.0);
+                    if taken.last().is_some_and(|&(_, right): &(f64, f64)| start < right) { continue; }
+                    texts.push((label, gpui::point(o.x + px(x as f32), o.y + px(4.)), 10., th.text_secondary));
+                    taken.push((start, end + 6.0));
+                }
+                let mut last_label = f64::NEG_INFINITY;
+                for tick in meter.bars(t0.ceil() as i64, t1.ceil() as i64) {
+                    let x = vp.tick_to_x(tick as f64);
+                    window.paint_quad(fill(b(x, hgt * 0.45, 1., hgt * 0.55, o), th.grid_bar));
+                    let left = x + LABEL_INSET;
+                    if left - last_label < 44. { continue; }
+                    let bar = meter.position_at(tick).bar.to_string();
+                    let right = left + label_width(&bar, 11.0);
+                    if taken.iter().any(|&(from, to)| left < to && right > from) { continue; }
+                    texts.push((bar, gpui::point(o.x + px(left as f32), o.y + px(3.)), 11., th.text_secondary));
+                    last_label = left;
+                }
 
                 let transport=ed.playback_settings();
                 let loop_preview = cx.global::<RollExtraDragState>()
@@ -1586,16 +1662,16 @@ fn native_keyboard_paint(editor: Entity<Editor>, input: gesture_surface::Input) 
                                 window.paint_quad(fill(b(0.0, y, key_width, height, o), with_alpha(th.accent, 0.22)));
                             }
                             if !black {
-                                window.paint_quad(fill(b(0.0, y + height - 0.5, key_width, 0.5, o), th.separator));
+                                // A whole pixel, or rounding drops most of the lines.
+                                window.paint_quad(fill(b(0.0, (y + height).round() - 1.0, key_width, 1.0, o), with_alpha(crate::theme::black(), 0.18)));
                             }
                             if midi.rem_euclid(12) == 0 && vp.row_height >= 9.0 {
-                                let fs = (vp.row_height as f32 * 0.55).clamp(8.0, 11.0);
-                                texts.push((
-                                    note_name(midi),
-                                    gpui::point(o.x + px(w as f32 - 26.0), o.y + px(y as f32 + 1.0)),
-                                    fs,
-                                    crate::theme::black(),
-                                ));
+                                // In the key's own row: the C sharp above covers the rest.
+                                let fs = (vp.row_height as f32 * 0.6).clamp(8.0, 11.0);
+                                let name = note_name(midi);
+                                let x = w - 6.0 - label_width(&name, fs);
+                                let y = vp.pitch_to_y(f64::from(midi) + 1.0) + (vp.row_height - f64::from(fs) * 1.25) / 2.0;
+                                texts.push((name, gpui::point(o.x + px(x as f32), o.y + px(y as f32)), fs, with_alpha(crate::theme::black(), 0.7)));
                             }
                         }
                     }

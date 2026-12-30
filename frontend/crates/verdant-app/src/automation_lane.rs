@@ -22,9 +22,9 @@ use crate::editor::Editor;
 use crate::menu::MenuItem;
 use crate::paint::{Texts, b, flush_texts, polyline};
 use crate::theme::with_alpha;
-use crate::ui::controls::{Activation, action};
+use crate::ui::Activation;
 use crate::ui::gesture_surface::{self, PointerPhase, SurfaceOperation};
-use crate::ui_controls::{format_gain_db, format_pan_percent, selectable_button};
+use crate::ui_controls::{format_gain_db, format_pan_percent};
 
 pub const AUTO_LANE_H: f64 = 74.0;
 const PAD_Y: f64 = 8.0;
@@ -229,20 +229,11 @@ pub fn automation_header(
                 .items_center()
                 .gap(px(4.0))
                 .child(
-                    action(SharedString::from(format!("auto-target-{id_key}")), "切换自动化目标参数")
-                        .flex_1()
-                        .h(px(22.0))
-                        .px(px(6.0))
-                        .rounded(px(4.0))
-                        .bg(th.control)
-                        .border_1()
-                        .border_color(th.shade)
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .text_xs()
-                        .child(div().truncate().child(format!("自动化 · {label}")))
-                        .child("▾")
+                    crate::ui::adw::button(SharedString::from(format!("auto-target-{id_key}")), format!("自动化 · {label}"))
+                        .compact()
+                        .fill()
+                        .drops()
+                        .aria_label("切换自动化目标参数")
                         .on_click(cx.listener(move |ed, ev: &Activation, window, cx| {
                             show_automation_target_picker(ed, pick_owner.clone(), ev.position(), window, cx);
                             cx.stop_propagation();
@@ -266,22 +257,13 @@ pub fn automation_header(
                         .flex()
                         .gap(px(4.0))
                         .child(
-                            selectable_button(
-                                SharedString::from(format!("auto-enable-{id_key}")),
-                                if enabled { "启用" } else { "旁通" },
-                                enabled,
-                                th,
-                            )
-                            .h(px(20.0))
-                            .px(px(5.0))
+                            crate::ui::adw::button(SharedString::from(format!("auto-enable-{id_key}")), if enabled { "启用" } else { "旁通" }).selected(enabled)
                             .on_click(cx.listener(move |ed, _, _, cx| {
                                 ed.toggle_automation_lane_enabled(&toggle_target, cx);
                             })),
                         )
                         .child(
-                            selectable_button(SharedString::from(format!("auto-clear-{id_key}")), "清空", false, th)
-                                .h(px(20.0))
-                                .px(px(5.0))
+                            crate::ui::adw::button(SharedString::from(format!("auto-clear-{id_key}")), "清空")
                                 .on_click(cx.listener(move |ed, _, _, cx| {
                                     ed.clear_automation_lane(&clear_target, cx);
                                 })),

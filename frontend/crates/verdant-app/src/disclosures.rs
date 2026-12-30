@@ -4,11 +4,9 @@
 //! Application prose is resolved through the bilingual catalogue. Reopening
 //! focuses the existing native window; the live editor owns persisted prefs.
 
-use std::cell::RefCell;
 use gpui::{
-    App, AppContext, Bounds, Context, Entity, FocusHandle, FontWeight, IntoElement,
-    Render, Role, WeakEntity, Window, WindowBounds,
-    WindowHandle, WindowOptions, div, prelude::*, px, size,
+    App, AppContext, Context, FocusHandle, FontWeight, IntoElement,
+    Render, Role, WeakEntity, Window, div, prelude::*, px,
 };
 
 #[path = "i18n.rs"]
@@ -16,11 +14,8 @@ pub(crate) mod i18n;
 
 use i18n::{Key, Locale, Surface};
 use crate::editor::Editor;
+use crate::windows::{InnerFrame, InnerOptions};
 use crate::theme::Theme;
-
-thread_local! {
-    static OPEN: RefCell<Option<WindowHandle<Disclosures>>> = const { RefCell::new(None) };
-}
 
 const VERDANT_LICENSE: &str = include_str!("../../../../LICENSE");
 const THIRD_PARTY_NOTICE: &str = include_str!("../../../../NOTICE.md");
@@ -94,69 +89,36 @@ fn license_block(title: &'static str, text: &'static str, th: Theme) -> gpui::Di
 }
 
 pub struct Disclosures {
-    font: gpui::SharedString,
+    frame: InnerFrame,
     focus: FocusHandle,
-    editor: Option<WeakEntity<Editor>>,
+    editor: WeakEntity<Editor>,
     save_error: std::option::Option<std::string::String>,
 }
 
-/// The existing Help action opens this while the editor/window are borrowed.
-/// Resolve its single editor owner after that callback returns, so the language
-/// controls use live preferences and remain reachable through the existing menu.
-pub fn open(cx: &mut App) {
-    cx.defer(|cx| {
-        let editor = cx.windows().into_iter().find_map(|window| {
-            window.downcast::<Editor>().and_then(|window| window.entity(cx).ok())
-        });
-        open_window(editor.map(|editor| editor.downgrade()), cx);
+/// The language controls act on the preferences of the editor that opened this.
+pub fn open(editor: WeakEntity<Editor>, cx: &mut App) {
+    let title = i18n::current(cx).text(Key::DisclosuresWindowTitle);
+    crate::windows::embed(editor.clone(), InnerOptions::new("disclosures", title, 680., 700.), cx, move |frame, _, cx| {
+        cx.new(|cx| {
+            let focus = cx.focus_handle();
+            cx.observe_global::<Locale>(|_, cx| cx.notify()).detach();
+            Disclosures { frame, focus, editor, save_error: None }
+        })
     });
-}
-
-/// Main editor consumer: language buttons update the live prefs before saving.
-#[allow(dead_code)]
-pub fn open_for_editor(editor: Entity<Editor>, cx: &mut App) {
-    open_window(Some(editor.downgrade()), cx);
-}
-
-fn open_window(editor: Option<WeakEntity<Editor>>, cx: &mut App) {
-    if let Some(h) = OPEN.with(|o| *o.borrow()) {
-        let owner = editor.clone();
-        if h.update(cx, |view, window, cx| {
-            if owner.is_some() { view.editor = owner; }
-            window.activate_window();
-            cx.notify();
-        }).is_ok() {
-            return;
-        }
-    }
-    // A standalone attribution window can be opened before the main editor.
-    if cx.try_global::<Locale>().is_none() { i18n::initialize(&crate::files::load_prefs(), cx); }
-    let font: gpui::SharedString = crate::theme::system_ui_font(&cx.text_system().all_font_names()).into();
-    let bounds = Bounds::centered(None, size(px(680.), px(700.)), cx);
-    if let Ok(h) = cx.open_window(
-        WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default() },
-        |window, cx| {
-            window.set_window_title(i18n::current(cx).text(Key::DisclosuresWindowTitle));
-            cx.new(|cx| {
-                let focus = cx.focus_handle();
-                cx.observe_global::<Locale>(|_, cx| cx.notify()).detach();
-                Disclosures { font, focus, editor, save_error: None }
-            })
-        },
-    ) {
-        OPEN.with(|o| *o.borrow_mut() = Some(h));
-    }
 }
 
 impl Disclosures {
     fn choose_locale(&mut self, locale: Locale, cx: &mut Context<Self>) {
-        let Some(editor) = self.editor.as_ref().and_then(WeakEntity::upgrade) else { return; };
+        let Some(editor) = self.editor.upgrade() else { return; };
         match editor.update(cx, |ed, cx| {
             i18n::set_locale(&mut ed.prefs, locale, cx)?;
             cx.notify();
             Ok::<_, String>(())
         }) {
-            Ok(()) => self.save_error = None,
+            Ok(()) => {
+                self.save_error = None;
+                self.frame.set_title(locale.text(Key::DisclosuresWindowTitle), cx);
+            }
             Err(error) => self.save_error = Some(error),
         }
         cx.notify();
@@ -180,40 +142,34 @@ impl Render for Disclosures {
 }
 
 impl Disclosures {
-    fn native_content(&self, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let th = Theme::for_appearance(window.appearance());
+    fn native_content(&self, _: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let th = crate::ui::adw::theme();
         let locale = i18n::current(cx);
-        window.set_window_title(locale.text(Key::DisclosuresWindowTitle));
         let mut content = div()
             .id("disclosures")
             .w_full()
-            .bg(th.surface)
             .text_color(th.text)
-            .font_family(self.font.clone())
-            .p(px(20.0))
+            .px(px(12.0))
+            .pt(px(4.0))
+            .pb(px(20.0))
             .flex()
             .flex_col()
             .gap(px(18.0));
-        if self.editor.as_ref().and_then(WeakEntity::upgrade).is_some() {
+        if self.editor.upgrade().is_some() {
             content = content.child(
                 div().id("interface-language").role(Role::Group).aria_label(locale.text(Key::Language))
                     .flex_none().flex().flex_col().gap(px(6.0))
                     .child(heading(locale.text(Key::Language), th))
                     .child(body(locale.text(Key::LanguageHelp), th))
-                    .child(div().flex().gap(px(8.0)).children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
+                    .child(div().flex().child(crate::ui::adw::linked().children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
                         let entity = cx.entity();
-                        crate::ui::controls::action(choice.code(), choice.native_name()).role(Role::RadioButton)
+                        crate::ui::adw::segment(choice.code(), choice.native_name(), choice == locale).role(Role::RadioButton)
                             .navigation(index, Locale::ALL.len(), move |index, _, cx| {
                                 if let Some(choice) = Locale::ALL.get(index) { entity.update(cx, |view, cx| view.choose_locale(*choice, cx)); }
                             })
-                            .aria_selected(choice == locale).tab_index(0)
-                            .px(px(10.0)).py(px(6.0)).rounded(px(4.0)).border_1().border_color(th.shade)
-                            .bg(if choice == locale { th.control_pressed } else { th.control })
-                            .focus(|style| style.border_color(th.accent))
-                            .text_sm().child(choice.native_name())
                             .on_click(cx.listener(move |view, _, _, cx| view.choose_locale(choice, cx)))
 
-                    }))),
+                    })))),
             );
         }
         if let Some(error) = &self.save_error {

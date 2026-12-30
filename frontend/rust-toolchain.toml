@@ -1,5 +1,5 @@
 [toolchain]
-# Match the toolchain of the pinned GPUI / Zed source commit.
-channel = "1.98.1"
+# Match the toolchain of GPUI 0.3.0, which supports only the latest stable Rust.
+channel = "1.100.0"
 profile = "minimal"
 components = ["rustfmt"]

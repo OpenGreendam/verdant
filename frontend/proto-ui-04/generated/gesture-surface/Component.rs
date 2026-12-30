@@ -463,7 +463,6 @@ mod __pui_generated {
             let mut pending_5 = p::PendingWrite::new(&self.field_5);
             let mut pending_6 = p::PendingWrite::new(&self.field_6);
             let mut pending_7 = p::PendingWrite::new(&self.field_7);
-            let mut effect_1: Option<(VerdantGestureSurfaceData0,)> = None;
             if !self.props.attached || self.props.disabled || pending_0.read().as_str() != "idle" {
                 return ActionOutcome::Committed;
             }
@@ -475,12 +474,12 @@ mod __pui_generated {
             pending_5.write(arg_2);
             pending_6.write(arg_3);
             pending_7.write(false);
-            effect_1 = Some((VerdantGestureSurfaceData0 {
+            let local_1: VerdantGestureSurfaceData0 = VerdantGestureSurfaceData0 {
                 pointerKind: arg_0,
                 lease: arg_1,
                 x: arg_2,
                 y: arg_3,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -518,9 +517,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantGestureSurfaceSignal::contactStarted(prepared_2.0));
-            }
+            cx.emit(VerdantGestureSurfaceSignal::contactStarted(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -594,22 +591,21 @@ mod __pui_generated {
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
             let mut pending_4 = p::PendingWrite::new(&self.field_4);
             let mut pending_7 = p::PendingWrite::new(&self.field_7);
-            let mut effect_1: Option<(VerdantGestureSurfaceData1,)> = None;
-            let local_2: String = String::from(pending_0.read().as_str());
-            if local_2.as_str() == "idle" || pending_1.read().as_str() != arg_0.as_str() {
+            let local_1: String = String::from(pending_0.read().as_str());
+            if local_1.as_str() == "idle" || pending_1.read().as_str() != arg_0.as_str() {
                 return ActionOutcome::Committed;
             }
-            let local_3: f64 = *pending_2.read();
+            let local_2: f64 = *pending_2.read();
             pending_0.write(String::from("idle"));
             pending_1.write(String::from(""));
             pending_2.write(0.0);
             pending_3.write(String::from(""));
             pending_4.write(String::from(""));
             pending_7.write(false);
-            effect_1 = Some((VerdantGestureSurfaceData1 {
+            let local_3: VerdantGestureSurfaceData1 = VerdantGestureSurfaceData1 {
                 pointerKind: arg_0,
-                lease: local_3,
-            },));
+                lease: local_2,
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= self.field_0 != next;
@@ -639,9 +635,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_4) = effect_1.take() {
-                cx.emit(VerdantGestureSurfaceSignal::contactFinished(prepared_4.0));
-            }
+            cx.emit(VerdantGestureSurfaceSignal::contactFinished(local_3));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -705,15 +699,12 @@ mod __pui_generated {
         }
 
         fn __pui_action_32(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantGestureSurfaceData3,)> = None;
             if self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantGestureSurfaceData3 { command: arg_0 },));
+            let local_1: VerdantGestureSurfaceData3 = VerdantGestureSurfaceData3 { command: arg_0 };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantGestureSurfaceSignal::commandRequested(prepared_2.0));
-            }
+            cx.emit(VerdantGestureSurfaceSignal::commandRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

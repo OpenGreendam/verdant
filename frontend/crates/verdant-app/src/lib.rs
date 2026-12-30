@@ -53,6 +53,7 @@ mod ui;
 mod ui_controls;
 mod view;
 mod window_chrome;
+mod windows;
 mod voice_presets;
 
 use std::path::PathBuf;
@@ -241,7 +242,7 @@ pub fn open_editor_window(
 
     match document {
         files::StartupOpen::Opened(document) => {
-            cx.open_window(options, |window, cx| {
+            let window = cx.open_window(options, |window, cx| {
                 let editor = cx.new(|cx| startup.editor(document, window, cx));
                 focus_editor(&editor, window, cx);
                 #[cfg(target_os = "android")]
@@ -252,14 +253,16 @@ pub fn open_editor_window(
                 {
                     editor
                 }
-            }).expect("open window");
+            });
+            cx.spawn(async move |_| { window.await.expect("open window"); }).detach();
         }
         files::StartupOpen::Newer { mut path, mut creator } => {
-            let handle = cx.open_window(options, |window, cx| {
+            let warning = cx.open_window(options, |window, cx| {
                 window.set_window_title("Verdant 翠绿");
                 cx.new(|_| StartupWarning)
-            }).expect("open project version warning window");
+            });
             cx.spawn(async move |cx| {
+                let handle = warning.await.expect("open project version warning window");
                 let document = loop {
                     let detail = files::newer_project_warning(&path, &creator);
                     let Ok(answer) = handle.update(cx, |_, window, cx| window.prompt(

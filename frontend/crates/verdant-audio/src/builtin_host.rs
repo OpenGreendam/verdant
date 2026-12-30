@@ -859,7 +859,7 @@ impl BuiltinHandle {
     ) -> Option<Arc<Self>> {
         let mirror = build_dsp(plugin_id, sample_rate)?;
         let name = if plugin_id == BUILTIN_GAIN_ID {
-            "Verdant Gain (builtin)".to_string()
+            "Verdant Gain".to_string()
         } else {
             dsp::display_name(plugin_id).unwrap_or(plugin_id).to_string()
         };

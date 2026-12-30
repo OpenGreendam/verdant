@@ -10,7 +10,6 @@
 //! Stateful compiled GraphPoint and NormalizedKnob roots own interaction,
 //! focus, keyboard and accessible actions. Native code retains the Adwaita
 //! drawing, graph geometry, parameter conversion and atomic domain commit.
-use crate::ui_controls::AdwStates;
 
 use gpui::{
     Context, Entity, FontWeight, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
@@ -30,7 +29,6 @@ use crate::commands::{AppCommand, ParamWrite, SuiteCommand};
 use crate::editor::Editor;
 use crate::paint::{Texts, b, flush_texts, p, polyline};
 use crate::theme::{Theme, with_alpha};
-use crate::ui::controls::{Action, action};
 use crate::ui::scroll::viewport;
 use crate::ui::{Activation, UiAuthority};
 
@@ -59,17 +57,11 @@ impl DeviceTarget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeviceScope { SelectedTrack, NativeWindow }
-
-impl DeviceScope {
-    pub(crate) fn for_window(window: &Window) -> Self {
-        if window.root::<crate::plugin_editor::NativePluginWindow>().flatten().is_some() { Self::NativeWindow }
-        else { Self::SelectedTrack }
-    }
-
-    pub(crate) fn allows(self, owner: &DeviceTarget, editor: &Editor) -> bool {
-        self == Self::NativeWindow || matches!(owner, DeviceTarget::Track(track) if *track == editor.session.track)
+impl Editor {
+    /// Controls of a device take input while its track is selected or an
+    /// inner window shows it.
+    pub(crate) fn shows_device_owner(&self, owner: &DeviceTarget) -> bool {
+        matches!(owner, DeviceTarget::Track(track) if *track == self.session.track) || self.inner_windows.shows(owner)
     }
 }
 
@@ -89,7 +81,6 @@ pub struct DeviceDrag {
     phase: GesturePhase,
     surface: crate::host_pointer::SurfaceToken,
     basis: DeviceBasis,
-    scope: DeviceScope,
     source: Rc<crate::ui::graph_point::GraphContact>,
     preview: Vec<(String, f64)>,
 }
@@ -268,7 +259,7 @@ fn knob(editor: Entity<Editor>, target: Target, desc: ParamDesc, label: &str, th
     div().id(SharedString::from(format!("knob-{}-{}", target.slot, desc.id)))
         .on_drop(move |source: &modulation::SourceDrag, window, cx| {
             drop_editor.update(cx, |ed, cx| {
-                if DeviceScope::for_window(window).allows(&drop_target.track, ed) {
+                if ed.shows_device_owner(&drop_target.track) {
                     modulation::drop_source(ed, &drop_target, &drop_id, source, window, cx);
                 }
             });
@@ -297,7 +288,7 @@ pub(crate) fn semantic_command<T: 'static>(editor: gpui::WeakEntity<Editor>, act
     })
 }
 
-pub(crate) fn semantic_click(button: Action, command: SemanticCommand) -> Action {
+pub(crate) fn semantic_click(button: crate::ui::adw::Button, command: SemanticCommand) -> crate::ui::adw::Button {
     // The accepted event retains its keyboard/assistive origin and semantic anchor.
     button.on_click(move |event, window, cx| command(Some(event), window, cx))
 }
@@ -501,27 +492,26 @@ fn choice(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
                 target: target.track.clone(), slot: target.slot, expected_key: Some(target.key), values: vec![ParamWrite::new(id.clone(), i as f64)] }).checked(i == current)).collect()
         }, cx).into_any_element();
     }
-    div().flex().flex_wrap().p(gpui::rems(2.0/16.)).gap(gpui::rems(2.0/16.)).rounded(gpui::rems(8.0/16.)).bg(th.control).children(labels.iter().enumerate().map(|(i, label)| {
+    crate::ui::adw::linked().children(labels.iter().enumerate().map(|(i, label)| {
         let (target, id_owned) = (target.clone(), id.to_string());
         let on = i == current;
         let navigate: Vec<_> = (0..labels.len()).map(|index| parameter_command(target.clone(), vec![(id_owned.clone(), index as f64)], cx)).collect();
         let command = parameter_command(target, vec![(id_owned, i as f64)], cx);
-        semantic_click(presentation::segment(SharedString::from(format!("choice-{slot}-{id}-{i}")), label.to_string(), on, th)
-            .authority(auth.clone()).role(Role::RadioButton).aria_selected(on).aria_label(label.to_string()), command)
+        semantic_click(crate::ui::adw::segment(SharedString::from(format!("choice-{slot}-{id}-{i}")), label.to_string(), on)
+            .authority(auth.clone()).role(Role::RadioButton), command)
             .navigation(i, labels.len(), move |index, window, cx| { if let Some(command) = navigate.get(index) { command(None, window, cx); } })
-    })).into_any_element()
+            .into_any_element()
+    })).flex_wrap().into_any_element()
 }
 
 /// A switch row writing a 0/1 parameter.
 fn toggle(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], id: &str, label: &str, cx: &mut Context<Editor>) -> gpui::AnyElement {
-    let th = ed.theme;
     let on = param(params, id).is_some_and(|d| d.value >= 0.5);
     let (target, id_owned) = (target_for(ed, track, slot), id.to_string());
     let command = boolean_parameter_command(ed, target, id_owned, on, cx);
     let auth = UiAuthority::for_editor(ed).with_scope(format!("{track:?}:{slot}:{id}"));
-    semantic_click(action(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(auth).role(Role::Switch).aria_label(label.to_string()).aria_selected(on).tab_index(0)
-        .flex().items_center().gap(gpui::rems(8.0/16.)).cursor_pointer().text_sm()
-        .child(label.to_string()).child(crate::view::switch(on, th)), command)
+    semantic_click(crate::ui::adw::bare(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(auth).role(Role::Switch).selected(on)
+        .child(div().text_sm().child(label.to_string())).child(crate::ui::adw::switch(on)), command)
         .into_any_element()
 }
 
@@ -530,44 +520,42 @@ fn boolean_parameter_command(ed: &Editor, target: Option<Target>, id: String, ac
     let basis = target.as_ref().and_then(|target| target.basis(ed));
     let guard_target = target.clone();
     let guard_id = id.clone();
-    let allowed = Rc::new(move |ed: &Editor, window: &Window| {
+    let allowed = Rc::new(move |ed: &Editor| {
         let (Some(target), Some(basis)) = (&guard_target, &basis) else { return false; };
-        device_input_available(ed) && DeviceScope::for_window(window).allows(&target.track, ed)
+        device_input_available(ed) && ed.shows_device_owner(&target.track)
             && param(&basis.params, &guard_id).is_some_and(|desc| desc.value.is_finite() && (desc.value >= 0.5) == accepted)
             && target.basis(ed).as_ref() == Some(basis)
     });
     let before_cancel = allowed.clone();
-    let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, window, cx| {
+    let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, _, cx| {
         let (Some(target), Some(event)) = (&target, event) else { return; };
-        if !allowed(ed, window) || !may_begin_device_input(ed) || event.selected() == accepted { return; }
+        if !allowed(ed) || !may_begin_device_input(ed) || event.selected() == accepted { return; }
         write_if_current(ed, target, vec![(id.clone(), if event.selected() { 1.0 } else { 0.0 })], cx);
     });
     Rc::new(move |event, window, cx| {
         if event.is_none_or(|event| event.selected() == accepted) { return; }
-        let current = editor.upgrade().is_some_and(|editor| before_cancel(editor.read(cx), window));
+        let current = editor.upgrade().is_some_and(|editor| before_cancel(editor.read(cx)));
         if current { activate(event, window, cx); }
     })
 }
 
 fn parameter_command(target: Option<Target>, values: Vec<(String, f64)>, cx: &Context<Editor>) -> SemanticCommand {
-    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
+    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
         let Some(target) = &target else { return };
-        if may_begin_device_input(ed) && DeviceScope::for_window(window).allows(&target.track, ed) {
+        if may_begin_device_input(ed) && ed.shows_device_owner(&target.track) {
             write_if_current(ed, target, values.clone(), cx);
         }
     })
 }
 
 /// A dropdown-looking button that opens a menu (AdwComboRow's button).
-pub(crate) fn dropdown_button(id: SharedString, label: String, th: Theme, authority: impl Into<UiAuthority>, items: impl Fn(&Editor) -> Vec<crate::menu::MenuItem> + 'static, cx: &mut Context<Editor>) -> gpui::AnyElement {
+pub(crate) fn dropdown_button(id: SharedString, label: String, _th: Theme, authority: impl Into<UiAuthority>, items: impl Fn(&Editor) -> Vec<crate::menu::MenuItem> + 'static, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, event, window, cx| {
         let position = event.map_or_else(|| window.mouse_position(), Activation::position);
         ed.show_menu(position, items(ed), window, cx);
     });
-    semantic_click(action(id, label.clone()).authority(authority).role(Role::ComboBox).aria_label(label.clone()).tab_index(0).h(gpui::rems(30.0/16.)).px(gpui::rems(10.0/16.)).flex().items_center().gap(gpui::rems(6.0/16.))
-        .rounded(gpui::rems(6.0/16.)).raised_states(th, false).cursor_pointer().text_sm()
-        .child(div().max_w(gpui::rems(120.0/16.)).truncate().child(label))
-        .child(svg().path(icon("chevron-down")).size(gpui::rems(12.0/16.)).text_color(th.text_secondary)), command)
+    semantic_click(crate::ui::adw::button(id, label).compact().drops().authority(authority.into()), command)
+        .max_w(px(180.))
         .into_any_element()
 }
 
@@ -654,17 +642,15 @@ fn eq_menu(track: DeviceTarget, slot: usize, key: InsertKey, band: usize, eq: &E
     items
 }
 
-fn eq_band_tab(ed: &Editor, target: Target, index: usize, band: dsp::Band, selected: bool, cx: &Context<Editor>) -> Action {
-    let th = ed.theme;
+fn eq_band_tab(ed: &Editor, target: Target, index: usize, band: dsp::Band, selected: bool, cx: &Context<Editor>) -> crate::ui::adw::Button {
+    let _th = ed.theme;
     let command = suite::command(ed, target.clone(), SuiteCommand::SelectBand(index), cx);
     let navigate: Vec<_> = (0..dsp::EQ_BANDS).map(|index| suite::command(ed, target.clone(), SuiteCommand::SelectBand(index), cx)).collect();
-    suite::command_button(action(SharedString::from(format!("eq-band-{}-{index}", target.slot)), format!("频段 {}", index + 1))
-        .authority(suite::action_authority(ed, &target)).role(Role::Tab).aria_selected(selected).tab_index(0).aria_label(format!("频段 {}：{}", index + 1, band.kind.label()))
-        .h(gpui::rems(30.0/16.)).px(gpui::rems(8.0/16.)).flex().items_center().gap(gpui::rems(5.0/16.)).rounded(gpui::rems(6.0/16.)).text_sm().cursor_pointer()
-        .border_1().border_color(if selected { with_alpha(band_color(index), 0.6) } else { th.shade }).bg(th.card)
-        .when(selected, |d| d.bg(th.checked)).hover(move |s| s.bg(if selected { th.checked } else { th.hover })).active(move |s| s.bg(th.control_pressed))
-        .child(div().size(gpui::rems(9.0/16.)).rounded(gpui::rems(4.5/16.)).bg(if band.on { band_color(index) } else { with_alpha(band_color(index), 0.3) }))
-        .child(format!("{}", index + 1)), command)
+    let color = band_color(index);
+    semantic_click(crate::ui::adw::button(SharedString::from(format!("eq-band-{}-{index}", target.slot)), format!("{}", index + 1))
+        .flat().compact().selected(selected).role(Role::Tab)
+        .authority(suite::action_authority(ed, &target)).aria_label(format!("频段 {}：{}", index + 1, band.kind.label()))
+        .leading(crate::ui::adw::dot(if band.on { color } else { with_alpha(color, 0.3) })), command)
         .navigation(index, dsp::EQ_BANDS, move |index, window, cx| { if let Some(command) = navigate.get(index) { command(None, window, cx); } })
 }
 
@@ -740,17 +726,17 @@ fn eq_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: u
     }));
     if let Some(next) = eq.bands.iter().position(|band| !band.on) {
         let add_target = target();
-        let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
-            if !may_begin_device_input(ed) || !DeviceScope::for_window(window).allows(&add_target.track, ed)
+        let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
+            if !may_begin_device_input(ed) || !ed.shows_device_owner(&add_target.track)
                 || !ed.device_target_matches(&add_target.track, add_target.slot, add_target.key) { return; }
             select_band(ed, key, next);
             write_if_current(ed, &add_target, vec![(dsp::eq_param_id(next, "on"), 1.)], cx);
         });
-        bands = bands.child(semantic_click(presentation::button(format!("eq-add-band-{slot}"), "＋ 频段", false, th)
+        bands = bands.child(semantic_click(crate::ui::adw::button(format!("eq-add-band-{slot}"), "＋ 频段").flat().compact()
             .authority(suite::action_authority(ed, &target()).with_scope(format!("add:{next}"))).aria_label("启用下一个空闲均衡频段"), command));
     }
     bands = bands.child(div().flex_1()).child(semantic_click(
-        presentation::button(format!("eq-all-bands-{slot}"), if all_bands { "仅显示当前" } else { "全部 24 段" }, all_bands, th).authority(suite::action_authority(ed, &target())),
+        crate::ui::adw::button(format!("eq-all-bands-{slot}"), if all_bands { "仅显示当前" } else { "全部 24 段" }).flat().compact().selected(all_bands).authority(suite::action_authority(ed, &target())),
         presentation::section_command(target(), "eq-all-bands".into(), cx)));
     let shape_track = track.clone();
     let shape = dropdown_button(SharedString::from(format!("eq-shape-{slot}")), band.kind.label().into(), th, suite::action_authority(ed, &target()).with_scope(format!("shape:{selected}")), move |ed| {
@@ -1144,15 +1130,20 @@ pub(crate) fn synth_editor(ed: &Editor, editor: &Entity<Editor>, track: &TrackId
 // Device cards and the view
 // ---------------------------------------------------------------------------
 
-pub(crate) fn generic_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc]) -> gpui::AnyElement {
+pub(crate) fn generic_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: usize, key: InsertKey, params: &[ParamDesc], cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
-    let shown: Vec<&ParamDesc> = params.iter().filter(|p| p.max > p.min).collect();
+    let (switches, shown): (Vec<_>, Vec<_>) = params.iter().filter(|p| p.max > p.min).partition(|p| p.step_count == 1 && p.min == 0.0 && p.max == 1.0);
     let mut grid = div().flex().flex_wrap().gap(gpui::rems(8.0/16.)).w_full();
     for d in &shown {
         grid = grid.child(knob(editor.clone(), Target { track: track.clone(), slot, key }, (*d).clone(), &d.name, th, 40.0));
     }
-    div().flex().flex_col().gap(gpui::rems(8.0/16.)).child(grid)
-        .when(params.is_empty(), |d| d.child(div().text_sm().text_color(th.text_secondary).child("此插件未提供可编辑参数")))
+    let mut toggles = div().flex().flex_wrap().gap(gpui::rems(12.0/16.)).w_full();
+    for d in &switches {
+        toggles = toggles.child(toggle(ed, track, slot, params, &d.id, &d.name, cx));
+    }
+    div().flex().flex_col().gap(gpui::rems(12.0/16.))
+        .when(!switches.is_empty(), |d| d.child(toggles)).child(grid)
+        .when(params.is_empty(), |d| d.child(div().text_sm().text_color(th.text_secondary).child("此插件没有可编辑的参数")))
         .into_any_element()
 }
 
@@ -1165,6 +1156,7 @@ pub(crate) fn native_editor_size(id: &str) -> (f32, f32) {
         dsp::COMPRESSOR_ID | dsp::GATE_ID => (880., 740.),
         dsp::MULTIBAND_ID | dsp::FILTER_ID | dsp::SIMPLON_ID | dsp::SATURATION_ID => (900., 780.),
         dsp::MICRO_ID => (720., 670.),
+        verdant_plugins::BUILTIN_GAIN_ID => (520., 280.),
         _ => (800., 720.),
     }
 }
@@ -1212,7 +1204,7 @@ pub(crate) fn render_builtin_editor(ed: &Editor, editor: &Entity<Editor>, owner:
             dsp::SATURATION_ID => suite::saturation_bands(ed, editor, owner, slot, key, params, cx),
             dsp::MULTIBAND_ID => suite::multiband(ed, editor, owner, slot, key, params, cx),
             dsp::FILTER_ID | dsp::SIMPLON_ID | dsp::MICRO_ID => suite::filters(ed, editor, owner, slot, key, id, params, cx),
-            _ => generic_editor(ed, editor, owner, slot, key, params),
+            _ => generic_editor(ed, editor, owner, slot, key, params, cx),
         };
         div().flex().flex_col().gap(gpui::rems(10./16.))
             .child(signal::compact(ed, owner, slot, key)).child(body)
@@ -1230,6 +1222,7 @@ enum ChainAction {
     Bypass { slot: usize, expected_key: Option<InsertKey> },
     Menu { slot: usize, expected_key: Option<InsertKey> },
     AddBuiltin(&'static str),
+    Add(usize),
     Browse(usize),
 }
 
@@ -1243,20 +1236,20 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
     let revision = ed.revision();
     let owner = DeviceTarget::Track(track.clone());
     let guard_track = track.clone();
-    let allowed = Rc::new(move |ed: &Editor, window: &Window| {
+    let allowed = Rc::new(move |ed: &Editor| {
         ed.project().project_id == project && ed.document_generation == generation && ed.revision() == revision
-            && ed.project().track(&guard_track).is_some() && DeviceScope::for_window(window).allows(&owner, ed)
+            && ed.project().track(&guard_track).is_some() && ed.shows_device_owner(&owner)
             && device_input_available(ed) && !ed.inserts_loading
             && match action {
                 ChainAction::Bypass { slot, expected_key } | ChainAction::Menu { slot, expected_key } =>
                     ed.live_insert(&guard_track, slot).map(|handle| handle.key()) == expected_key,
-                ChainAction::AddBuiltin(_) | ChainAction::Browse(_) => true,
+                ChainAction::AddBuiltin(_) | ChainAction::Add(_) | ChainAction::Browse(_) => true,
             }
     });
     let before_cancel = allowed.clone();
     let bypass_track = track.clone();
     let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, window, cx| {
-        if !allowed(ed, window) || !may_begin_device_input(ed) { return; }
+        if !allowed(ed) || !may_begin_device_input(ed) { return; }
         match action {
             ChainAction::Bypass { slot, expected_key } => {
                 if let Some(event) = event {
@@ -1272,7 +1265,7 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
                 let specs = ed.insert_specs(&track);
                 let Some(spec) = specs.get(slot) else { return };
                 let items = vec![
-                    I::action("打开原生插件窗口", AppCommand::OpenInsertEditor { track: track.clone(), slot, expected_key })
+                    I::action("打开插件界面", AppCommand::OpenInsertEditor { track: track.clone(), slot, expected_key })
                         .enabled(ed.live_insert(&track, slot).is_some_and(|h| h.has_editor() || h.spec().format == "builtin")),
                     I::action(if spec.bypass { "启用" } else { "旁通" }, AppCommand::BypassInsert { track: track.clone(), slot, expected_key }),
                     I::separator(),
@@ -1281,13 +1274,24 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
                 ed.show_menu(event.map(|event| event.position()).unwrap_or_else(|| window.mouse_position()), items, window, cx);
             }
             ChainAction::AddBuiltin(id) => ed.add_insert(&track, "builtin", id, cx),
+            ChainAction::Add(slot) => {
+                use crate::menu::MenuItem as I;
+                let mut items = Vec::new();
+                for (title, effects) in EFFECT_GROUPS {
+                    items.push(I::header(title));
+                    items.extend(effects.iter().map(|&(id, _, purpose)| I::action(dsp::short_label(id).unwrap_or(id),
+                        AppCommand::AddInsert { track: track.clone(), format: "builtin".into(), id: id.into() }).with_hint(purpose)));
+                }
+                items.extend([I::separator(), I::action("浏览插件…", AppCommand::PluginAdd { track: track.clone(), slot })]);
+                ed.show_menu(event.map(|event| event.position()).unwrap_or_else(|| window.mouse_position()), items, window, cx);
+            }
             ChainAction::Browse(slot) => ed.open_plugin_browser(track.clone(), slot, cx),
         }
     });
     Rc::new(move |event, window, cx| {
         let current = editor.upgrade().is_some_and(|editor| {
             let ed = editor.read(cx);
-            if !before_cancel(ed, window) { return false; }
+            if !before_cancel(ed) { return false; }
             if let (ChainAction::Bypass { slot, .. }, Some(event)) = (action, event) {
                 let bypass = !event.selected();
                 // An idempotent source proposal must not cancel a held preview.
@@ -1312,18 +1316,16 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
     let keyed = verdant_service::project_audio::sidechain_source(spec).is_some();
     let title = builtin.and_then(dsp::short_label).map_or(spec.name.clone(), str::to_string);
     let header = div().flex().items_center().gap(gpui::rems(10.0/16.)).h(gpui::rems(32.0/16.))
-        .child(suite::command_button(action(SharedString::from(format!("device-power-{slot}")), "效果器旁通").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))).role(Role::Switch)
-            .aria_label("启用效果器").aria_selected(on).tab_index(0).cursor_pointer().child(crate::view::switch(on, th)),
+        .child(semantic_click(crate::ui::adw::bare(SharedString::from(format!("device-power-{slot}")), "启用效果器").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}")))
+            .role(Role::Switch).selected(on).child(crate::ui::adw::switch(on)),
             chain_command(ed, track.clone(), ChainAction::Bypass { slot, expected_key }, cx)))
         .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(if on { th.text } else { th.text_secondary }).child(title))
         .when(keyed, |d| d.child(div().px(gpui::rems(8.0/16.)).h(gpui::rems(22.0/16.)).flex().items_center().rounded(gpui::rems(11.0/16.)).bg(with_alpha(th.accent, 0.18)).text_xs().text_color(th.accent).child("侧链")))
-        .child(suite::command_button(action(SharedString::from(format!("device-menu-{slot}")), "效果器菜单").authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))).role(Role::Button).aria_label("效果器菜单").tab_index(0).size(gpui::rems(28.0/16.)).rounded(gpui::rems(6.0/16.))
-            .flex().items_center().justify_center().hover(move |s| s.bg(th.hover)).active(move |s| s.bg(th.control_pressed)).cursor_pointer()
-            .child(svg().path(icon("menu")).size(gpui::rems(14.0/16.)).text_color(th.text)),
+        .child(semantic_click(crate::ui::adw::icon_button(SharedString::from(format!("device-menu-{slot}")), "menu", "效果器菜单").compact().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}:{expected_key:?}"))),
             chain_command(ed, track.clone(), ChainAction::Menu { slot, expected_key }, cx)));
     let body = match params {
         Some((key, params)) if builtin.is_some() => render_builtin_editor(ed, editor, &owner, slot, key, &params, cx),
-        Some((key, params)) => generic_editor(ed, editor, &owner, slot, key, &params),
+        Some((key, params)) => generic_editor(ed, editor, &owner, slot, key, &params, cx),
         None => div().h(gpui::rems(120.0/16.)).flex().items_center().justify_center().text_sm().text_color(th.text_secondary)
             .child(if handle.is_some() { "正在读取参数…" } else { "插件未载入（标识与状态已保留）" }).into_any_element(),
     };
@@ -1335,22 +1337,58 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
         .into_any_element()
 }
 
-fn add_card(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor>) -> gpui::AnyElement {
+/// The effects by what they do to the sound: id, icon and what one is for.
+const EFFECT_GROUPS: [(&str, &[(&str, &str, &str)]); 3] = [
+    ("动态", &[
+        (dsp::COMPRESSOR_ID, "fx-compressor", "收窄响度起伏"),
+        (dsp::MULTIBAND_ID, "fx-multiband", "分频段压缩"),
+        (dsp::LIMITER_ID, "fx-limiter", "守住峰值上限"),
+        (dsp::GATE_ID, "fx-gate", "静音底噪"),
+        (dsp::DEESSER_ID, "fx-deesser", "压住刺耳齿音"),
+    ]),
+    ("音色", &[
+        (dsp::EQ_ID, "fx-eq", "按频率增减"),
+        (dsp::SATURATION_ID, "fx-saturation", "增添谐波与厚度"),
+        (dsp::FILTER_ID, "fx-filter", "随节奏扫频"),
+        (dsp::SIMPLON_ID, "fx-dual", "高通与低通并用"),
+        (dsp::MICRO_ID, "fx-micro", "一个旋钮的滤波"),
+    ]),
+    ("空间", &[
+        (dsp::REVERB_ID, "fx-reverb", "放进一个房间"),
+        (dsp::DELAY_ID, "fx-delay", "节奏化的回声"),
+    ]),
+];
+
+/// What an empty chain shows: every effect, one press away.
+fn effect_picker(ed: &Editor, track: &TrackId, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
-    let pill = |id: SharedString, label: &str| action(id, label.to_string()).authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}"))).role(Role::Button).aria_label(label.to_string()).tab_index(0).h(gpui::rems(32.0/16.)).px(gpui::rems(12.0/16.))
-        .flex().items_center().rounded(gpui::rems(6.0/16.)).bg(th.control).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(th.checked))
-        .cursor_pointer().text_sm().child(label.to_string());
-    let effects = dsp::EFFECT_IDS.iter().map(|&id| {
-        suite::command_button(pill(SharedString::from(format!("device-add-{id}")), dsp::short_label(id).unwrap_or(id)),
-            chain_command(ed, track.clone(), ChainAction::AddBuiltin(id), cx))
-    });
-    div().id("device-add").flex_none().w(gpui::rems(220.0/16.)).flex().flex_col().gap(gpui::rems(8.0/16.)).p(gpui::rems(14.0/16.)).rounded(gpui::rems(12.0/16.))
-        .border_1().border_color(th.shade)
-        .child(div().text_sm().font_weight(FontWeight::BOLD).child("添加效果器"))
-        .child(div().flex().flex_wrap().gap(gpui::rems(6.0/16.)).children(effects))
-        .child(suite::command_button(pill("device-add-browse".into(), "浏览插件…"),
-            chain_command(ed, track.clone(), ChainAction::Browse(slot), cx)))
+    let authority = UiAuthority::for_editor(ed).with_scope(format!("{track}:0"));
+    let row = |id: SharedString, icon: &'static str, name: &str, purpose: &'static str| {
+        crate::ui::adw::button(id, name.to_string()).icon(icon).row().authority(authority.clone())
+            .child(div().flex_1().min_w_0().truncate().text_right().text_xs().text_color(th.text_secondary).child(purpose))
+    };
+    let mut groups: Vec<_> = EFFECT_GROUPS.iter().map(|(title, effects)| {
+        effects.iter().fold(crate::view::section(title, th), |group, &(id, icon, purpose)| {
+            group.flush_child(semantic_click(row(SharedString::from(format!("device-add-{id}")), icon, dsp::short_label(id).unwrap_or(id), purpose),
+                chain_command(ed, track.clone(), ChainAction::AddBuiltin(id), cx)))
+        })
+    }).collect();
+    let hosted = crate::view::section("插件", th).flush_child(semantic_click(row("device-add-browse".into(), "plus", "浏览插件…", "VST3 · CLAP · AU"),
+        chain_command(ed, track.clone(), ChainAction::Browse(0), cx)));
+    let last = groups.pop();
+    let column = || div().flex_1().min_w(px(280.)).max_w(px(400.)).flex().flex_col().gap(px(18.));
+    div().id("device-add").role(Role::Group).aria_label("添加效果器").w_full().flex().flex_wrap().items_start().gap_y(px(18.))
+        .children(groups.into_iter().map(|group| column().child(group)))
+        .child(column().children(last).child(hosted))
+        // Empty columns keep the last row as narrow as the full ones.
+        .children((0..2).map(|_| column()))
         .into_any_element()
+}
+
+/// The end of a chain: one control that offers the next effect.
+fn add_button(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor>) -> gpui::AnyElement {
+    semantic_click(crate::ui::adw::button("device-add", "添加效果器").icon("plus").drops().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}"))),
+        chain_command(ed, track.clone(), ChainAction::Add(slot), cx)).into_any_element()
 }
 
 /// The device view for the selected track.
@@ -1377,14 +1415,15 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     let empty = cards.is_empty();
     div().id("device-view").role(Role::Group).aria_label(format!("{name} 的效果器链"))
         .track_focus(&ed.focus_devices)
-        .size_full().flex().flex_col().bg(th.view).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
+        .size_full().flex().flex_col().bg(th.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
         .child(div().h(gpui::rems(40.0/16.)).flex_none().px(gpui::rems(16.0/16.)).flex().items_center().gap(gpui::rems(8.0/16.))
             .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(name))
-            .child(div().text_sm().text_color(th.text_secondary).child(if empty { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") })))
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(th.text_secondary).child(if count == 0 { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") }))
+            .when(!empty, |d| d.child(add_button(ed, &track, count, cx))))
         .child(viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
             .children(cards)
-            .child(add_card(ed, &track, count, cx)))
+            .when(empty, |d| d.child(effect_picker(ed, &track, cx))))
         .into_any_element()
 }
 
@@ -1777,6 +1816,12 @@ mod native_tests {
         crate::native_test_support::frames(window, cx);
         // Move focus from the knob (first focusable child) to the EQ band tab, then activate via Space.
         cx.simulate_keystrokes(window.into(), "tab space");
+        // A button acts when the key comes up, as it does for the pointer.
+        window.update(cx, |_, window, cx| {
+            window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+            }), cx);
+        }).unwrap();
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, window, cx| {
             assert_eq!(selected_band(host.editor.read(cx), host.target.key, dsp::EQ_BANDS), 2,
@@ -2288,7 +2333,7 @@ mod native_tests {
             assert!(host.editor.read(cx).interaction.device_drag().is_none());
         }).unwrap();
         crate::native_test_support::frames(second, cx);
-        second.update(cx, |host, window, cx| {
+        second.update(cx, |_, window, cx| {
             assert!(window.captured_hitbox().is_none());
             up(window, cx);
         }).unwrap();

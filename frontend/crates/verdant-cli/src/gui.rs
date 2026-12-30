@@ -19,7 +19,8 @@ Open the graphical editor explicitly. By default this command returns after laun
   --gui-binary    Explicit editor executable (otherwise use the same installation)
 GUI OPTIONS include PROJECT.verp, --import FILE, --silent-audio, --appearance light|dark,
 --worker-binary PATH, --plughost PATH, --workspace DIR, and --voice-package DIR.
-Put launcher options before GUI arguments. GUI logs are written separately from CLI output.
+--wait may also follow the project. Put the other launcher options before GUI
+arguments. GUI logs are written separately from CLI output.
 ";
 
 fn program(name: &str) -> OsString {
@@ -227,9 +228,11 @@ pub(crate) fn run(args: &[OsString], writer: &mut impl Write) -> io::Result<u8> 
     let mut mode = Mode::Text;
     let mut binary = None;
     let mut index = 0;
+    let mut literal = false;
     while let Some(arg) = args.get(index) {
         if arg == "--" {
             index += 1;
+            literal = true;
             break;
         }
         if arg == "--help" || arg == "-h" {
@@ -257,6 +260,17 @@ pub(crate) fn run(args: &[OsString], writer: &mut impl Write) -> io::Result<u8> 
         }
         index += 1;
     }
+    // `verdant gui PROJECT --wait` reads naturally, and the editor has no such
+    // option. After `--worker-arg` the word belongs to the worker.
+    let mut gui_args = args[index..].to_vec();
+    if !literal {
+        while let Some(at) = (0..gui_args.len())
+            .find(|&at| gui_args[at] == "--wait" && (at == 0 || gui_args[at - 1] != "--worker-arg"))
+        {
+            gui_args.remove(at);
+            wait = true;
+        }
+    }
     let outcome = (|| {
         if wait && check {
             return Err(invalid("choose only one of --wait or --check"));
@@ -266,7 +280,7 @@ pub(crate) fn run(args: &[OsString], writer: &mut impl Write) -> io::Result<u8> 
         if check {
             return Ok(json!({"executable": plan.executable, "launched": false, "wait": false}));
         }
-        let (pid, log, exit_code) = launch_gui(&plan, &args[index..], wait)
+        let (pid, log, exit_code) = launch_gui(&plan, &gui_args, wait)
             .map_err(|error| CliError::new("IO_ERROR", error.to_string()))?;
         let result = json!({
             "executable": plan.executable, "launched": true, "pid": pid,

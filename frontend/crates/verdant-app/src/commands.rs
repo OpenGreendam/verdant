@@ -5,14 +5,13 @@
 //! `WorkflowShortcut`, `FileCommand`, `CommandId`, and `SuiteAction` with one
 //! compile-time-exhaustive `AppCommand` GPUI action.
 
-use std::cell::RefCell;
 use std::ops::Range;
 use std::path::PathBuf;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Hsla, IntoElement, Render, Role, SharedString,
-    UniformListScrollHandle, WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, div,
-    prelude::*, px, size, uniform_list,
+    App, AppContext, Context, IntoElement, Render, Role, SharedString,
+    UniformListScrollHandle, WeakEntity, Window, div,
+    prelude::*, px, uniform_list,
 };
 #[cfg(not(target_os = "android"))]
 use gpui::{Menu, MenuItem as OsMenuItem};
@@ -26,9 +25,11 @@ use crate::editor::integrations::IntegrationAction;
 use crate::editor::{Bottom, Editor, LaneTool, Tool, TopMenu};
 use crate::export::ExportSetting;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection, reveal_uniform_item};
-use crate::ui::controls::{Action, Activation, action};
+use crate::ui::adw::Button;
+use crate::ui::Activation;
 use crate::ui::scroll::Engine;
 use crate::ui::UiAuthority;
+use crate::windows::{InnerFrame, InnerOptions};
 
 /// Deterministic parameter assignment payload (`Eq`-compatible via bit representation).
 #[derive(Clone, Debug)]
@@ -267,7 +268,6 @@ pub enum AppCommand {
         format: String,
         id: String,
     },
-    #[allow(dead_code)]
     AddInsert {
         track: TrackId,
         format: String,
@@ -566,76 +566,22 @@ pub fn dispatch_select<T: SelectTarget>(
     target.set_select(id, arg, validated.id, window, cx);
 }
 
-pub(crate) fn command_surface(
-    ed: &Editor,
-    cmd: &AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
-) -> Action {
-    let label: SharedString = label.into();
-    action(key, label.clone())
-        .authority(UiAuthority::for_editor(ed).with_scope(format!("{cmd:?}")))
-        .flex()
-        .items_center()
-        .justify_center()
-        .px(px(6.0))
-        .py(px(3.0))
-        .rounded(px(3.0))
-        .text_xs()
-        .text_color(fg)
-        .bg(bg)
-        .hover(move |s| s.bg(hover))
-        .child(label)
-}
-
-#[allow(dead_code)]
-pub(crate) fn command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
-    cx: &mut Context<Editor>,
-) -> Action {
-    command_surface(ed, &cmd, label, key, fg, bg, hover).on_click(cx.listener(
-        move |target, _: &Activation, window, cx| {
-            target.run_command(cmd.clone(), window, cx);
-        },
-    ))
-}
-
 pub(crate) fn select_control(
     ed: &Editor,
     id: SelectId,
     arg: CommandArg,
     current_option: &str,
     key: impl Into<gpui::ElementId>,
-    fg: Hsla,
-    bg: Hsla,
-    hover: Hsla,
     cx: &mut Context<Editor>,
-) -> Action {
+) -> Button {
     let spec = select(id);
     assert_eq!(spec.arg, arg.kind(), "select argument mismatch");
     let resolved = spec.option_or_default(current_option);
-    action(key, spec.label)
+    crate::ui::adw::button(key, resolved.label)
+        .aria_label(spec.label)
+        .fill()
+        .drops()
         .authority(UiAuthority::for_editor(ed).with_scope(format!("{id:?}:{arg:?}:{current_option}")))
-        .role(Role::ComboBox)
-        .flex()
-        .items_center()
-        .px(px(8.0))
-        .py(px(4.0))
-        .rounded(px(5.0))
-        .text_xs()
-        .text_color(fg)
-        .bg(bg)
-        .hover(move |s| s.bg(hover))
-        .child(div().flex_1().min_w_0().truncate().child(resolved.label))
         .on_click(cx.listener(move |target, ev: &Activation, window, cx| {
             target.open_select(id, arg.clone(), ev.position(), window, cx);
         }))
@@ -1293,11 +1239,8 @@ impl SelectTarget for Editor {
 // Undo History Panel
 // ---------------------------------------------------------------------------
 
-thread_local! {
-    static HISTORY_WINDOW: RefCell<Option<WindowHandle<HistoryPanel>>> = const { RefCell::new(None) };
-}
-
 struct HistoryPanel {
+    frame: InnerFrame,
     editor: WeakEntity<Editor>,
     scroll: UniformListScrollHandle,
     selected: usize,
@@ -1308,41 +1251,12 @@ impl Editor {
     /// Opens or focuses the project's undo history window.
     pub fn show_history_panel(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let editor = cx.weak_entity();
-        cx.defer(move |cx| {
-            let Some(owner) = editor.upgrade() else {
-                return;
-            };
-            if let Some(handle) = HISTORY_WINDOW.with(|open| *open.borrow()) {
-                if handle.update(cx, |_, window, _| window.activate_window()).is_ok() {
-                    return;
-                }
-            }
-            let bounds = Bounds::centered(None, size(px(440.0), px(560.0)), cx);
-            match cx.open_window(
-                WindowOptions {
-                    window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    app_id: Some("verdant".into()),
-                    ..Default::default()
-                },
-                |window, cx| {
-                    window.set_window_title("撤销历史 — Verdant");
-                    cx.new(|cx| {
-                        cx.observe(&owner, |_, _, cx| cx.notify()).detach();
-                        HistoryPanel {
-                            editor,
-                            scroll: UniformListScrollHandle::new(),
-                            selected: 0,
-                            displayed: None,
-                        }
-                    })
-                },
-            ) {
-                Ok(handle) => HISTORY_WINDOW.with(|open| *open.borrow_mut() = Some(handle)),
-                Err(error) => owner.update(cx, |ed, cx| {
-                    ed.notice(format!("无法打开撤销历史：{error}"));
-                    cx.notify();
-                }),
-            }
+        let owner = cx.entity();
+        crate::windows::embed(editor.clone(), InnerOptions::new("history", "撤销历史", 440.0, 560.0), cx, move |frame, _, cx| {
+            cx.new(|cx| {
+                cx.observe(&owner, |_, _, cx| cx.notify()).detach();
+                HistoryPanel { frame, editor, scroll: UniformListScrollHandle::new(), selected: 0, displayed: None }
+            })
         });
     }
 
@@ -1569,7 +1483,7 @@ impl Render for HistoryPanel {
                     return;
                 }
                 match event {
-                    CollectionEvent::Close => window.remove_window(),
+                    CollectionEvent::Close => panel.frame.close(window, cx),
                     CollectionEvent::Select { index, .. } if index <= count => {
                         panel.selected = index;
                         cx.notify();
@@ -1699,9 +1613,9 @@ mod tests {
 
     #[gpui::test]
     fn history_window_uses_native_collection_selection_before_domain_jump(cx: &mut TestAppContext) {
-        let kept = std::rc::Rc::new(RefCell::new(None::<Entity<Editor>>));
+        let kept = std::rc::Rc::new(std::cell::RefCell::new(None::<Entity<Editor>>));
         let retain = kept.clone();
-        let window = cx.open_window(size(px(440.0), px(560.0)), move |window, cx| {
+        let window = cx.open_window(gpui::size(px(440.0), px(560.0)), move |window, cx| {
             let editor = cx.new(|cx| Editor::for_native_test(Project::new_empty(), window, cx));
             editor.update(cx, |ed, cx| {
                 for name in ["First edit", "Second edit"] {
@@ -1717,6 +1631,7 @@ mod tests {
             });
             *retain.borrow_mut() = Some(editor.clone());
             HistoryPanel {
+                frame: InnerFrame::default(),
                 editor: editor.downgrade(),
                 scroll: UniformListScrollHandle::new(),
                 selected: 0,

@@ -103,6 +103,8 @@ CLAP 使用可选 render 扩展，明确要求实时硬件的插件拒绝离线�
 
 ## 原生窗口
 
+内置效果器和乐器的界面是主窗口里的内嵌窗口，不经过宿主。以下只适用于第三方插件：它们的界面由宿主进程打开系统窗口。
+
 编辑器在宿主主线程运行：Linux X11 父窗口、Windows HWND、macOS NSView。Linux Wayland 桌面须提供 XWayland／`DISPLAY`，目前无原生 Wayland 插件编辑器协议。Windows 和 AppKit 消息队列独立服务；CLAP 主线程回调、POSIX FD、定时器和 GUI 请求单独服务。
 
 先执行插件 destroy／removed／移除子视图，再释放父窗口。CLAP `gui.suggest_title` 仅用于插件自有浮动窗口，嵌入窗口由宿主设置标题。实际验收须覆盖打开、修改参数、尺寸变化、关闭、重开与实例释放。

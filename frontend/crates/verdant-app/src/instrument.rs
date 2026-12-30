@@ -214,7 +214,7 @@ pub fn instrument_card(ed: &mut Editor, editor: &Entity<Editor>, track: &TrackId
         .child(div().flex().items_center().gap(px(10.0)).h(px(32.0))
             .child(gpui::svg().path(crate::assets::icon("instrument")).size(px(18.0)).text_color(th.accent))
             .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::BOLD).child(name))
-            .child(crate::ui_controls::selectable_button("instrument-open", "打开界面", false, th)
+            .child(crate::ui::adw::button("instrument-open", "打开界面")
                 .on_click(cx.listener(move |ed, _, _, cx| ed.open_builtin_instrument_editor(&open_track, cx))))
             .child(presets).child(chooser))
         .child(body)

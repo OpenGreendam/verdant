@@ -560,8 +560,7 @@ mod __pui_generated {
         ) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
-            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
-            let mut effect_2: Option<(VerdantCollectionControlData6,)> = None;
+            let mut effect_1: Option<(VerdantCollectionControlData6,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
@@ -569,13 +568,13 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_0.write(arg_0);
-            effect_1 = Some((VerdantCollectionControlData0 {
+            let local_2: VerdantCollectionControlData0 = VerdantCollectionControlData0 {
                 index: arg_0,
                 extend: arg_1,
-            },));
+            };
             if arg_3 {
                 pending_2.write(arg_0);
-                effect_2 = Some((VerdantCollectionControlData6 { index: arg_0 },));
+                effect_1 = Some((VerdantCollectionControlData6 { index: arg_0 },));
             }
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
@@ -590,11 +589,9 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
+            cx.emit(VerdantCollectionControlSignal::selected(local_2));
             if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::selected(prepared_3.0));
-            }
-            if let Some(prepared_4) = effect_2.take() {
-                cx.emit(VerdantCollectionControlSignal::revealed(prepared_4.0));
+                cx.emit(VerdantCollectionControlSignal::revealed(prepared_3.0));
             }
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
@@ -608,8 +605,6 @@ mod __pui_generated {
             arg_2: String,
         ) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
-            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
-            let mut effect_2: Option<(VerdantCollectionControlData0,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
@@ -617,14 +612,14 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_0.write(arg_0);
-            effect_1 = Some((VerdantCollectionControlData0 {
+            let local_1: VerdantCollectionControlData0 = VerdantCollectionControlData0 {
                 index: arg_0,
                 extend: arg_1,
-            },));
-            effect_2 = Some((VerdantCollectionControlData0 {
+            };
+            let local_2: VerdantCollectionControlData0 = VerdantCollectionControlData0 {
                 index: arg_0,
                 extend: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= p::diff_f64(self.field_0, next);
@@ -634,12 +629,8 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::selected(prepared_3.0));
-            }
-            if let Some(prepared_4) = effect_2.take() {
-                cx.emit(VerdantCollectionControlSignal::activated(prepared_4.0));
-            }
+            cx.emit(VerdantCollectionControlSignal::selected(local_1));
+            cx.emit(VerdantCollectionControlSignal::activated(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -651,21 +642,18 @@ mod __pui_generated {
             arg_1: bool,
             arg_2: String,
         ) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantCollectionControlData0,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
             if self.props.count == 0.0 {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantCollectionControlData0 {
+            let local_1: VerdantCollectionControlData0 = VerdantCollectionControlData0 {
                 index: arg_0,
                 extend: arg_1,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::activated(prepared_2.0));
-            }
+            cx.emit(VerdantCollectionControlSignal::activated(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -678,7 +666,6 @@ mod __pui_generated {
             arg_2: String,
         ) -> ActionOutcome {
             let mut pending_0 = p::PendingWrite::new(&self.field_0);
-            let mut effect_1: Option<(VerdantCollectionControlData1,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
@@ -686,10 +673,10 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_0.write(arg_0);
-            effect_1 = Some((VerdantCollectionControlData1 {
+            let local_1: VerdantCollectionControlData1 = VerdantCollectionControlData1 {
                 index: arg_0,
                 selected: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_0.finish() {
                 changed |= p::diff_f64(self.field_0, next);
@@ -699,11 +686,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::selectionChanged(
-                    prepared_2.0,
-                ));
-            }
+            cx.emit(VerdantCollectionControlSignal::selectionChanged(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -715,33 +698,28 @@ mod __pui_generated {
             arg_1: f64,
             arg_2: String,
         ) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantCollectionControlData2,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantCollectionControlData2 {
+            let local_1: VerdantCollectionControlData2 = VerdantCollectionControlData2 {
                 hasIndex: arg_0,
                 index: arg_1,
                 cursor: self.field_0,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::expanded(prepared_2.0));
-            }
+            cx.emit(VerdantCollectionControlSignal::expanded(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_26(&mut self, cx: &mut Cx<Self>, arg_0: String) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantCollectionControlData5,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_0.as_str() {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantCollectionControlData5 { authority: arg_0 },));
+            let local_1: VerdantCollectionControlData5 =
+                VerdantCollectionControlData5 { authority: arg_0 };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::closed(prepared_2.0));
-            }
+            cx.emit(VerdantCollectionControlSignal::closed(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -753,23 +731,18 @@ mod __pui_generated {
             arg_1: bool,
             arg_2: String,
         ) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantCollectionControlData3,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_2.as_str() {
                 return ActionOutcome::Committed;
             }
             if self.props.count == 0.0 {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantCollectionControlData3 {
+            let local_1: VerdantCollectionControlData3 = VerdantCollectionControlData3 {
                 index: arg_0,
                 keyboard: arg_1,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::contextRequested(
-                    prepared_2.0,
-                ));
-            }
+            cx.emit(VerdantCollectionControlSignal::contextRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -782,21 +755,16 @@ mod __pui_generated {
             arg_2: bool,
             arg_3: String,
         ) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantCollectionControlData4,)> = None;
             if self.props.disabled || self.props.authority.as_str() != arg_3.as_str() {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantCollectionControlData4 {
+            let local_1: VerdantCollectionControlData4 = VerdantCollectionControlData4 {
                 key: arg_0,
                 shift: arg_1,
                 command: arg_2,
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantCollectionControlSignal::commandRequested(
-                    prepared_2.0,
-                ));
-            }
+            cx.emit(VerdantCollectionControlSignal::commandRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

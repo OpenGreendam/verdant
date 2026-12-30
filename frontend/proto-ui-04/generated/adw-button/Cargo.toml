@@ -1,5 +1,5 @@
 [package]
-name = "generated-gpui-verdant-action-control"
+name = "generated-gpui-adw-button"
 version = "0.1.0"
 edition = "2021"
 publish = false
@@ -11,4 +11,4 @@ path = "Component.rs"
 [dependencies]
 gpui = { workspace = true }
 # One shared support crate for every generated component in this workspace.
-proto-ui-gpui-support = { path = "../../../crates/proto-ui-gpui-support", features = ["gpui-blanket-into-element"] }
+proto-ui-gpui-support = { path = "../../../crates/proto-ui-gpui-support" }

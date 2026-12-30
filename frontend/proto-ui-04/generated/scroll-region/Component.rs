@@ -431,7 +431,6 @@ mod __pui_generated {
             let mut pending_5 = p::PendingWrite::new(&self.field_5);
             let mut pending_6 = p::PendingWrite::new(&self.field_6);
             let mut pending_7 = p::PendingWrite::new(&self.field_7);
-            let mut effect_1: Option<(VerdantScrollRegionData1,)> = None;
             if *pending_5.read()
                 && *pending_6.read() == arg_0
                 && pending_7.read().as_str() == arg_1.as_str()
@@ -441,10 +440,10 @@ mod __pui_generated {
             pending_5.write(true);
             pending_6.write(arg_0);
             pending_7.write(String::from(arg_1.as_str()));
-            effect_1 = Some((VerdantScrollRegionData1 {
+            let local_1: VerdantScrollRegionData1 = VerdantScrollRegionData1 {
                 index: arg_0,
                 authority: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_5.finish() {
                 changed |= self.field_5 != next;
@@ -462,9 +461,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantScrollRegionSignal::revealRequested(prepared_2.0));
-            }
+            cx.emit(VerdantScrollRegionSignal::revealRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }

@@ -23,7 +23,7 @@ impl Render for Harness {
 }
 
 fn fixture(key: &'static str, cx: &mut TestAppContext) -> gpui::WindowHandle<Harness> {
-    cx.open_window(size(px(300.), px(160.)), |window, cx| {
+    cx.open_window(gpui::size(px(300.), px(160.)), |window, cx| {
         let editor = cx.new(|cx| {
             let mut project = verdant_domain::Project::new_empty();
             let mut spec = InsertSpec::new("fixture-missing", "rcip-bypass", "RCIP insert", "");
@@ -72,7 +72,7 @@ fn fixture(key: &'static str, cx: &mut TestAppContext) -> gpui::WindowHandle<Har
 }
 
 fn click_action(window: &mut Window, label: &str, cx: &mut gpui::App) {
-    let center = crate::ui::controls::test_action_bounds(window, label, cx)
+    let center = crate::ui::test_press::bounds(window, label, cx)
         .expect("mounted action control bounds")
         .center();
     window.dispatch_event(
@@ -133,7 +133,7 @@ fn master_bypass_rejects_retired_document_replaced_slot_and_newly_busy_chain(cx:
             crate::native_test_support::frames(window, cx);
             let (revision, expected) = window
                 .update(cx, |host, window, cx| {
-                    let center = crate::ui::controls::test_action_bounds(window, "主总线插入 1 旁通", cx)
+                    let center = crate::ui::test_press::bounds(window, "主总线插入 1 旁通", cx)
                         .expect("mounted master bypass bounds")
                         .center();
                     window.dispatch_event(
@@ -193,7 +193,7 @@ impl Render for TrackHarness {
 }
 
 fn track_fixture(cx: &mut TestAppContext) -> gpui::WindowHandle<TrackHarness> {
-    cx.open_window(size(px(720.), px(400.)), |window, cx| {
+    cx.open_window(gpui::size(px(720.), px(400.)), |window, cx| {
         let editor = cx.new(|cx| {
             let mut project = verdant_domain::Project::new_empty();
             let mut spec = InsertSpec::new("fixture-missing", "rcip-device-power", "RCIP device", "");

@@ -21,7 +21,7 @@ use crate::ui::UiAuthority;
 use crate::ui::collection::{
     CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps,
 };
-use crate::ui::controls::{Activation, action};
+use crate::ui::Activation;
 use crate::ui::gesture_surface::{
     self, PointerPhase, SelectionPolicy, SurfaceCommand, SurfaceOperation,
 };
@@ -98,9 +98,9 @@ impl ArrangeCache {
                             .filter(|d| d.note_id.as_ref().is_none_or(|id| note_ids.contains(id)))
                             .collect();
                         let label = match errors.first() {
-                            Some(first) if errors.len() > 1 => format!("预检未通过 · {} 处错误 · {}", errors.len(), first.message),
-                            Some(first) => format!("预检未通过 · {}", first.message),
-                            None => "预检未通过 · 含错误".into(),
+                            Some(first) if errors.len() > 1 => format!("{} 处错误 · {}", errors.len(), first.message),
+                            Some(first) => format!("{}", first.message),
+                            None => "含错误".into(),
                         };
                         index.blocked_labels.push(label);
                         index.regions.push(Region { start: p.start_tick, end: p.end_tick, kind: RegionKind::Blocked(index.blocked_labels.len() - 1) });
@@ -112,9 +112,9 @@ impl ArrangeCache {
                         .collect();
                     if let Some(first) = errors.first() {
                         let label = if errors.len() > 1 {
-                            format!("预检未通过 · {} 处错误 · {}", errors.len(), first.message)
+                            format!("{} 处错误 · {}", errors.len(), first.message)
                         } else {
-                            format!("预检未通过 · {}", first.message)
+                            format!("{}", first.message)
                         };
                         index.blocked_labels.push(label);
                         index.regions.push(Region { start: index.start, end: index.end, kind: RegionKind::Blocked(index.blocked_labels.len() - 1) });
@@ -242,7 +242,7 @@ fn native_track_headers(
         let assistive = handle.clone();
         let assistive_auth = authority.clone();
         let route_label = crate::ui_controls::route_short_name(verdant_backend::adapter::desktop_route(ed.project(), track, ed.scheduler.capabilities.as_ref()));
-        let hdr_h = px(crate::ui_controls::HDR_BTN_H);
+        let _hdr_h = px(crate::ui_controls::HDR_BTN_H);
         div().id(SharedString::from(format!("track-{}", track.id))).role(gpui::Role::ListBoxOption).aria_label(track.name.clone()).aria_selected(selected)
             .h(px(ed.arrange_track_height as f32)).flex_none().w_full().flex().flex_col().justify_center().gap(px(4.0)).px(px(10.0))
             .bg(if selected { mix(th.surface, th.accent, 0.14) } else { th.surface }).border_b_1().border_color(th.shade)
@@ -262,18 +262,16 @@ fn native_track_headers(
             })
             .child(div().flex().items_center().gap(px(5.0))
                 .child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1)))
-                .child(action(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").size(px(11.0)).rounded(px(3.0)).bg(th.track(track.color.as_deref()))
+                .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").tooltip("切换轨道颜色")
+                    // The target is larger than the dot and overlaps the gaps beside it.
+                    .mx(px(-4.0)).child(div().size(px(18.0)).flex().items_center().justify_center()
+                        .child(div().size(px(10.0)).rounded_full().bg(th.track(track.color.as_deref()))))
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(if selected { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }).child(track.name.clone()))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), auto_expanded, cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)).aria_label("展开/收起自动化曲线"))
-                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), track.muted, cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0)))
-                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx)
-                    .h(hdr_h).w(px(23.0)).px(px(0.0)).rounded(px(4.0))
-                    .aria_selected(track.solo)
-                    .border_1().border_color(if track.solo { th.warning } else { th.control })
-                    .when(track.solo, |d| d.bg(th.warning).text_color(th.on_track()).font_weight(FontWeight::SEMIBOLD))))
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::ToggleTrackAutomation(track.id.clone()), "A", SharedString::from(format!("auto-btn-{}", track.id)), Some(auto_expanded), cx).mini().aria_label("展开/收起自动化曲线"))
+                .child(crate::ui_controls::selectable_command_button(ed, AppCommand::MuteTrack(Some(track.id.clone())), "M", SharedString::from(format!("hdr-mute-{}", track.id)), Some(track.muted), cx).mini())
+                .child(crate::view::command_button(ed, AppCommand::SoloTrack(Some(track.id.clone())), "S", SharedString::from(format!("hdr-solo-{}", track.id)), cx).mini()
+                    .selected(track.solo).when(track.solo, |button| button.variant(crate::ui::adw::Variant::Caution))))
             .child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
                 .child(match track.instrument() {
                     Some(spec) => format!("{} · {}", spec.get("name").and_then(serde_json::Value::as_str).unwrap_or("乐器"),
@@ -291,8 +289,8 @@ fn native_track_headers(
                     ("复制", "复制音频片段到播放头", AudioRegionEdit::Duplicate),
                     ("静音", "切换音频片段静音", AudioRegionEdit::Mute),
                 ].into_iter().map(|(label,description,edit)| {
-                    action(SharedString::from(format!("audio-region-{label}")), description).px(px(4.0)).rounded(px(2.0)).bg(th.control).cursor_pointer()
-                        .child(label).on_click(cx.listener(move |ed, _: &Activation, _window, cx| {
+                    crate::ui::adw::button(SharedString::from(format!("audio-region-{label}")), label).flat().compact().aria_label(description).tooltip(description)
+                        .on_click(cx.listener(move |ed, _: &Activation, _window, cx| {
                              edit_audio_region(ed,edit,cx);cx.stop_propagation();
                         }))
                 })))
@@ -339,8 +337,8 @@ fn native_region_lanes(editor: Entity<Editor>, input: gesture_surface::Input) ->
         });
         window.insert_hitbox(bounds, HitboxBehavior::Normal)
     }, move |bounds, hitbox, window, cx| {
-        let mut texts = Texts::new(); let mut labels = Vec::new();
-        paint_regions(&editor, bounds, window, cx, &mut texts, &mut labels); flush_texts(window, cx, bounds, texts);
+        let mut labels = Vec::new();
+        paint_regions(&editor, bounds, window, cx, &mut labels);
         for (clip_bounds, label) in labels { flush_texts(window, cx, clip_bounds, label); }
         let e = editor.clone(); let policy = input.clone();
         gesture_surface::install_pointer_input(&input, bounds, &hitbox, window, move |event, window, cx| {
@@ -403,7 +401,7 @@ fn edit_audio_region(ed:&mut Editor,edit:AudioRegionEdit,cx:&mut Context<Editor>
     })();if let Err(error)=result{ed.notice(error);}cx.notify();
 }
 
-fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Window, cx: &App, texts: &mut Texts, labels: &mut Vec<(Bounds<Pixels>, Texts)>) {
+fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Window, cx: &App, labels: &mut Vec<(Bounds<Pixels>, Texts)>) {
     let ed = editor.read(cx);
     let (th, vp, o) = (ed.theme, ed.arrange, bounds.origin);
     let (w, height) = (bounds.size.width.as_f32() as f64, bounds.size.height.as_f32() as f64);
@@ -439,12 +437,15 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                         };
                         (label, ed.render_audio.get(&(track.id.clone(), phrase)))
                     }
-                    RegionKind::Blocked(i) => (index.blocked_labels.get(i).cloned().unwrap_or_else(|| "预检未通过 · 含错误".into()), None),
+                    RegionKind::Blocked(i) => (index.blocked_labels.get(i).cloned().unwrap_or_else(|| "含错误".into()), None),
                     RegionKind::Pending => ("等待当前编辑的渲染预检".into(), None),
                 };
-                window.paint_quad(quad(b(left, body_y, (right - left).max(2.0), body_h, o), px(4.0), if blocked { th.control } else { mix(color, th.window, 0.5) },
-                    px(1.0), if blocked { th.error } else { color }, if blocked { BorderStyle::Dashed } else { BorderStyle::Solid }));
-                if right - left > 40.0 { texts.push((label, gpui::point(o.x + px(left as f32 + 4.0), o.y + px(body_y as f32)), 10.0, if blocked { th.error } else { th.text })); }
+                window.paint_quad(quad(b(left, body_y, (right - left).max(2.0), body_h, o), px(6.0), if blocked { mix(th.error, th.window, 0.86) } else { mix(color, th.window, 0.6) },
+                    px(0.0), color, BorderStyle::Solid));
+                if right - left > 40.0 {
+                    // Cut at the region's own edge, not at that of the timeline.
+                    labels.push((b(left, body_y, right - left - 4.0, body_h, o), vec![(label, gpui::point(o.x + px(left as f32 + 4.0), o.y + px(body_y as f32)), 10.0, if blocked { th.error } else { th.text })]));
+                }
                 let (notes_y, notes_h) = (body_y + 16.0, body_h - 18.0);
                 let notes = track.notes_in_range(region.start.max(from), region.end.min(to));
                 let note_span = |note: &verdant_domain::Note| {
@@ -463,7 +464,7 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                     for note in notes {
                         let (x, width) = note_span(note);
                         let y = notes_y + (1.0 - (note.midi_note - index.low) as f64 / pitch_span) * (notes_h - 3.0);
-                        window.paint_quad(fill(b(x, y, width, 2.0, o), if blocked { th.text_tertiary } else { color }));
+                        window.paint_quad(fill(b(x, y, width, 2.0, o), color));
                     }
                 };
                 if disjoint_markers {
@@ -867,12 +868,12 @@ mod blocked_label_tests {
         let mut cache = ArrangeCache::default();
         cache.rebuild(&project, Revision::new(1).unwrap(), Some(std::slice::from_ref(&plan)));
         let index = &cache.tracks[&track_id];
-        assert_eq!(index.blocked_labels, vec!["预检未通过 · 2 处错误 · 「熱」缺少已确认的读音".to_string()]);
+        assert_eq!(index.blocked_labels, vec!["2 处错误 · 「熱」缺少已确认的读音".to_string()]);
         // Diagnostics outside the blocked span must not leak into its label.
         let plan = PhrasePlan { blocked: vec![verdant_backend::BlockedPhrase { note_ids: vec![], start_tick: 0, end_tick: 960 }], ..track_plan(&project.tracks[0], Vec::new()) };
         let mut cache = ArrangeCache::default();
         cache.rebuild(&project, Revision::new(1).unwrap(), Some(std::slice::from_ref(&plan)));
-        assert_eq!(cache.tracks[&track_id].blocked_labels, vec!["预检未通过 · 含错误".to_string()]);
+        assert_eq!(cache.tracks[&track_id].blocked_labels, vec!["含错误".to_string()]);
     }
 }
 

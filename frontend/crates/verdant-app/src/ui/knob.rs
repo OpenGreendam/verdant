@@ -19,7 +19,7 @@ use verdant_session::ControlGesturePlanner;
 
 use super::{MoveGestureBinding, MoveGestureCancelReason, MoveGestureInput, MoveGestureLease, MoveGestureSample, UiAuthority};
 use crate::{
-    devices::{DeviceScope, DeviceTarget, format_value, from_norm, to_norm},
+    devices::{DeviceTarget, format_value, from_norm, to_norm},
     editor::Editor,
     host_pointer::OwnedPointerCapture,
     paint::{b, polyline},
@@ -140,7 +140,6 @@ struct KnobBasis {
 struct Target {
     editor: WeakEntity<Editor>,
     track: DeviceTarget,
-    scope: DeviceScope,
     generation: u64,
     slot: usize,
     key: InsertKey,
@@ -149,7 +148,7 @@ struct Target {
 
 impl Target {
     fn current_desc(&self, editor: &Editor) -> Option<ParamDesc> {
-        if editor.document_generation != self.generation || !self.scope.allows(&self.track, editor) {
+        if editor.document_generation != self.generation || !editor.shows_device_owner(&self.track) {
             return None;
         }
         editor.current_device_parameters(&self.track, self.slot, self.key)?.into_iter().find(|desc| desc.id == self.desc.id)
@@ -179,7 +178,7 @@ impl Target {
     }
 
     fn host_allows_edit(&self, editor: &Editor) -> bool {
-        self.scope.allows(&self.track, editor)
+        editor.shows_device_owner(&self.track)
             && editor.document_generation == self.generation
             && !editor.plugin_busy.contains(&self.key)
             && (self.slot == crate::instrument::INSTRUMENT_SLOT || !editor.inserts_loading)
@@ -642,7 +641,6 @@ impl RenderOnce for Knob {
         let mut target = Target {
             editor: self.editor.downgrade(),
             track: self.track,
-            scope: DeviceScope::for_window(window),
             generation: editor.document_generation,
             slot: self.slot,
             key: self.key,
@@ -694,7 +692,6 @@ impl RenderOnce for Knob {
             // The visible range can narrow even when the underlying parameter is unchanged.
             let changed = s.basis != basis
                 || s.target.editor.entity_id() != target.editor.entity_id()
-                || s.target.scope != target.scope
                 || s.target.desc.min != desc.min
                 || s.target.desc.max != desc.max
                 || s.target.desc.step_count != desc.step_count;
@@ -887,20 +884,13 @@ impl RenderOnce for Knob {
             )
             .child(div().text_xs().text_color(th.text_secondary).child(self.label))
             .child(
-                super::controls::action(
+                super::adw::bare(
                     SharedString::from(format!("knob-value-{}-{}", target.slot, exact_id)),
                     format!("精确输入 {exact_name}"),
                 )
-                .tab_index(-1)
-                .cursor_text()
-                .text_sm()
-                .text_color(th.text)
-                .whitespace_nowrap()
-                .rounded(gpui::rems(3.0 / 16.0))
-                .px(gpui::rems(3.0 / 16.0))
-                .hover(move |style| style.bg(th.control_pressed))
-                .active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                .child(value_text)
+                .flat().size(super::adw::Size::Inline)
+                .tab_stop(false)
+                .child(div().whitespace_nowrap().child(value_text))
                 .on_click(move |_, _, cx| {
                     KnobState::request(&exact_state, KnobRequest::Exact, cx);
                 }),

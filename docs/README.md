@@ -17,7 +17,7 @@ CLI 的命令、协议、工程交付与宿主验收见命令手册。独立的�
 
 ## 开发与验收
 
-[参与开发](../CONTRIBUTING.md) · [构建与发行](../RELEASE.md) · [产品规格](../SPEC.md) · [Compiler](../spec/README.md) · [开发计划](../DEV_PLAN.md) · [待办](../TODO.md)
+[参与开发](../CONTRIBUTING.md) · [构建与发行](../RELEASE.md) · [产品规格](../SPEC.md) · [Compiler](../spec/README.md) · [开发计划](../DEV_PLAN.md) · [待办](../TODO.md) · [界面审视](ui/AUDIT-2026-12-30.md)
 
 [平台验收](../frontend/docs/PLATFORM-ACCEPTANCE.md)列出目标机义务；[合成来源与验证](../SYNTHESIS-FIDELITY.md)规定数值、声音和来源的判断边界。[DSH 上游来源](research/cli-dsh-research-20261120.md)固定接口审阅版本；源码审阅不能代替真实宿主或通道验收。
 

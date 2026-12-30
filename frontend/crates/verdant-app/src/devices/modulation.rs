@@ -158,9 +158,9 @@ fn advanced_sources(ed: &Editor, editor: &Entity<Editor>, target: &Target, param
     let th = ed.theme; let owner = &target.track; let slot = target.slot;
     let state = workflow::read_workspace(ed, target); let toggle_target = target.clone();
     let mut section = div().flex().flex_col().gap(gpui::rems(10./16.))
-        .child(crate::ui_controls::selectable_button(format!("mod-advanced-{slot}"), "高级来源与 XLFO 步进编辑", state.modulation_advanced_open, th)
+        .child(crate::ui::adw::button(format!("mod-advanced-{slot}"), "高级来源与 XLFO 步进编辑").selected(state.modulation_advanced_open)
             .authority(suite::action_authority(ed,target))
-            .tab_index(0).on_click(cx.listener(move |ed, _, _, cx| {
+            .on_click(cx.listener(move |ed, _, _, cx| {
                 let mut state = workflow::read_workspace(ed, &toggle_target);
                 state.modulation_advanced_open = !state.modulation_advanced_open;
                 workflow::write_workspace(ed, &toggle_target, &state); cx.notify();
@@ -194,9 +194,9 @@ fn advanced_sources(ed: &Editor, editor: &Entity<Editor>, target: &Target, param
     let selected = state.sequencer_step.min(length-1);
     let tabs = div().flex().flex_wrap().gap(gpui::rems(4./16.)).children((0..length).map(|step| {
         let target = target.clone();
-        crate::ui_controls::selectable_button(format!("seq-detail-{slot}-{step}"), (step+1).to_string(), step == selected, th)
+        crate::ui::adw::button(format!("seq-detail-{slot}-{step}"), (step+1).to_string()).selected(step == selected)
             .authority(suite::action_authority(ed,&target))
-            .tab_index(0).on_click(cx.listener(move |ed, _, _, cx| {
+            .on_click(cx.listener(move |ed, _, _, cx| {
                 let mut state = workflow::read_workspace(ed, &target); state.sequencer_step = step;
                 workflow::write_workspace(ed, &target, &state); cx.notify();
             }))
@@ -219,9 +219,9 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
     let toggle_target = target.clone();
     let used = (1..=8).filter(|n| param(params, &format!("mod{n}_source")).is_some_and(|d| d.value > 0.)).count();
     let mut panel = div().flex().flex_col().gap(gpui::rems(12./16.)).pt(gpui::rems(12./16.)).border_t_1().border_color(th.shade)
-        .child(crate::ui_controls::selectable_button(format!("mod-open-{slot}"), format!("调制与 MIDI · {used} / 8 连线"), state.matrix_open, th)
+        .child(crate::ui::adw::button(format!("mod-open-{slot}"), format!("调制与 MIDI · {used} / 8 连线")).selected(state.matrix_open)
             .authority(suite::action_authority(ed,&target))
-            .tab_index(0).on_click(cx.listener(move |ed, _, _, cx| {
+            .on_click(cx.listener(move |ed, _, _, cx| {
                 let mut state = workflow::read_workspace(ed, &toggle_target); state.matrix_open = !state.matrix_open;
                 workflow::write_workspace(ed, &toggle_target, &state); cx.notify();
             })));
@@ -265,7 +265,7 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
             .child(div().text_xs().child(format!("{index}")))
             .child(target_picker(ed, &target, effect, params, &target_id, cx))
             .child(knob_row(editor, || target.clone(), params, &[&cc_id, &channel_id], th, 30.))
-            .child(crate::ui_controls::selectable_button(format!("learn-{slot}-{index}"), "学习", false, th).tab_index(0)
+            .child(crate::ui::adw::button(format!("learn-{slot}-{index}"), "学习")
                 .authority(suite::action_authority(ed,&target))
                 .on_click(cx.listener(move |ed, _, _, cx| {
                     ed.begin_device_midi_learn(learn_target.track.clone(), learn_target.slot, learn_target.key, index - 1, cx);

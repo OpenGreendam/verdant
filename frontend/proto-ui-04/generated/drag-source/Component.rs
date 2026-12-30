@@ -347,7 +347,6 @@ mod __pui_generated {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantDragSourceData0,)> = None;
             if !self.field_0 || self.props.disabled || *pending_1.read() != 0.0 {
                 return ActionOutcome::Committed;
             }
@@ -357,10 +356,10 @@ mod __pui_generated {
             pending_1.write(arg_0);
             pending_2.write(arg_2);
             pending_3.write(arg_1);
-            effect_1 = Some((VerdantDragSourceData0 {
+            let local_1: VerdantDragSourceData0 = VerdantDragSourceData0 {
                 token: arg_0,
                 generation: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_1.finish() {
                 changed |= p::diff_f64(self.field_1, next);
@@ -378,9 +377,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantDragSourceSignal::dragStarted(prepared_2.0));
-            }
+            cx.emit(VerdantDragSourceSignal::dragStarted(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -394,7 +391,6 @@ mod __pui_generated {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantDragSourceData1,)> = None;
             if !self.field_0 || *pending_1.read() != arg_0 || arg_0 == 0.0 {
                 return ActionOutcome::Committed;
             }
@@ -406,7 +402,7 @@ mod __pui_generated {
             pending_1.write(0.0);
             pending_2.write(String::from(""));
             pending_3.write(0.0);
-            effect_1 = Some((VerdantDragSourceData1 { token: arg_0 },));
+            let local_1: VerdantDragSourceData1 = VerdantDragSourceData1 { token: arg_0 };
             let mut changed = false;
             if let Some(next) = pending_1.finish() {
                 changed |= p::diff_f64(self.field_1, next);
@@ -424,9 +420,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantDragSourceSignal::dragAccepted(prepared_2.0));
-            }
+            cx.emit(VerdantDragSourceSignal::dragAccepted(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -440,17 +434,16 @@ mod __pui_generated {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantDragSourceData2,)> = None;
             if *pending_1.read() != arg_0 || arg_0 == 0.0 {
                 return ActionOutcome::Committed;
             }
             pending_1.write(0.0);
             pending_2.write(String::from(""));
             pending_3.write(0.0);
-            effect_1 = Some((VerdantDragSourceData2 {
+            let local_1: VerdantDragSourceData2 = VerdantDragSourceData2 {
                 token: arg_0,
                 reason: arg_1,
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_1.finish() {
                 changed |= p::diff_f64(self.field_1, next);
@@ -468,9 +461,7 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantDragSourceSignal::dragEnded(prepared_2.0));
-            }
+            cx.emit(VerdantDragSourceSignal::dragEnded(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -479,18 +470,17 @@ mod __pui_generated {
             let mut pending_1 = p::PendingWrite::new(&self.field_1);
             let mut pending_2 = p::PendingWrite::new(&self.field_2);
             let mut pending_3 = p::PendingWrite::new(&self.field_3);
-            let mut effect_1: Option<(VerdantDragSourceData2,)> = None;
-            let local_2: f64 = *pending_1.read();
-            if local_2 == 0.0 || pending_2.read().as_str() == arg_0.as_str() {
+            let local_1: f64 = *pending_1.read();
+            if local_1 == 0.0 || pending_2.read().as_str() == arg_0.as_str() {
                 return ActionOutcome::Committed;
             }
             pending_1.write(0.0);
             pending_2.write(String::from(""));
             pending_3.write(0.0);
-            effect_1 = Some((VerdantDragSourceData2 {
-                token: local_2,
+            let local_2: VerdantDragSourceData2 = VerdantDragSourceData2 {
+                token: local_1,
                 reason: String::from("authority-changed"),
-            },));
+            };
             let mut changed = false;
             if let Some(next) = pending_1.finish() {
                 changed |= p::diff_f64(self.field_1, next);
@@ -508,25 +498,20 @@ mod __pui_generated {
             if changed {
                 cx.notify();
             }
-            if let Some(prepared_3) = effect_1.take() {
-                cx.emit(VerdantDragSourceSignal::dragEnded(prepared_3.0));
-            }
+            cx.emit(VerdantDragSourceSignal::dragEnded(local_2));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
 
         fn __pui_action_18(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
-            let mut effect_1: Option<(VerdantDragSourceData3,)> = None;
             if !self.field_0 || self.props.disabled {
                 return ActionOutcome::Committed;
             }
-            effect_1 = Some((VerdantDragSourceData3 {
+            let local_1: VerdantDragSourceData3 = VerdantDragSourceData3 {
                 label: String::from(self.props.label.as_str()),
-            },));
+            };
             p::begin_delivery(cx);
-            if let Some(prepared_2) = effect_1.take() {
-                cx.emit(VerdantDragSourceSignal::chooserRequested(prepared_2.0));
-            }
+            cx.emit(VerdantDragSourceSignal::chooserRequested(local_1));
             self.publication.mark(cx, true, Self::__pui_resume);
             ActionOutcome::Committed
         }
@@ -605,17 +590,20 @@ mod __pui_generated {
                 a(&self.projection(), node.style());
             }
             node = node.tab_index(0);
-            node = node.on_click(cx.listener(|view, _: &g::ClickEvent, _, cx| {
-                p::dispatch_action(
-                    !view.publication.publishing,
-                    view,
-                    cx,
-                    move |__pui_v, __pui_c| {
-                        __pui_v.__pui_submit(VerdantDragSourceCommand::Action18, __pui_c)
-                    },
-                    |_, _| {},
-                );
-            }));
+            node = p::on_press(
+                node,
+                cx.listener(|view, _: &g::ClickEvent, _, cx| {
+                    p::dispatch_action(
+                        !view.publication.publishing,
+                        view,
+                        cx,
+                        move |__pui_v, __pui_c| {
+                            __pui_v.__pui_submit(VerdantDragSourceCommand::Action18, __pui_c)
+                        },
+                        |_, _| {},
+                    );
+                }),
+            );
             node = node.child(text_1);
             node
         }

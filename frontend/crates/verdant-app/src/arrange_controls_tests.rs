@@ -2,7 +2,7 @@
 use super::*;
 use crate::commands::AppCommand;
 use crate::ui::collection::{CollectionHandle, test_collection_handle};
-use crate::ui::controls::test_all_action_bounds;
+use crate::ui::test_press::all_bounds;
 use gpui::{AppContext, Render, TestAppContext, WindowHandle, size};
 use verdant_domain::{Note, ProjectStore, Track, parts::Parts};
 
@@ -141,7 +141,7 @@ fn native_track_headers_own_nested_activation_arrow_selection_and_keyboard_conte
     window.update(cx, |_, window, _| window.activate_window()).unwrap(); crate::native_test_support::frames(window, cx);
     let original_color = window.update(cx, |host, _, cx| host.editor.read(cx).project().tracks[1].color.clone()).unwrap();
     window.update(cx, |_, window, cx| {
-        let mut colors = test_all_action_bounds(window, "切换轨道颜色", cx);
+        let mut colors = all_bounds(window, "切换轨道颜色", cx);
         colors.sort_by(|a, b| a.origin.y.partial_cmp(&b.origin.y).unwrap());
         assert_eq!(colors.len(), 2);
         let position = colors[1].center();

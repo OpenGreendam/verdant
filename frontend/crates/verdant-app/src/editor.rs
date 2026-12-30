@@ -597,6 +597,8 @@ pub struct Editor {
     pub bottom: Bottom,
     /// Current window-width class (updated every render).
     pub width_class: crate::ui_controls::WidthClass,
+    /// The widest a panel of the dock may be in this window.
+    pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
     pub drawer: Option<crate::ui_controls::Drawer>,
     /// Touch input has been used: toolbar controls grow to touch size.
@@ -612,7 +614,9 @@ pub struct Editor {
     pub device_param_state: HashMap<verdant_plugins::InsertKey, String>,
     /// Curve/handle animations of device editors after parameter changes.
     pub device_anim: HashMap<verdant_plugins::InsertKey, crate::devices::DeviceAnim>,
-    pub(crate) native_plugin_windows: HashMap<String, gpui::WindowHandle<crate::plugin_editor::NativePluginWindow>>,
+    /// The system window this editor is drawn in.
+    pub(crate) host_window: gpui::AnyWindowHandle,
+    pub(crate) inner_windows: crate::windows::InnerWindows,
     pub param: Param,
     /// PIT lane vertical range, ± cents (VOCALOID PBS-like zoom).
     pub pit_range_cents: f64,
@@ -653,11 +657,8 @@ pub struct Editor {
     pub plugin_busy: HashSet<verdant_plugins::InsertKey>,
     plugin_counters: HashMap<verdant_plugins::InsertKey, (u64, u32)>,
     plugin_reconfigure_pending: bool,
-    pub insert_panel: Option<(TrackId, usize)>,
     /// Live master-bus insert slots, in persisted spec order.
     pub master_inserts: Vec<verdant_plugins::InsertSlot>,
-    /// Which master slot's parameter panel is open.
-    pub master_insert_panel: Option<usize>,
     pub export_busy: bool,
     pub focus_dialog: FocusHandle,
     pub layout: crate::ui_controls::LayoutPrefs,
@@ -844,6 +845,7 @@ impl Editor {
             lane_tool: LaneTool::default(),
             bottom: Bottom::Editor,
             width_class: Default::default(),
+            dock_column_max: f32::MAX,
             drawer: None,
             // Touch layout: a saved choice, Android tablet default, or VERDANT_TOUCH=1;
             // otherwise the first touch event switches it on.
@@ -854,7 +856,8 @@ impl Editor {
             device_band: 2,
             device_param_state: HashMap::new(),
             device_anim: HashMap::new(),
-            native_plugin_windows: HashMap::new(),
+            host_window: window.window_handle(),
+            inner_windows: Default::default(),
             param: Param::Pit,
             pit_range_cents: 200.0,
             meters: Vec::new(),
@@ -884,9 +887,7 @@ impl Editor {
             plugin_busy: HashSet::new(),
             plugin_counters: HashMap::new(),
             plugin_reconfigure_pending: false,
-            insert_panel: None,
             master_inserts: Vec::new(),
-            master_insert_panel: None,
             export_busy: false,
             focus_dialog: cx.focus_handle(),
             layout,
@@ -1490,10 +1491,7 @@ impl Editor {
         }
         self.interaction = ActiveInteraction::None;
         self.device_anim.clear();
-        let windows: Vec<_> = self.native_plugin_windows.drain().map(|(_, handle)| handle).collect();
-        cx.defer(move |cx| {
-            for handle in windows { let _ = handle.update(cx, |_, window, _| window.remove_window()); }
-        });
+        self.close_inner_windows(window, cx);
         let track = self.persistence.project().tracks.first().map(|t| t.id.clone()).unwrap_or_else(TrackId::generate);
         self.cancel_edits(verdant_session::CancelReason::ProjectChanged, window, cx);
         self.stop_insert_transport();
@@ -1536,8 +1534,6 @@ impl Editor {
         self.table_focus = crate::table::TableFocus::default();
         self.recovered = recovery_text(&report);
         self.insert_specs_applied.clear();
-        self.insert_panel = None;
-        self.master_insert_panel = None;
         self.index = crate::index::NoteIndex::default();
         self.language_segments = crate::index::LanguageSegments::default();
         self.sync_index();
@@ -1914,8 +1910,8 @@ impl Editor {
                 }
             }
             C::ShowHistory => self.show_history_panel(window, cx),
-            C::ShowShortcuts => crate::shortcuts::open(cx),
-            C::ShowDisclosures => crate::disclosures::open(cx),
+            C::ShowShortcuts => crate::shortcuts::open(cx.weak_entity(), cx),
+            C::ShowDisclosures => crate::disclosures::open(cx.weak_entity(), cx),
             C::Quit => {
                 if self.shutdown(cx) {
                     cx.quit();
