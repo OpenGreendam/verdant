@@ -21,7 +21,6 @@ use crate::editor::{Editor, LaneTool, Tool};
 use crate::paint::{Texts, b, flush_texts, polyline};
 use crate::theme::with_alpha;
 use crate::ui::UiAuthority;
-use crate::ui::controls::action;
 use crate::ui::gesture_surface::{
     self, MotionIntent, PointerPhase, SelectionPolicy, SurfaceOperation,
 };
@@ -348,25 +347,15 @@ fn region_controls(ed: &Editor, editor: Entity<Editor>, param: Param, slot: usiz
     let any_disabled = !selected.is_empty() && selected.iter().all(|n| ed.region_lane_disabled(n, param));
     let current_interp = selected.first().map(|n| n.curves.interpolation(param.short()));
     let (th, enabled) = (ed.theme, !any_disabled);
-    let button = move |key: &str, label: &str, active: bool| action(
-        format!("region-{}-{slot}-{key}", param.short()), format!("{}：{label}", param.name()))
+    let button = move |key: &str, label: &str, active: bool| crate::ui::adw::button(
+        format!("region-{}-{slot}-{key}", param.short()), label.to_owned())
+        .flat().compact()
+        .aria_label(format!("{}：{label}", param.name()))
         .authority(UiAuthority::for_editor(ed))
-        .aria_selected(active)
-        .cursor_pointer()
-        .h(px(20.0))
-        .px(px(6.0))
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .bg(if active { th.accent } else { th.control })
-        .border_1()
-        .border_color(if active { th.accent } else { th.control })
-        .text_xs()
-        .text_color(if active { th.accent_text } else { th.text })
-        .child(label.to_owned());
+        .selected(active);
     let toggle_editor = editor.clone();
     let delete_editor = editor.clone();
-    gpui::div().h(px(26.0)).px(px(8.0)).flex_none().flex().items_center().gap(px(4.0)).bg(th.surface).border_b_1().border_color(th.shade)
+    gpui::div().h(px(34.0)).px(px(8.0)).flex_none().flex().items_center().gap(px(4.0)).bg(th.surface).border_b_1().border_color(th.shade)
         .child(gpui::div().text_xs().text_color(th.text_secondary).child("所选音符区域："))
         .child(button("enable", if enabled { "已启用" } else { "已旁路" }, enabled).on_click(move |_, window, cx| {
             toggle_editor.update(cx, |ed, cx| {

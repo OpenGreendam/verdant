@@ -391,12 +391,8 @@ impl Render for LcdView {
                 .whitespace_nowrap()
                 .child(div().text_size(px(13.0)).line_height(px(16.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{:.1}", position.bpm)))
                 .child(div().text_size(px(11.0)).line_height(px(14.0)).text_color(th.text_secondary).child(format!("BPM · {}", position.signature)))))
-            .when(!compact, |d| d.child(crate::ui::controls::action("transport-follow", "跟随播放头").aria_selected(follow)
+            .when(!compact, |d| d.child(crate::ui::adw::button("transport-follow", "跟随").flat().compact().aria_label("跟随播放头").tooltip("跟随播放头").selected(follow)
                 .authority(follow_authority.clone())
-                .flex_none().h(px(28.0)).px(px(8.0)).flex().items_center().rounded(px(6.0)).text_size(px(12.0))
-                .when(follow, |d| d.bg(th.checked))
-                .text_color(if follow { th.text } else { th.text_secondary }).hover(move |s| s.bg(if follow { th.checked } else { th.hover })).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, if follow { th.checked } else { th.hover })))
-                .child("跟随")
                 .on_click(move |event, _, cx| editor.update(cx, |ed, cx| {
                     if !follow_authority.matches_editor(ed)
                         || ed.session.follow_playhead != follow { return; }

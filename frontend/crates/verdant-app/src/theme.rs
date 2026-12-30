@@ -350,23 +350,18 @@ pub fn appearance_controls(editor: &crate::editor::Editor, cx: &mut gpui::Contex
     div().id("appearance-preference").flex().items_center().gap(px(4.0))
         .text_xs().text_color(theme.text)
         .child(div().mr(px(4.0)).text_color(theme.text_secondary).child("外观"))
-        .children([
+        .child(crate::ui::adw::linked().children([
             ("appearance-system", "随系统", AppearancePreference::System),
             ("appearance-light", "浅色", AppearancePreference::Light),
             ("appearance-dark", "深色", AppearancePreference::Dark),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::ui::controls::action(id, format!("外观：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::adw::segment(id, label, active).aria_label(format!("外观：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[AppearancePreference::System,AppearancePreference::Light,AppearancePreference::Dark].get(index) {
                     entity.update(cx,|ed,cx|ed.set_appearance_preference(*preference,window,cx));
                 }})
-                .aria_selected(active).cursor_pointer().h(px(crate::ui_controls::BAR_BTN_H)).px(px(8.0)).flex().items_center().justify_center().rounded(px(5.0))
-                .bg(if active { theme.accent } else { theme.control })
-                .text_color(if active { theme.accent_text } else { theme.text })
-                .border_1().border_color(if active { theme.accent } else { theme.control })
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_appearance_preference(preference, window, cx)))
-                .child(label)
-        }))
+        })))
 }
 
 /// Voluntary Pride selection lives only in the existing appearance dock.
@@ -376,25 +371,18 @@ pub fn pride_controls(editor: &crate::editor::Editor, cx: &mut gpui::Context<cra
     let selected = PridePreference::from_prefs(&editor.prefs);
     div().flex().flex_col().gap(px(4.0)).text_xs().text_color(theme.text)
         .child(div().text_color(theme.text_secondary).child("Pride 彩虹主题"))
-        .child(div().flex().items_center().gap(px(4.0)).children([
+        .child(div().flex().child(crate::ui::adw::linked().children([
             ("pride-auto", "自动", PridePreference::Auto),
             ("pride-on", "开", PridePreference::On),
             ("pride-off", "关", PridePreference::Off),
         ].into_iter().enumerate().map(|(index,(id, label, preference))| {
             let active = selected == preference; let entity = cx.entity();
-            crate::ui::controls::action(id, format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
+            crate::ui::adw::segment(id, label, active).aria_label(format!("Pride 彩虹主题：{label}")).role(gpui::Role::RadioButton)
                 .navigation(index,3,move|index,window,cx| { if let Some(preference)=[PridePreference::Auto,PridePreference::On,PridePreference::Off].get(index) {
                     entity.update(cx,|ed,cx|ed.set_pride_preference(*preference,window,cx));
                 }})
-                .aria_selected(active).cursor_pointer().h(px(crate::ui_controls::BAR_BTN_H)).px(px(8.0))
-                .flex().items_center().justify_center().rounded(px(5.0))
-                .bg(if active { theme.accent } else { theme.control })
-                .text_color(if active { theme.accent_text } else { theme.text })
-                .border_1().border_color(if active { theme.accent } else { theme.control })
-                .hover(move |s| s.bg(if active { theme.accent } else { theme.control_pressed }))
                 .on_click(cx.listener(move |ed, _, window, cx| ed.set_pride_preference(preference, window, cx)))
-                .child(label)
-        })))
+        }))))
         .child(div().text_color(theme.text_secondary).child("自动：5 月 17 日、6 月 28 日、10 月 11 日"))
 }
 

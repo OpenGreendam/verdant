@@ -155,7 +155,7 @@ mod __pui_generated {
         Action14,
         Action7,
         Action15,
-        Action68(bool, bool),
+        Action70(bool, bool),
     }
 
     impl AdwButton {
@@ -219,8 +219,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3519,
-                    end: 3596,
+                    start: 3527,
+                    end: 3604,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -302,8 +302,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3519,
-                    end: 3596,
+                    start: 3527,
+                    end: 3604,
                 });
             }
             if !self.retired && !self.ending {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwButtonCommand::Action14 => self.__pui_action_14(cx),
                 AdwButtonCommand::Action7 => self.__pui_action_7(cx),
                 AdwButtonCommand::Action15 => self.__pui_action_15(cx),
-                AdwButtonCommand::Action68(arg_0, arg_1) => self.__pui_action_68(cx, arg_0, arg_1),
+                AdwButtonCommand::Action70(arg_0, arg_1) => self.__pui_action_70(cx, arg_0, arg_1),
             }
         }
 
@@ -552,7 +552,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_68(
+        fn __pui_action_70(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +592,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwButtonCommand::Action68(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwButtonCommand::Action70(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -663,6 +663,10 @@ mod __pui_generated {
                     (
                         __pui_cse_0 == "mini",
                         &["size-control-mini", "rounded-control-compact", "text-label"],
+                    ),
+                    (
+                        __pui_cse_0 == "tile",
+                        &["w-tile", "py-tile", "rounded-control"],
                     ),
                     (
                         __pui_cse_0 == "row",

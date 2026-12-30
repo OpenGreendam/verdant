@@ -155,7 +155,7 @@ mod __pui_generated {
         Action15,
         Action7,
         Action16,
-        Action69(bool, bool),
+        Action71(bool, bool),
     }
 
     impl AdwToggle {
@@ -219,8 +219,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3519,
-                    end: 3596,
+                    start: 3527,
+                    end: 3604,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -302,8 +302,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3519,
-                    end: 3596,
+                    start: 3527,
+                    end: 3604,
                 });
             }
             if !self.retired && !self.ending {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwToggleCommand::Action15 => self.__pui_action_15(cx),
                 AdwToggleCommand::Action7 => self.__pui_action_7(cx),
                 AdwToggleCommand::Action16 => self.__pui_action_16(cx),
-                AdwToggleCommand::Action69(arg_0, arg_1) => self.__pui_action_69(cx, arg_0, arg_1),
+                AdwToggleCommand::Action71(arg_0, arg_1) => self.__pui_action_71(cx, arg_0, arg_1),
             }
         }
 
@@ -552,7 +552,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_69(
+        fn __pui_action_71(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +592,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwToggleCommand::Action69(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwToggleCommand::Action71(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -664,6 +664,10 @@ mod __pui_generated {
                     (
                         __pui_cse_0 == "mini",
                         &["size-control-mini", "rounded-control-compact", "text-label"],
+                    ),
+                    (
+                        __pui_cse_0 == "tile",
+                        &["w-tile", "py-tile", "rounded-control"],
                     ),
                     (
                         __pui_cse_0 == "row",

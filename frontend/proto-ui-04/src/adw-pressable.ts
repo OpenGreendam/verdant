@@ -8,7 +8,7 @@ import {
 } from '@proto.ui/core/authoring';
 
 const VARIANTS = ['bare', 'default', 'suggested', 'destructive', 'caution', 'flat', 'segment'] as const;
-const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'row'] as const;
+const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row'] as const;
 const ROLES = [
   'button',
   'switch',
@@ -96,6 +96,7 @@ export function setupPressable(def: Definition, selectable: boolean) {
   size('icon', 'size-control rounded-control');
   size('icon-compact', 'size-control-compact rounded-control-compact');
   size('mini', 'size-control-mini rounded-control-compact text-label');
+  size('tile', 'w-tile py-tile rounded-control');
   size('row', 'min-h-row px-row w-full text-body');
 
   def.rule({

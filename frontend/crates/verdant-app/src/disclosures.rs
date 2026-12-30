@@ -204,20 +204,15 @@ impl Disclosures {
                     .flex_none().flex().flex_col().gap(px(6.0))
                     .child(heading(locale.text(Key::Language), th))
                     .child(body(locale.text(Key::LanguageHelp), th))
-                    .child(div().flex().gap(px(8.0)).children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
+                    .child(div().flex().child(crate::ui::adw::linked().children(Locale::ALL.into_iter().enumerate().map(|(index, choice)| {
                         let entity = cx.entity();
-                        crate::ui::controls::action(choice.code(), choice.native_name()).role(Role::RadioButton)
+                        crate::ui::adw::segment(choice.code(), choice.native_name(), choice == locale).role(Role::RadioButton)
                             .navigation(index, Locale::ALL.len(), move |index, _, cx| {
                                 if let Some(choice) = Locale::ALL.get(index) { entity.update(cx, |view, cx| view.choose_locale(*choice, cx)); }
                             })
-                            .aria_selected(choice == locale).tab_index(0)
-                            .px(px(10.0)).py(px(6.0)).rounded(px(4.0)).border_1().border_color(th.shade)
-                            .bg(if choice == locale { th.control_pressed } else { th.control })
-                            .focus(|style| style.border_color(th.accent))
-                            .text_sm().child(choice.native_name())
                             .on_click(cx.listener(move |view, _, _, cx| view.choose_locale(choice, cx)))
 
-                    }))),
+                    })))),
             );
         }
         if let Some(error) = &self.save_error {

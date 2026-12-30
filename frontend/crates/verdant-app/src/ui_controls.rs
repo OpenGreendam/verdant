@@ -29,7 +29,6 @@ pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 /// Design-system uniform row height tokens so horizontal toolbars/rows never stair-step.
 /// libadwaita metrics: header bar buttons 32 px, toolbar controls 30 px,
 /// fields and buttons in panes 34 px.
-pub const TOP_BTN_H: f32 = 32.0;
 pub const BAR_BTN_H: f32 = 30.0;
 pub const PANEL_BTN_H: f32 = 34.0;
 pub const HDR_BTN_H: f32 = 22.0;
@@ -87,7 +86,6 @@ pub enum Drawer { Right }
 
 /// Toolbar control size: 28 px for a pointer, 36 px once touch input is seen
 /// (close to the 44 pt / 48 dp platform guidance within a dense toolbar).
-pub fn bar_button_size(touch: bool) -> f32 { if touch { 36.0 } else { TOP_BTN_H } }
 pub fn bar_height(touch: bool) -> f32 { if touch { 56.0 } else { 48.0 } }
 pub fn rem_size(touch: bool) -> f32 { if touch { 18.0 } else { 16.0 } }
 
@@ -239,44 +237,9 @@ impl LayoutPrefs {
     }
 }
 
-/// libadwaita state layers. Every clickable surface shows rest, hover and
-/// pressed distinctly, and a checked surface keeps its own darker ramp, so a
-/// press never looks like a hover and a toggle never looks like a press.
-///
-/// | kind   | rest            | hover          | pressed        |
-/// |--------|-----------------|----------------|----------------|
-/// | raised | `control` (10%) | `control_pressed` (15%) | `checked` (30%) |
-/// | flat   | clear           | text @ 7%      | text @ 16%     |
-/// | checked| `checked` (30%) | +7% toward text| +14% toward text|
-pub(crate) trait AdwStates: StatefulInteractiveElement + Styled + Sized {
-    fn raised_states(self, th: Theme, checked: bool) -> Self {
-        let (rest, hover, press) = states(th, checked, false);
-        self.bg(rest).border_color(rest).hover(move |s| s.bg(hover).border_color(hover)).active(move |s| s.bg(press).border_color(press))
-    }
-    fn flat_states(self, th: Theme, checked: bool) -> Self {
-        let (rest, hover, press) = states(th, checked, true);
-        self.bg(rest).hover(move |s| s.bg(hover)).active(move |s| s.bg(press))
-    }
-    /// Only the pressed layer, for surfaces whose rest and hover fills were
-    /// set where they were built (the generated command surfaces).
-    fn pressed_state(self, th: Theme, checked: bool, flat: bool) -> Self {
-        let (_, _, press) = states(th, checked, flat);
-        self.active(move |s| s.bg(press).border_color(press))
-    }
-}
-impl<T: StatefulInteractiveElement + Styled> AdwStates for T {}
-
 /// The pressed fill for a surface hovered with `hover`: 10% further toward
 /// the text colour, darker in light themes and lighter in dark ones.
 pub(crate) fn pressed_fill(th: Theme, hover: gpui::Rgba) -> gpui::Rgba { crate::theme::mix(hover, th.text, 0.10) }
-
-/// (rest, hover, pressed) fills for a surface.
-pub(crate) fn states(th: Theme, checked: bool, flat: bool) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    use crate::theme::{mix, with_alpha};
-    if checked { (th.checked, mix(th.checked, th.text, 0.07), mix(th.checked, th.text, 0.14)) }
-    else if flat { (with_alpha(th.text, 0.0), with_alpha(th.text, 0.07), with_alpha(th.text, 0.16)) }
-    else { (th.control, th.control_pressed, th.checked) }
-}
 
 /// A row of a list that opens a menu (AdwComboRow).
 pub fn combo_row(
@@ -1326,7 +1289,6 @@ mod width_class_tests {
         assert_eq!(WidthClass::of(1180.0), WidthClass::Medium);
         assert_eq!(WidthClass::of(1920.0), WidthClass::Wide);
         assert!(!WidthClass::Compact.docks_panels() && WidthClass::Medium.docks_panels());
-        assert!(bar_button_size(true) > bar_button_size(false));
     }
 
     #[test]

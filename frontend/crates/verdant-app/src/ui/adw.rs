@@ -19,30 +19,37 @@ use crate::theme::{Theme, mix, with_alpha};
 
 thread_local! {
     static THEME: Cell<Theme> = Cell::new(Theme::dark());
+    static TOUCH: Cell<bool> = const { Cell::new(false) };
 }
 
-/// The theme that every control draws with. A window sets it before it renders.
-pub(crate) fn set_theme(theme: Theme) {
+/// What every control draws with. The editor sets it before it renders.
+pub(crate) fn set_theme(theme: Theme, touch: bool) {
     THEME.set(theme);
+    TOUCH.set(touch);
 }
 
-/// Heights, radii and type of libadwaita. `scale` follows the root font size.
+/// Heights, radii and type of libadwaita. Measures follow the root font size,
+/// which is larger for touch.
 fn resolve(token: &str, style: &mut StyleRefinement) {
     let th = THEME.get();
     let fill = |alpha: f32| with_alpha(th.text, alpha);
+    let rem = |px: f32| gpui::rems(px / 16.);
+    let compact = rem(if TOUCH.get() { 32. } else { 28. });
     let s = std::mem::take(style);
     *style = match token {
         "flex" => s.flex(),
         "items-center" => s.items_center(),
         "justify-center" => s.justify_center(),
         "w-full" => s.w_full(),
-        "h-control" => s.h(CONTROL),
-        "h-control-compact" => s.h(CONTROL_COMPACT),
-        "size-control" => s.size(CONTROL),
-        "size-control-compact" => s.size(CONTROL_COMPACT),
-        "size-control-mini" => s.size(CONTROL_MINI),
+        "h-control" => s.h(rem(34.)),
+        "h-control-compact" => s.h(compact),
+        "size-control" => s.size(rem(34.)),
+        "size-control-compact" => s.size(compact),
+        "size-control-mini" => s.size(rem(22.)),
         "text-label" => s.text_xs(),
-        "min-h-row" => s.min_h(px(50.)),
+        "w-tile" => s.w(rem(44.)),
+        "py-tile" => s.py(rem(6.)),
+        "min-h-row" => s.min_h(rem(50.)),
         "px-control-text" => s.px(px(14.)),
         "px-control-compact" => s.px(px(10.)),
         "px-row" => s.px(px(12.)),
@@ -86,9 +93,6 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
     };
 }
 
-pub(crate) const CONTROL: Pixels = px(34.);
-pub(crate) const CONTROL_COMPACT: Pixels = px(28.);
-pub(crate) const CONTROL_MINI: Pixels = px(22.);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Variant {
@@ -127,6 +131,8 @@ pub(crate) enum Size {
     Compact,
     /// A single letter in a track header.
     Mini,
+    /// An icon over its label, in the panel rail.
+    Tile,
     Row,
 }
 
@@ -376,6 +382,20 @@ pub(crate) fn dot(color: gpui::Rgba) -> Div {
     div().flex_none().size(px(9.)).rounded_full().bg(color)
 }
 
+/// The box of a check button (GtkCheckButton).
+pub(crate) fn check(on: bool) -> Div {
+    let th = THEME.get();
+    div()
+        .flex_none()
+        .size(px(20.))
+        .rounded(px(6.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(if on { th.accent } else { with_alpha(th.text, 0.15) })
+        .when(on, |d| d.child(svg().path(crate::assets::icon("check")).size(px(14.)).text_color(th.accent_text)))
+}
+
 /// A control that shows its state in its content, such as a switch.
 pub(crate) fn bare(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
     Button::new(id.into(), label.into()).variant(Variant::Bare)
@@ -440,6 +460,11 @@ impl Button {
     pub(crate) fn mini(mut self) -> Self {
         self.size = Size::Mini;
         self
+    }
+
+    pub(crate) fn tile(mut self) -> Self {
+        self.size = Size::Tile;
+        self.flat()
     }
 
     pub(crate) fn row(mut self) -> Self {
@@ -543,12 +568,13 @@ impl RenderOnce for Button {
             role: self.role,
             variant: self.variant,
             size: match (self.size, iconic) {
-                _ if self.variant == Variant::Bare => "bare",
+                (Size::Regular, _) if self.variant == Variant::Bare => "bare",
                 (Size::Regular, false) => "default",
                 (Size::Regular, true) => "icon",
                 (Size::Compact, false) => "compact",
                 (Size::Compact, true) => "icon-compact",
                 (Size::Mini, _) => "mini",
+                (Size::Tile, _) => "tile",
                 (Size::Row, _) => "row",
             },
             selected: self.selected.unwrap_or(false),

@@ -286,8 +286,8 @@ fn native_track_headers(
                     ("复制", "复制音频片段到播放头", AudioRegionEdit::Duplicate),
                     ("静音", "切换音频片段静音", AudioRegionEdit::Mute),
                 ].into_iter().map(|(label,description,edit)| {
-                    action(SharedString::from(format!("audio-region-{label}")), description).px(px(4.0)).rounded(px(2.0)).bg(th.control).cursor_pointer()
-                        .child(label).on_click(cx.listener(move |ed, _: &Activation, _window, cx| {
+                    crate::ui::adw::button(SharedString::from(format!("audio-region-{label}")), label).flat().compact().aria_label(description).tooltip(description)
+                        .on_click(cx.listener(move |ed, _: &Activation, _window, cx| {
                              edit_audio_region(ed,edit,cx);cx.stop_propagation();
                         }))
                 })))

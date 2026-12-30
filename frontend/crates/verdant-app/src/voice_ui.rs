@@ -122,10 +122,9 @@ impl Editor {
             .child(format!("原始 TKN：{}", draft.evidence.token.display()))
             .child(format!("原始 BIN：{}", draft.evidence.model.display()))
             .child(div().text_color(th.text_secondary).child("安装会核对文件内容并保存来源记录。原始文件匹配与您的使用权声明分别记录。"))
-            .child(crate::ui::controls::action("voice-rights-attestation", label).role(Role::CheckBox)
-                .authority(authority)
-                .aria_selected(accepted).tab_index(0).p(px(8.)).rounded(px(5.)).bg(th.control)
-                .child(format!("{} {label}", if accepted { "☑" } else { "☐" }))
+            .child(crate::ui::adw::bare("voice-rights-attestation", label).fill().role(Role::CheckBox)
+                .authority(authority).selected(accepted)
+                .child(crate::ui::adw::check(accepted)).child(div().flex_1().min_w_0().child(label))
                 .on_click(cx.listener(move |ed, event: &crate::ui::Activation, _, cx| {
                     if !basis.matches_editor(ed) { return; }
                     let Some(prompt) = ed.interaction.text_prompt_mut() else { return; };

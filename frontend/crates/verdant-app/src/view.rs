@@ -24,9 +24,8 @@ use crate::theme::{Theme, mix};
 use crate::ui::adw::{Button, Variant};
 use crate::ui::controls::{Activation, action};
 use crate::ui::scroll;
-use crate::ui_controls::AdwStates;
 use crate::ui_controls::{
-    BAR_BTN_H, RightDockTab, SplitterKind, WidthClass,
+    RightDockTab, SplitterKind, WidthClass,
     generated_select_button, horizontal_timeline_bar, icon_command_button,
     numeric_pill, route_short_name, select_button, selectable_command_button,
     splitter_bar,
@@ -208,16 +207,6 @@ pub fn numeric_field(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString
     numeric_pill(ed, id, arg, key, false, cx)
 }
 
-pub fn a11y_listener(
-    cx: &Context<Editor>,
-    listener: impl Fn(&mut Editor, Option<&gpui::accesskit::ActionData>, &mut Window, &mut Context<Editor>) + 'static,
-) -> impl FnMut(Option<&gpui::accesskit::ActionData>, &mut Window, &mut gpui::App) + 'static {
-    let weak = cx.weak_entity();
-    move |data, window, cx| {
-        let _ = weak.update(cx, |ed, cx| listener(ed, data, window, cx));
-    }
-}
-
 /// The 46 px top bar every pane shares, so pane dividers line up.
 pub(crate) const PANE_HEADER_H: f32 = 46.0;
 
@@ -320,8 +309,7 @@ impl Editor {
     fn control_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let th = self.theme;
         let class = self.width_class;
-        let btn = crate::ui_controls::bar_button_size(self.touch_ui);
-        let (wide, medium_up, phone) = (class == WidthClass::Wide, class >= WidthClass::Medium, class == WidthClass::Phone);
+        let (medium_up, phone) = (class >= WidthClass::Medium, class == WidthClass::Phone);
         let chrome = self.window_chrome;
         let bar_h = crate::ui_controls::bar_height(self.touch_ui);
         let captions = crate::window_chrome::caption_buttons(chrome, bar_h, th, cx);
@@ -362,21 +350,6 @@ impl Editor {
             ("就绪".to_string(), "success")
         };
 
-        let top_menu_btn = |id: &'static str, label: &'static str| {
-            action(id, label)
-                .h(px(btn))
-                .px(px(8.0))
-                .gap(px(4.0))
-                .flex()
-                .items_center()
-                .rounded(px(6.0))
-                .text_sm()
-                .text_color(th.text)
-                .hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-                .child(label)
-                .when(wide, |d| d.child(svg().path(icon("chevron-down")).size(px(12.0)).text_color(th.text_secondary)))
-        };
-
         // Window title (AdwWindowTitle): the project, and render state as subtitle.
         let title = self.project_path.as_ref()
             .and_then(|p| p.file_stem()).map(|n| n.to_string_lossy().into_owned())
@@ -414,7 +387,6 @@ impl Editor {
                     if let Some(bottom) = [Bottom::Editor, Bottom::Mixer, Bottom::Table, Bottom::Devices].get(index) { editor.update(cx, |ed, cx| ed.show_bottom(*bottom, window, cx)); }
                 } })
                 .on_click(cx.listener(|ed, _, w, cx| ed.show_bottom(Bottom::Devices, w, cx))));
-        let _ = top_menu_btn;
         let corners = crate::window_chrome::corner_radii(chrome);
 
         div()
@@ -471,9 +443,7 @@ impl Editor {
                 .relative()
                 .when(errors > 0, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
                     div().absolute().top(px(4.0)).right(px(4.0)).size(px(7.0)).rounded(px(3.5)).bg(th.error)))))
-            .child(action("primary-menu", "主菜单").size(px(btn)).flex().items_center().justify_center().rounded(px(6.0))
-                .hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-                .child(svg().path(icon("menu")).size(px(16.0)).text_color(th.text))
+            .child(crate::ui::adw::icon_button("primary-menu", "menu", "主菜单").compact()
                 .on_click(cx.listener(move |ed, ev: &Activation, w, cx| {
                     ed.main_menu(ev.position(), w, cx)
                 })))
@@ -587,16 +557,17 @@ impl Editor {
             }))
             .children(RightDockTab::ORDER.into_iter().map(|tab| {
                 let open = self.layout.panel_open(tab);
-                action(SharedString::from(format!("dock-panel-{tab:?}")), tab.label())
-                    .role(Role::Switch).aria_selected(open)
-                    .aria_label(format!("{}面板", tab.label()))
-                    .relative().w(px(44.0)).py(px(6.0)).flex().flex_col().items_center().gap(px(3.0)).rounded(px(8.0))
-                    .flat_states(th, open)
-                    .child(svg().path(icon(tab.icon())).size(px(16.0)).text_color(if open { th.text } else { th.text_secondary }))
-                    .child(div().text_size(px(10.5)).text_color(if open { th.text } else { th.text_secondary })
-                        .when(open, |d| d.font_weight(FontWeight::SEMIBOLD)).child(tab.label()))
-                    .when(tab == RightDockTab::RenderInserts && errors > 0, |d| d.child(
-                        div().absolute().top(px(4.0)).right(px(8.0)).size(px(6.0)).rounded(px(3.0)).bg(th.error)))
+                let color = if open { th.text } else { th.text_secondary };
+                crate::ui::adw::bare(SharedString::from(format!("dock-panel-{tab:?}")), format!("{}面板", tab.label()))
+                    .tile()
+                    .role(Role::Switch)
+                    .selected(open)
+                    .child(div().flex().flex_col().items_center().gap(px(3.0))
+                        .child(div().relative()
+                            .child(svg().path(icon(tab.icon())).size(px(16.0)).text_color(color))
+                            .when(tab == RightDockTab::RenderInserts && errors > 0, |d| d.child(
+                                div().absolute().top(px(-2.0)).right(px(-6.0)).size(px(6.0)).rounded_full().bg(th.error))))
+                        .child(div().text_xs().text_color(color).child(tab.label())))
                     .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))
             }));
 
@@ -618,10 +589,7 @@ impl Editor {
                 .child(div().h(px(46.0)).flex_none().pl(px(12.0)).pr(px(4.0)).flex().items_center().gap(px(8.0))
                     .border_b_1().border_color(th.shade)
                     .child(div().flex_1().text_sm().font_weight(FontWeight::BOLD).child(tab.label()))
-                    .child(action(SharedString::from(format!("close-panel-{tab:?}")), format!("关闭{}面板", tab.label()))
-                        .size(px(28.0)).flex_none().rounded(px(6.0)).flex().items_center().justify_center()
-                        .hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-                        .child(svg().path(icon("x")).size(px(13.0)).text_color(th.text_secondary))
+                    .child(crate::ui::adw::icon_button(SharedString::from(format!("close-panel-{tab:?}")), "x", format!("关闭{}面板", tab.label())).compact()
                         .on_click(cx.listener(move |ed, _, _, cx| ed.toggle_right_panel(tab, cx)))))
                 .child(scroll::viewport(SharedString::from(format!("right-panel-scroll-{tab:?}")), format!("{}面板", tab.label()), "vertical")
                     .flex_1().min_h_0().child(div().pb(px(18.0)).child(content)))
@@ -1128,23 +1096,16 @@ impl Editor {
             let is_future = pos > cur_pos;
             let pid = proj_id.clone();
             history = history.child(
-                action(SharedString::from(format!("insp-hist-{pos}")), format!("历史 {pos}：{lbl}"))
-                    .aria_selected(is_cur)
-                    .h(px(BAR_BTN_H))
-                    .px(px(8.0))
-                    .rounded(px(5.0))
-                    .bg(if is_cur { th.selection } else { th.control })
-                    .border_1()
-                    .border_color(if is_cur { th.accent } else { th.control })
-                    .hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
+                crate::ui::adw::bare(SharedString::from(format!("insp-hist-{pos}")), format!("历史 {pos}：{lbl}"))
+                    .variant(Variant::Flat)
+                    .compact()
+                    .fill()
+                    .selected(is_cur)
                     .text_xs()
                     .text_color(if is_future { th.text_tertiary } else { th.text })
                     .child(div().w(px(22.0)).flex_none().text_color(th.text_secondary).child(format!("#{pos}")))
-                    .child(div().flex_1().truncate().child(lbl))
-                    .child(div().text_size(px(10.0)).text_color(if is_cur { th.accent } else { th.text_secondary }).child(
+                    .child(div().flex_1().min_w_0().truncate().text_color(if is_future { th.text_tertiary } else { th.text }).child(lbl))
+                    .child(div().text_xs().text_color(th.text_secondary).child(
                         if is_cur { "当前" } else if is_future { "重做" } else { "" },
                     ))
                     .on_click(cx.listener(move |ed, _, _, cx| {
@@ -1449,9 +1410,7 @@ impl Editor {
             // margin.
             .child(pane_header(th).pl(px(1.0))
                 .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::AddTrack, "plus", "人声轨", "add-track", None, cx))
-                .child(action("add-instrument-track", "添加乐器轨").h(px(32.0)).px(px(9.0)).flex().items_center().gap(px(6.0))
-                    .rounded(px(6.0)).text_sm().cursor_pointer().hover(move |s| s.bg(th.hover)).active(move |s| s.bg(th.control_pressed))
-                    .child(svg().path(icon("instrument")).size(px(15.0)).flex_none().text_color(th.text)).child("乐器轨")
+                .child(crate::ui::adw::button("add-instrument-track", "乐器轨").icon("instrument").flat().compact().aria_label("添加乐器轨")
                     .on_click(cx.listener(|ed, _, _, cx| ed.add_instrument_track(cx))))
                 .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
                 .child(div().flex_1())
@@ -1697,9 +1656,7 @@ impl Editor {
                                     .border_color(th.shade)
                                     .text_xs()
                                     .child(div().font_weight(FontWeight::SEMIBOLD).child(param.short()))
-                                    .when(slot_count > 1, |d| d.child(action(("remove-lane", slot), format!("移除 {} 泳道", param.short()))
-                                        .size(px(22.0)).rounded(px(11.0)).flex().items_center().justify_center().hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-                                        .child(svg().path(icon("x")).size(px(12.0)).text_color(th.text_secondary))
+                                    .when(slot_count > 1, |d| d.child(crate::ui::adw::icon_button(("remove-lane", slot), "x", format!("移除 {} 泳道", param.short())).mini()
                                         .on_click(cx.listener(move |ed, _, _, cx| ed.remove_lane(slot, cx)))))
                                     .child(div().text_size(px(9.0)).text_color(th.text_tertiary).child(match param {
                                         Param::Pit => format!("±{:.0}¢", self.pit_range_cents),
@@ -1825,9 +1782,7 @@ impl Editor {
                         .bg(if th.dark { gpui::rgb(0x3c3c40) } else { gpui::rgb(0x2e2e32) })
                         .text_color(gpui::rgb(0xffffff)).text_sm().shadow_lg()
                         .child(div().flex_1().min_w_0().child(notice.text.clone()))
-                        .child(action("toast-dismiss", "关闭通知").size(px(24.0)).rounded(px(12.0))
-                            .flex().items_center().justify_center().hover(|s| s.bg(gpui::rgba(0xffffff26)))
-                            .child(svg().path(icon("x")).size(px(13.0)).text_color(gpui::rgb(0xffffff)))
+                        .child(crate::ui::adw::icon_button("toast-dismiss", "x", "关闭通知").mini().tint(gpui::rgb(0xffffff))
                             .on_click(cx.listener(|ed, _, _, cx| { ed.notices.clear(); cx.notify(); }))))
             }))
             .into_any_element()
@@ -1838,7 +1793,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::resolve_appearance(window.appearance(), self.appearance_override, &self.prefs)
             .with_pride(self.theme.pride);
-        crate::ui::adw::set_theme(self.theme);
+        crate::ui::adw::set_theme(self.theme, self.touch_ui);
         #[cfg(not(any(target_os = "macos", windows)))]
         crate::alert::remember_theme(self.theme);
         let chrome = crate::window_chrome::ChromeState::read(window);

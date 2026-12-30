@@ -504,16 +504,7 @@ fn strip(
                         .child(peak_str),
                 )
                 .child(
-                    action("track-menu", format!("{}：轨道菜单", header.name)).authority(mixer_authority(ed))
-                        .aria_description("重命名、上移、下移或复制轨道")
-                        .size(px(26.0))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.0))
-                        .hover(move |s| s.bg(th.hover)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover)))
-                        .child(gpui::svg().path(crate::assets::icon("menu")).size(px(14.0)).text_color(th.text))
+                    crate::ui::adw::icon_button("track-menu", "menu", format!("{}：轨道菜单", header.name)).compact().authority(mixer_authority(ed))
                         .on_click(cx.listener(move |ed, event: &Activation, window, cx| {
                             ed.track_menu(header_menu.clone(), event.position(), window, cx);
                             cx.stop_propagation();
@@ -521,7 +512,7 @@ fn strip(
                 ),
         )
         .child(slots)
-        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "+ 插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx))
+        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx))
         .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
         .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
         .child(

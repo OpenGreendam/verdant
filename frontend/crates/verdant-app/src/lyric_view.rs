@@ -7,7 +7,6 @@ use crate::{
     editor::Editor,
     theme::with_alpha,
     ui::UiAuthority,
-    ui::controls::action,
     ui::overlay::{OverlayProps, overlay},
     ui::text_field::{self, Commands, Event, Options},
 };
@@ -95,8 +94,8 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
         let full = format!("{hanzi}/{py}");
         let label = if readings.len() > 1 { format!("{hanzi} · {py}") } else { py.clone() };
         let commands = commands.clone();
-        pills.push(action(SharedString::from(format!("lyric-cand-{index}")), format!("采用读音 {full}"))
-            .disabled(composing).px(px(6.)).py(px(2.)).rounded(px(4.)).bg(th.accent).text_xs().text_color(th.accent_text).child(label)
+        pills.push(crate::ui::adw::button(SharedString::from(format!("lyric-cand-{index}")), label).compact().suggested().aria_label(format!("采用读音 {full}"))
+            .disabled(composing)
             .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.advance(true, window, cx); })
             .into_any_element());
     }
@@ -107,9 +106,7 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
         ("next", "下一音 ⇥", String::new(), true),
     ] {
         let commands = commands.clone();
-        pills.push(action(SharedString::from(format!("lyric-tpl-{key}")), label)
-            .disabled(composing).px(px(5.)).py(px(2.)).rounded(px(4.)).bg(th.control).border_1().border_color(th.shade)
-            .text_xs().text_color(th.text_secondary).hover(move |s| s.bg(th.control_pressed).text_color(th.text)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed))).child(label)
+        pills.push(crate::ui::adw::button(SharedString::from(format!("lyric-tpl-{key}")), label).compact().disabled(composing)
             .on_click(move |_, window, cx| {
                 if key != "next" {
                     let position = template.encode_utf16().count().saturating_sub(1);
@@ -218,9 +215,9 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
             .child(div().text_sm().child(title)).children(ed.voice_import_details(cx))
             .child(div().h(px(36.)).w_full().overflow_hidden().bg(th.control).border_1().border_color(th.accent).child(field))
             .child(div().flex().justify_end().gap(px(8.))
-                .child(action("workflow-prompt-cancel", "取消").disabled(composing).p(px(6.)).child("取消 · Esc")
+                .child(crate::ui::adw::button("workflow-prompt-cancel", "取消").disabled(composing)
                     .on_click(move |_, window, cx| cancel.cancel(window, cx)))
-                .child(action("workflow-prompt-confirm", "应用").disabled(composing).p(px(6.)).bg(th.control).child("应用 · Enter")
+                .child(crate::ui::adw::button("workflow-prompt-confirm", "应用").suggested().disabled(composing)
                     .on_click(move |_, window, cx| commands.submit(window, cx)))))
         .into_any_element())
 }

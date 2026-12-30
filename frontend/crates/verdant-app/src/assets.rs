@@ -45,7 +45,7 @@ icons!(
     "eraser",
     "keyboard",
     "audio-waveform",
-    "chevron-down",
+    "check", "chevron-down",
     "chevron-right",
     "mic-vocal",
     "music-2",
