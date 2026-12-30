@@ -9,7 +9,7 @@
 use crate::ui::adw::Edged as _;
 use std::collections::HashMap;
 
-use gpui::{AccessibleAction, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Role, SharedString, Window, div, prelude::*, px, uniform_list};
+use gpui::{AccessibleAction, Context, Entity, FocusHandle, IntoElement, KeyDownEvent, Role, SharedString, Window, div, prelude::*, px};
 use verdant_backend::params::Param;
 use verdant_domain::{Note, NoteId, PointId, TrackId};
 use crate::commands::AppCommand;
@@ -19,9 +19,11 @@ use crate::ui::collection::{
     Collection, CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation,
     CollectionProps,
 };
-use crate::ui::scroll::{Engine};
+use crate::ui::scroll::{Port, rows};
 use crate::commands::CommandArg;
 
+/// The height of a row at the default font size, as high as a control.
+const ROW: f32 = 34.0;
 const PITCH_W: f32 = 148.0;
 const START_W: f32 = 84.0;
 const LENGTH_W: f32 = 84.0;
@@ -121,7 +123,7 @@ pub fn note_table(ed: &mut Editor, entity: Entity<Editor>, _window: &mut Window,
     };
     let draw_editor = entity.clone();
     let basis = authority.clone();
-    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &FocusHandle, _: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
+    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &FocusHandle, _: Option<Port>, window: &mut Window, cx: &mut gpui::App| {
         draw_editor.update(cx, |ed, cx| {
             let was_focused = ed.focus_table.is_focused(window);
             ed.focus_table = focus.clone();
@@ -163,7 +165,7 @@ pub fn note_table(ed: &mut Editor, entity: Entity<Editor>, _window: &mut Window,
         });
     });
     crate::ui::collection::collection("compiled-note-table", props, draw, sink)
-        .scroll_engine(Engine::Uniform(ed.table_scroll.clone()))
+        .scroll_port(ed.table_scroll.clone())
 }
 
 fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: CollectionHandle,
@@ -173,13 +175,15 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
     let project_revision = ed.revision().get();
     ed.table_focus.sync(&ed.session.track, note, project_revision, window, &ed.focus_table, cx);
     let count = ed.active_track().map(|t| t.notes.len()).unwrap_or(0);
-    crate::ui::collection::reveal_uniform_item("note-table-reveal", ed.table_cursor, &authority, count, &ed.table_scroll, window, cx);
     let track = ed.session.track.to_string();
-    let notes = entity.clone();
     let point_note = note.map(|n| n.id.clone());
     let point_count = ed.table_focus.order.len();
     let points = entity;
     let key_handle = handle.clone();
+    let port = ed.table_scroll.clone();
+    let height = gpui::rems(ROW / 16.).to_pixels(window.rem_size());
+    let list = rows(SharedString::from(format!("note-rows-{track}")), "音符", &port, count, height, window,
+        |range| range.filter_map(|index| note_row(ed, index, &handle, &authority, cx)).collect());
     crate::ui::adw::pane(SharedString::from(format!("note-table-{track}")))
         .aria_description("上下键选择，Shift 扩展选择，Home/End 跳转，Ctrl 方向键移动音符，Enter 编辑歌词。Tab 进入当前音符控制点，Shift Tab 返回轨道区。")
         .key_context("NoteTable")
@@ -192,9 +196,7 @@ fn native_note_table(ed: &mut Editor, entity: Entity<Editor>, handle: Collection
             .child(div().flex_none().w(px(PITCH_W)).child("音高"))
             .child(div().w(px(START_W)).text_right().child("位置"))
             .child(div().w(px(LENGTH_W)).text_right().child("长度（拍）")))
-        .child(uniform_list(SharedString::from(format!("note-rows-{track}")), count, move |range, _, cx| {
-            notes.update(cx, |ed, cx| range.filter_map(|i| note_row(ed, i, &handle, &authority, cx)).collect::<Vec<_>>())
-        }).track_scroll(&ed.table_scroll).flex_1().min_h_0())
+        .child(list.reveal_item(ed.table_cursor, format!("{}-{count}", authority.key())).flex_1().min_h_0())
         .when(point_count > 0, |table| table
             .child(div().flex_none().h(px(30.0)).px(px(12.0)).flex().items_center().text_xs().text_color(ed.theme.text_secondary)
                 .edge("note-table-curve-line", crate::ui::adw::Edge::Top).child(format!("所选音符的曲线 · {point_count} 点")))
@@ -278,13 +280,13 @@ fn point_collection(ed: &Editor, entity: Entity<Editor>, note: NoteId) -> Collec
         ..Default::default()
     };
     let draw_editor = entity.clone(); let draw_note = note.clone(); let basis = authority.clone();
-    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, _focus: &FocusHandle, _: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
-        let handle = handle.clone(); let editor = draw_editor.clone(); let note = draw_note.clone(); let authority = basis.clone();
+    let draw = std::rc::Rc::new(move |handle: &CollectionHandle, _focus: &FocusHandle, _: Option<Port>, window: &mut Window, cx: &mut gpui::App| {
+        let handle = handle.clone(); let note = draw_note.clone(); let authority = basis.clone();
         draw_editor.update(cx, |ed, cx| {
-            crate::ui::collection::reveal_uniform_item("curve-point-reveal", ed.table_focus.cursor_index, &authority, count, &ed.point_scroll, window, cx);
-            uniform_list(SharedString::from(format!("compiled-point-rows-{note}")), count, move |range, _, cx| {
-                editor.update(cx, |ed, cx| range.filter_map(|index| point_row(ed, &note, index, &handle, &authority, cx)).collect::<Vec<_>>())
-            }).track_scroll(&ed.point_scroll).size_full().into_any_element()
+            let (port, cursor) = (ed.point_scroll.clone(), ed.table_focus.cursor_index);
+            rows(SharedString::from(format!("compiled-point-rows-{note}")), "曲线控制点", &port, count, px(32.), window,
+                |range| range.filter_map(|index| point_row(ed, &note, index, &handle, &authority, cx)).collect())
+                .reveal_item(cursor, format!("{}-{count}", authority.key())).size_full().into_any_element()
         })
     });
     let editor = entity.downgrade();
@@ -302,7 +304,7 @@ fn point_collection(ed: &Editor, entity: Entity<Editor>, note: NoteId) -> Collec
         });
     });
     crate::ui::collection::collection("compiled-curve-point-list", props, draw, sink)
-        .scroll_engine(Engine::Uniform(ed.point_scroll.clone()))
+        .scroll_port(ed.point_scroll.clone())
 }
 
 fn point_row(ed: &mut Editor, note: &NoteId, index: usize, collection: &CollectionHandle,
@@ -328,20 +330,16 @@ fn point_row(ed: &mut Editor, note: &NoteId, index: usize, collection: &Collecti
     let editor = cx.entity(); let focus_editor = editor.clone();
     let action_note = note.clone(); let focus_note = note.clone(); let action_identity = identity.clone();
     let valid_note = note.clone(); let valid_point = point.clone(); let track = ed.session.track.clone();
-    let key_collection = collection.clone(); let key_auth = authority.clone();
-    Some(scalar::scalar(editor, key.clone(), spec,
+    let collection = collection.clone(); let authority = authority.clone();
+    let point = scalar::scalar(editor, key.clone(), spec,
         move |sample, _, initial| Sample { value: initial + sample.total_delta.x * step,
             fine: initial + sample.total_delta.x * fine_step, jump: false },
-        move |display, actions, _, _| {
-            let collection = key_collection.clone(); let auth = key_auth.clone();
+        move |display, _, _, _| {
             crate::ui::adw::pane(key.clone()).key_context("NoteTablePoint").h(px(32.)).w_full().text_sm()
                 .current(display.focus_visible).inset(0., 12., 0., 12.).line(0.)
                 .child(if param == Param::Portamento { format!("POR · 按音符起点生效 · {:.0} {unit}", display.value) }
                     else { format!("{} · {tick} tick · {:.1} {unit}", param.short(), display.value) })
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    if actions.key(event, window, cx) { return; }
-                    crate::ui::collection::key_at(&collection, index, &auth, event, window, cx);
-                }).into_any_element()
+                .into_any_element()
         },
         move |ed, event, window, cx| {
             if event.kind == EventKind::Commit { ed.step_curve_point(&action_note, &point, param, event.value - value, cx); }
@@ -356,7 +354,12 @@ fn point_row(ed: &mut Editor, note: &NoteId, index: usize, collection: &Collecti
                 let previous = ed.table_focus.handles.insert(identity.clone(), focus.clone());
                 if previous.is_some_and(|previous| previous.is_focused(window) && previous != *focus) { window.focus(focus, cx); }
             });
-        }).into_any_element())
+        });
+    // The point takes the keys that change it. The rest move through the points, before the list
+    // could scroll by them.
+    Some(div().size_full().on_key_down(move |event: &KeyDownEvent, window, cx| {
+        crate::ui::collection::key_at(&collection, index, &authority, event, window, cx);
+    }).child(point).into_any_element())
 }
 
 #[cfg(test)]
@@ -368,7 +371,7 @@ mod native_reveal_tests {
 
     struct Harness {
         cursor: usize,
-        scroll: gpui::UniformListScrollHandle,
+        scroll: Port,
         last_row: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
         handle: Rc<RefCell<Option<CollectionHandle>>>,
     }
@@ -382,15 +385,14 @@ mod native_reveal_tests {
             let draw: crate::ui::collection::Draw = Rc::new(move |source, _, _, window, cx| {
                 *captured.borrow_mut() = Some(source.clone());
                 let auth = draw_auth.clone();
-                draw_entity.update(cx, |host, cx| {
-                    crate::ui::collection::reveal_uniform_item("uniform-test-reveal", host.cursor, &auth, 64, &host.scroll, window, cx);
+                draw_entity.update(cx, |host, _| {
                     let last_row = host.last_row.clone();
-                    uniform_list("measured-native-rows", 64, move |range, _, _| range.map(|index| div().relative().h(px(32.)).child(format!("Row {index}"))
+                    rows("measured-native-rows", "rows", &host.scroll, 64, px(32.), window, |range| range.map(|index| div().relative().size_full().child(format!("Row {index}"))
                         .when(index == 63, |row| {
                             let measured = last_row.clone();
                             row.child(gpui::canvas(move |bounds, _, _| { *measured.borrow_mut() = Some(bounds); }, |_, _, _, _| {}).absolute().inset_0().size_full())
-                        })).collect::<Vec<_>>())
-                        .track_scroll(&host.scroll).size_full().into_any_element()
+                        })).collect())
+                        .reveal_item(host.cursor, auth.key()).size_full().into_any_element()
                 })
             });
             let sink: crate::ui::collection::Sink = Rc::new(move |event, _, cx| {
@@ -411,19 +413,20 @@ mod native_reveal_tests {
                 ..Default::default()
             };
             crate::ui::collection::collection("native-table-reveal", props, draw, sink)
-                .scroll_engine(Engine::Uniform(self.scroll.clone()))
+                .scroll_port(self.scroll.clone())
         }
     }
     #[gpui::test]
-    fn native_uniform_selection_reveal_uses_measured_offscreen_rows_and_source_policy(cx: &mut TestAppContext) {
-        let window = cx.open_window(size(px(280.), px(160.)), |_, _| Harness {
+    fn a_long_list_shows_the_chosen_row_and_draws_only_those_in_view(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(280.), px(160.)), |_, cx| Harness {
             cursor: 0,
-            scroll: gpui::UniformListScrollHandle::new(),
+            scroll: Port::new(crate::ui::scroll::ScrollAxis::Vertical, cx),
             last_row: Default::default(),
             handle: Default::default(),
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, _, _| assert!(host.last_row.borrow().is_none(), "a row out of view is not drawn")).unwrap();
         let auth = UiAuthority::new("test", 1, "native-table");
         cx.update_window(window.into(), |root, window, cx| {
             let source = root.downcast::<Harness>().unwrap().read(cx).handle.borrow().clone().expect("mounted measured collection");
@@ -432,16 +435,15 @@ mod native_reveal_tests {
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, _| {
             assert_eq!(host.cursor, 63);
-            let state = host.scroll.0.borrow();
-            let offset = state.base_handle.offset().y;
-            assert!(offset < px(-1800.), "offscreen row reveal is decided on the real virtualizer engine");
-            assert!(state.deferred_scroll_to_item.is_none(), "no native ScrollStrategy is queued");
-            let row = host.last_row.borrow().expect("the formerly offscreen row is rendered by the native virtualizer");
-            let viewport = state.base_handle.bounds();
+            let state = host.scroll.handle();
+            let offset = state.offset().y;
+            assert!(offset < px(-1800.), "the list moved to its end");
+            let row = host.last_row.borrow().expect("the row that was out of view is drawn");
+            let viewport = state.bounds();
             assert_eq!(row.size.height, px(32.), "the probe measures the complete native row");
             assert!(row.top() >= viewport.top() - px(1.) && row.bottom() <= viewport.bottom() + px(1.),
-                "the actual last-row bounds are inside the viewport: row={row:?}, viewport={viewport:?}, offset={offset:?}, max_offset={:?}, measured_size={:?}",
-                state.base_handle.max_offset(), state.last_item_size.map(|size| (size.item, size.contents)));
+                "the actual last-row bounds are inside the viewport: row={row:?}, viewport={viewport:?}, offset={offset:?}, max_offset={:?}",
+                state.max_offset());
         }).unwrap();
         cx.update_window(window.into(), |root, window, cx| {
             let source = root.downcast::<Harness>().unwrap().read(cx).handle.borrow().clone().expect("mounted measured collection");
@@ -450,7 +452,7 @@ mod native_reveal_tests {
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, _| {
             assert_eq!(host.cursor, 0);
-            assert_eq!(host.scroll.0.borrow().base_handle.offset().y, px(0.));
+            assert_eq!(host.scroll.handle().offset().y, px(0.));
         }).unwrap();
     }
 }
@@ -561,7 +563,7 @@ mod tests {
                 assert!(editor.table_focus.handles[point].is_focused(window), "{key} must focus the selected compiled scalar");
                 assert_eq!(editor.revision(), original_revision, "navigation must not propose a numeric edit");
                 if index >= 5 {
-                    assert!(editor.point_scroll.0.borrow().base_handle.offset().y < px(0.), "virtual point navigation must reveal its row");
+                    assert!(editor.point_scroll.handle().offset().y < px(0.), "virtual point navigation must reveal its row");
                 }
             }).unwrap();
         }

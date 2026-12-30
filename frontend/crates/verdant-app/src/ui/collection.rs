@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{
     App, AppContext as _, Bounds, ElementId, Entity, FocusHandle, Focusable, IntoElement,
-    KeyDownEvent, Pixels, Point, RenderOnce, Role, SharedString, UniformListScrollHandle, Window,
+    KeyDownEvent, Pixels, Point, RenderOnce, Role, SharedString, Window,
     canvas, div, prelude::*,
 };
 use proto_ui_gpui_support::ActionOutcome;
@@ -22,7 +22,7 @@ use gpui::ScrollHandle;
 
 use super::{
     UiAuthority,
-    scroll::{Engine},
+    scroll::Port,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,7 +86,7 @@ pub(crate) enum CollectionEvent {
 }
 
 pub(crate) type Draw = Rc<
-    dyn Fn(&CollectionHandle, &FocusHandle, Option<Engine>, &mut Window, &mut App) -> gpui::AnyElement,
+    dyn Fn(&CollectionHandle, &FocusHandle, Option<Port>, &mut Window, &mut App) -> gpui::AnyElement,
 >;
 pub(crate) type Sink = Rc<dyn Fn(CollectionEvent, &mut Window, &mut App)>;
 type KeyFallback = Rc<dyn Fn(&KeyDownEvent, &mut Window, &mut App)>;
@@ -386,7 +386,7 @@ impl CollectionHandle {
                 self.expand(None, &authority, window, cx);
             } else {
                 let horizontal = props.orientation == CollectionOrientation::Horizontal;
-                let step = page_step(&state.engine, props.count);
+                let step = page_step(&state.port);
                 let Some(next) = step_interactive(cur, key, horizontal, &props.interactive, props.count, step) else {
                     return false;
                 };
@@ -405,26 +405,16 @@ impl CollectionHandle {
         window.on_next_frame(move |window, cx| {
             let Some(state) = handle.input(None, None, window, cx) else { return };
             let Some(index) = state.control.pending_reveal.take() else { return };
-            let Some(engine) = &state.engine else { return };
+            let Some(port) = &state.port else { return };
             if state.cursor(cx) == index {
-                engine.port().reveal(index, window);
+                port.reveal(index, window);
             }
         });
     }
 }
 
-fn page_step(engine: &Option<Engine>, count: usize) -> usize {
-    if let Some(Engine::Uniform(scroll)) = engine {
-        let s = scroll.0.borrow();
-        if let Some(size) = s.last_item_size {
-            let viewport_h = f32::from(s.base_handle.bounds().size.height);
-            let row_height = f32::from(size.contents.height) / count.max(1) as f32;
-            if viewport_h > 0.0 && row_height > 0.0 {
-                return (viewport_h / row_height).floor().max(1.0) as usize;
-            }
-        }
-    }
-    20
+fn page_step(port: &Option<Port>) -> usize {
+    port.as_ref().and_then(Port::page).unwrap_or(20)
 }
 
 fn is_interactive(index: usize, interactive: &[bool], count: usize) -> bool {
@@ -560,7 +550,7 @@ struct CollectionState {
     props: CollectionProps,
     sink: Sink,
     bounds: Cell<Option<Bounds<Pixels>>>,
-    engine: Option<Engine>,
+    port: Option<Port>,
     control: CollectionControl,
 }
 
@@ -593,7 +583,7 @@ pub(crate) struct Collection {
     props: CollectionProps,
     draw: Draw,
     sink: Sink,
-    engine: Option<Engine>,
+    port: Option<Port>,
     fallback: Option<KeyFallback>,
 }
 
@@ -608,14 +598,14 @@ pub(crate) fn collection(
         props,
         draw,
         sink,
-        engine: None,
+        port: None,
         fallback: None,
     }
 }
 
 impl Collection {
-    pub(crate) fn scroll_engine(mut self, engine: Engine) -> Self {
-        self.engine = Some(engine);
+    pub(crate) fn scroll_port(mut self, port: Port) -> Self {
+        self.port = Some(port);
         self
     }
 
@@ -647,79 +637,6 @@ pub(crate) fn key_at(
     }
 }
 
-struct UniformReveal {
-    index: usize,
-    authority: UiAuthority,
-    count: usize,
-    scroll: UniformListScrollHandle,
-    pending: bool,
-}
-
-pub(crate) fn reveal_uniform_item(
-    key: &'static str,
-    index: usize,
-    authority: &UiAuthority,
-    count: usize,
-    scroll: &UniformListScrollHandle,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    let remembered = window.use_keyed_state(key, cx, |_, _| None::<UniformReveal>);
-    let schedule = remembered.update(cx, |last, _| {
-        if let Some(previous) = last {
-            if previous.index == index && previous.authority == *authority && previous.count == count
-                && Rc::ptr_eq(&previous.scroll.0, &scroll.0)
-            {
-                return false;
-            }
-            previous.index = index;
-            previous.authority = authority.clone();
-            previous.count = count;
-            previous.scroll = scroll.clone();
-            if previous.pending || index >= count { return false; }
-            previous.pending = true;
-        } else {
-            *last = Some(UniformReveal {
-                index, authority: authority.clone(), count, scroll: scroll.clone(), pending: index < count,
-            });
-        }
-        index < count
-    });
-    if !schedule { return; }
-    let owner = remembered.downgrade();
-    window.on_next_frame(move |window, cx| {
-        let Some(owner) = owner.upgrade() else { return };
-        let Some((index, count, scroll)) = owner.update(cx, |last, _| {
-            let request = last.as_mut()?;
-            request.pending = false;
-            (request.index < request.count).then(|| (request.index, request.count, request.scroll.clone()))
-        }) else { return };
-        let (handle, target) = {
-            let s = scroll.0.borrow();
-            let Some(size) = s.last_item_size else {
-                return;
-            };
-            let viewport = s.base_handle.bounds();
-            let mut offset = s.base_handle.offset();
-            let row_height = size.contents.height / count as f32;
-            let physical_index = if s.y_flipped {
-                count - index - 1
-            } else {
-                index
-            };
-            let start = viewport.top() + offset.y + row_height * physical_index as f32;
-            let end = start + row_height;
-            if start < viewport.top() {
-                offset.y += viewport.top() - start;
-            } else if end > viewport.bottom() {
-                offset.y -= end - viewport.bottom();
-            }
-            (s.base_handle.clone(), offset)
-        };
-        super::scroll::set_scroll_offset(&handle, target, window);
-    });
-}
-
 impl RenderOnce for Collection {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |window, cx| {
@@ -734,13 +651,13 @@ impl RenderOnce for Collection {
                 props: self.props.clone(),
                 sink: self.sink.clone(),
                 bounds: Cell::new(None),
-                engine: None,
+                port: None,
                 control,
             }
         });
         let (focus, handle, proto) = state.update(cx, |s, cx| {
             s.sink = self.sink;
-            s.engine = self.engine.clone();
+            s.port = self.port.clone();
             if s.props != self.props {
                 if !s.same_policy(&self.props) {
                     s.control = CollectionControl::new(&self.props, window, cx);
@@ -766,10 +683,10 @@ impl RenderOnce for Collection {
             });
         }
 
-        let binding = self.engine.clone();
+        let binding = self.port.clone();
         #[cfg(test)]
         {
-            let test_scroll = self.engine.as_ref().map(Engine::handle);
+            let test_scroll = self.port.as_ref().map(|port| port.handle().clone());
             let test_label = self.props.label.to_string();
             let test_handle = handle.clone();
             if cx.try_global::<TestCollectionRegistry>().is_none() {
