@@ -312,13 +312,6 @@ impl Editor {
         let total = self.scheduler.wanted().len();
         let ready = self.scheduler.summary().get("ready").copied().unwrap_or(0);
         let errors = self.plans.iter().flat_map(|p| &p.diagnostics).filter(|d| d.severity == Severity::Error).count();
-        let state = if let Some(job) = self.scheduler.active() {
-            format!("渲染中 · {} ({ready}/{total})", job.display_state())
-        } else if errors > 0 {
-            format!("{ready}/{total} 就绪 · {errors} 处错误")
-        } else {
-            format!("{ready}/{total} 乐句就绪")
-        };
         let voice = match (&self.worker_status, self.scheduler.capabilities.as_ref()) {
             (_, Some(c)) if c.test_double => "协议测试替身 · 非声库".to_string(),
             (_, Some(c)) => self.active_track()
@@ -328,6 +321,11 @@ impl Editor {
             (WorkerStatus::Exited(s), _) => format!("后端已退出：{s}"),
             (WorkerStatus::SpawnFailed(s), _) => format!("后端无法启动：{s}"),
             _ => "正在连接后端…".into(),
+        };
+        let subtitle = match self.scheduler.active() {
+            Some(job) => format!("渲染中 · {} ({ready}/{total})", job.display_state()),
+            None if total > 0 && ready < total => format!("{voice} · {ready}/{total} 就绪"),
+            None => voice.clone(),
         };
         let (runtime_label, runtime_tone) = if self.scheduler.active().is_some() {
             ("渲染中".to_string(), "info")
@@ -351,8 +349,8 @@ impl Editor {
         let window_title = action("window-title", "渲染状态与声库").flex().flex_col().items_center().justify_center().min_w_0().max_w(px(220.0)).flex_shrink(1.0)
             .child(div().max_w_full().truncate().text_sm().font_weight(FontWeight::BOLD).text_color(th.text)
                 .child(if dirty { format!("• {title}") } else { title }))
-            .child(div().max_w_full().truncate().text_xs().text_color(if errors > 0 { th.error } else { th.text_secondary })
-                .child(format!("{state} · {voice}")))
+            // The chip beside the LCD tells of errors; this line says who sings.
+            .child(div().max_w_full().truncate().text_xs().text_color(th.text_secondary).child(subtitle))
             .on_click(cx.listener(|ed, _, _, cx| ed.open_right_dock(RightDockTab::RenderInserts, cx)));
         let corners = crate::window_chrome::corner_radii(chrome);
 
@@ -407,7 +405,7 @@ impl Editor {
             // End: render (badge carries errors), primary menu, dock.
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", Some(self.scheduler.active().is_some()), cx)
                 .relative()
-                .when(errors > 0, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
+                .when(errors > 0 && !medium_up, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
                     div().absolute().top(px(4.0)).right(px(4.0)).size(px(7.0)).rounded(px(3.5)).bg(th.error)))))
             .child(crate::ui::adw::icon_button("primary-menu", "menu", "主菜单").compact()
                 .on_click(cx.listener(move |ed, ev: &Activation, w, cx| {
@@ -1385,17 +1383,17 @@ impl Editor {
             .size_full()
             // Pane header (AdwToolbarView top bar): its bottom line meets the
             // inspector's and the dock's.
-            // Flat buttons show no edge at rest, so their icons, not their
-            // boxes, line up with the toolbars below; the boxes hang into the
-            // margin.
-            .child(pane_header(th).pl(px(1.0))
-                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::AddTrack, "plus", "人声轨", "add-track", None, cx))
-                .child(crate::ui::adw::button("add-instrument-track", "乐器轨").icon("instrument").flat().compact().aria_label("添加乐器轨")
-                    .on_click(cx.listener(|ed, _, _, cx| ed.add_instrument_track(cx))))
-                .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
-                .child(div().flex_1())
-                .child(div().text_sm().text_color(th.text_secondary).child(format!("{} 条轨道", self.project().tracks.len()))))
-            .child(crate::editor::integrations::audio_edit_ui::toolbar(self,cx))
+            .child(pane_header(th)
+                .children(crate::editor::integrations::audio_edit_ui::tools(self, cx))
+                .child(command_icon(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
+                .child(crate::ui::adw::button("add-track", "轨道").icon("plus").compact().flat().drops().aria_label("添加轨道")
+                    .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                        let items = vec![
+                            MenuItem::action("人声轨", AppCommand::AddTrack),
+                            MenuItem::action("乐器轨", AppCommand::AddInstrumentTrack),
+                        ];
+                        ed.show_menu(event.position(), items, window, cx);
+                    }))))
             .child(
                 div()
                     .h(px(RULER_H))

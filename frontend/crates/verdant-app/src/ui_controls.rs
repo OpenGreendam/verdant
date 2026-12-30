@@ -325,18 +325,6 @@ pub fn icon_command_button(
     selectable_command_button(ed, cmd, label, key, active, cx).icon(icon_name)
 }
 
-pub fn flat_icon_command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    icon_name: &'static str,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    active: Option<bool>,
-    cx: &mut Context<Editor>,
-) -> Button {
-    icon_command_button(ed, cmd, icon_name, label, key, active, cx).flat()
-}
-
 /// The menu button of a generated option list.
 pub fn generated_select_button(
     ed: &Editor,

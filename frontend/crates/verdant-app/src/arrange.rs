@@ -98,9 +98,9 @@ impl ArrangeCache {
                             .filter(|d| d.note_id.as_ref().is_none_or(|id| note_ids.contains(id)))
                             .collect();
                         let label = match errors.first() {
-                            Some(first) if errors.len() > 1 => format!("预检未通过 · {} 处错误 · {}", errors.len(), first.message),
-                            Some(first) => format!("预检未通过 · {}", first.message),
-                            None => "预检未通过 · 含错误".into(),
+                            Some(first) if errors.len() > 1 => format!("{} 处错误 · {}", errors.len(), first.message),
+                            Some(first) => format!("{}", first.message),
+                            None => "含错误".into(),
                         };
                         index.blocked_labels.push(label);
                         index.regions.push(Region { start: p.start_tick, end: p.end_tick, kind: RegionKind::Blocked(index.blocked_labels.len() - 1) });
@@ -112,9 +112,9 @@ impl ArrangeCache {
                         .collect();
                     if let Some(first) = errors.first() {
                         let label = if errors.len() > 1 {
-                            format!("预检未通过 · {} 处错误 · {}", errors.len(), first.message)
+                            format!("{} 处错误 · {}", errors.len(), first.message)
                         } else {
-                            format!("预检未通过 · {}", first.message)
+                            format!("{}", first.message)
                         };
                         index.blocked_labels.push(label);
                         index.regions.push(Region { start: index.start, end: index.end, kind: RegionKind::Blocked(index.blocked_labels.len() - 1) });
@@ -434,11 +434,11 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                         };
                         (label, ed.render_audio.get(&(track.id.clone(), phrase)))
                     }
-                    RegionKind::Blocked(i) => (index.blocked_labels.get(i).cloned().unwrap_or_else(|| "预检未通过 · 含错误".into()), None),
+                    RegionKind::Blocked(i) => (index.blocked_labels.get(i).cloned().unwrap_or_else(|| "含错误".into()), None),
                     RegionKind::Pending => ("等待当前编辑的渲染预检".into(), None),
                 };
-                window.paint_quad(quad(b(left, body_y, (right - left).max(2.0), body_h, o), px(4.0), if blocked { th.control } else { mix(color, th.window, 0.5) },
-                    px(1.0), if blocked { th.error } else { color }, if blocked { BorderStyle::Dashed } else { BorderStyle::Solid }));
+                window.paint_quad(quad(b(left, body_y, (right - left).max(2.0), body_h, o), px(6.0), if blocked { mix(th.error, th.window, 0.86) } else { mix(color, th.window, 0.6) },
+                    px(0.0), color, BorderStyle::Solid));
                 if right - left > 40.0 {
                     // Cut at the region's own edge, not at that of the timeline.
                     labels.push((b(left, body_y, right - left - 4.0, body_h, o), vec![(label, gpui::point(o.x + px(left as f32 + 4.0), o.y + px(body_y as f32)), 10.0, if blocked { th.error } else { th.text })]));
@@ -461,7 +461,7 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                     for note in notes {
                         let (x, width) = note_span(note);
                         let y = notes_y + (1.0 - (note.midi_note - index.low) as f64 / pitch_span) * (notes_h - 3.0);
-                        window.paint_quad(fill(b(x, y, width, 2.0, o), if blocked { th.text_tertiary } else { color }));
+                        window.paint_quad(fill(b(x, y, width, 2.0, o), color));
                     }
                 };
                 if disjoint_markers {
@@ -865,12 +865,12 @@ mod blocked_label_tests {
         let mut cache = ArrangeCache::default();
         cache.rebuild(&project, Revision::new(1).unwrap(), Some(std::slice::from_ref(&plan)));
         let index = &cache.tracks[&track_id];
-        assert_eq!(index.blocked_labels, vec!["预检未通过 · 2 处错误 · 「熱」缺少已确认的读音".to_string()]);
+        assert_eq!(index.blocked_labels, vec!["2 处错误 · 「熱」缺少已确认的读音".to_string()]);
         // Diagnostics outside the blocked span must not leak into its label.
         let plan = PhrasePlan { blocked: vec![verdant_backend::BlockedPhrase { note_ids: vec![], start_tick: 0, end_tick: 960 }], ..track_plan(&project.tracks[0], Vec::new()) };
         let mut cache = ArrangeCache::default();
         cache.rebuild(&project, Revision::new(1).unwrap(), Some(std::slice::from_ref(&plan)));
-        assert_eq!(cache.tracks[&track_id].blocked_labels, vec!["预检未通过 · 含错误".to_string()]);
+        assert_eq!(cache.tracks[&track_id].blocked_labels, vec!["含错误".to_string()]);
     }
 }
 
