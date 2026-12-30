@@ -1016,16 +1016,16 @@ mod pointer_boundary_tests {
     use super::*;
     use gpui::{AppContext, Render, TestAppContext, WindowHandle, point, size};
 
-    struct Harness { editor: Entity<Editor>, id: Num, arg: Arg }
+    struct Harness { editor: Entity<Editor>, id: Num, arg: Arg, stop_release: bool }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let pill = self.editor.update(cx, |ed, cx| numeric_pill(ed, self.id, self.arg.clone(), "boundary-pan", true, cx));
             div().size_full().child(div().w(px(220.0)).child(pill))
-                .child(canvas(|_, _, _| {}, |_, _, window, _| {
-                    window.on_mouse_event(|_: &MouseUpEvent, phase, _, cx| {
-                        if phase == DispatchPhase::Bubble { cx.stop_propagation(); }
+                .child(canvas(|_, _, _| {}, { let stop = self.stop_release; move |_, _, window, _| {
+                    window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
+                        if stop && phase == DispatchPhase::Bubble { cx.stop_propagation(); }
                     });
-                }).size(px(0.0)))
+                }}).size(px(0.0)))
         }
     }
     fn open(cx: &mut TestAppContext) -> WindowHandle<Harness> {
@@ -1033,6 +1033,7 @@ mod pointer_boundary_tests {
             editor: cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx)),
             id: Num::MasterPan,
             arg: Arg::None,
+            stop_release: true,
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
@@ -1102,6 +1103,24 @@ mod pointer_boundary_tests {
     }
 
     #[gpui::test]
+    fn numeric_steps_take_their_own_press_instead_of_starting_a_drag(cx: &mut TestAppContext) {
+        let window = open(cx);
+        window.update(cx, |host, _, cx| { host.stop_release = false; cx.notify(); }).unwrap();
+        crate::native_test_support::frames(window, cx);
+        for (step, expected) in [("增加", 1.0), ("减少", 0.0)] {
+            window.update(cx, |host, window, cx| {
+                let label = format!("{}{step}", numeric_label_zh(Num::MasterPan));
+                let position = crate::ui::controls::test_action_bounds(window, &label, cx).expect("step button").center();
+                window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+                assert!(!has_numeric_scrub(host.editor.entity_id(), cx));
+                window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() }), cx);
+            }).unwrap();
+            crate::native_test_support::frames(window, cx);
+            window.update(cx, |host, _, cx| assert_eq!(host.editor.read(cx).numeric_value(Num::MasterPan, Arg::None), expected)).unwrap();
+        }
+    }
+
+    #[gpui::test]
     fn numeric_tap_activates_the_grid_and_double_click_opens_value_edit(cx: &mut TestAppContext) {
         for double in [false, true] {
             let window = open(cx);
@@ -1154,7 +1173,7 @@ mod pointer_boundary_tests {
                 ed.session.selection = [a.clone()].into();
                 ed
             });
-            Harness { editor, id: Num::NotePitchSemitone, arg: Arg::Note(a) }
+            Harness { editor, id: Num::NotePitchSemitone, arg: Arg::Note(a), stop_release: true }
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);

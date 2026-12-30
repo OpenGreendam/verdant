@@ -991,7 +991,7 @@ impl RenderOnce for Scalar {
                     }
                 }
             })
-            .child(visual)
+            // Under the visual, so a button inside it takes its own press before a drag can start.
             .child(
                 canvas(
                     |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
@@ -1031,5 +1031,6 @@ impl RenderOnce for Scalar {
                 .inset_0()
                 .size_full(),
             )
+            .child(visual)
     }
 }
