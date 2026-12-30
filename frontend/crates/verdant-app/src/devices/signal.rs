@@ -117,8 +117,8 @@ pub(super) fn panel(ed: &Editor, editor: &Entity<Editor>, owner: &DeviceTarget, 
         .child(graph(editor.clone(), Target { track: owner.clone(), slot, key }, Vec::new(), "signal-analyzer",
             if waveform { "实际输入和输出波形" } else { "实际输入和输出频谱" }, th, painter, vec![], None, None).w_full().h(gpui::rems(285./16.)))
         .child(div().flex().flex_wrap().gap(gpui::rems(12./16.))
-            .child(meters("输入", snapshot.input_peak, snapshot.input_rms, th.text_secondary, th))
-            .child(meters("输出", snapshot.output_peak, snapshot.output_rms, th.accent, th)))
+            .child(meters(key, "输入", snapshot.input_peak, snapshot.input_rms, false, th))
+            .child(meters(key, "输出", snapshot.output_peak, snapshot.output_rms, true, th)))
         .children(snapshot.loudness.as_ref().map(|reading| loudness(reading, th)))
         .when(!snapshot.gain_reduction_db.is_empty(), |d| d.child(graph(editor.clone(), Target { track: owner.clone(), slot, key }, Vec::new(),
             "gain-history", "内部检测器增益历史", th, gain_painter, vec![], None, None).w_full().h(gpui::rems(130./16.))))
@@ -142,7 +142,8 @@ fn loudness(reading: &dsp::quality::LoudnessReading, th: Theme) -> gpui::AnyElem
         .child(div().text_sm().child(value)))).into_any_element()
 }
 
-fn meters(label: &str, peaks: [f32; 2], rms: [f32; 2], color: gpui::Rgba, th: Theme) -> gpui::AnyElement {
+fn meters(key: InsertKey, label: &str, peaks: [f32; 2], rms: [f32; 2], accent: bool, th: Theme) -> gpui::AnyElement {
+    let color = if accent { th.accent } else { th.text_secondary };
     div().flex_1().min_w(gpui::rems(220./16.)).flex().flex_col().gap(gpui::rems(3./16.))
         .child(div().text_xs().text_color(color).child(format!("{label} · 峰值 / RMS")))
         .children((0..2).map(|channel| {
@@ -151,14 +152,8 @@ fn meters(label: &str, peaks: [f32; 2], rms: [f32; 2], color: gpui::Rgba, th: Th
             let clipping = peaks[channel] >= 1.;
             div().flex().items_center().gap(gpui::rems(6./16.))
                 .child(div().text_xs().text_color(th.text_secondary).child(if channel == 0 { "L" } else { "R" }))
-                .child(canvas(|_, _, _| (), move |bounds, _, window, _| {
-                    let width = f64::from(bounds.size.width);
-                    let height = f64::from(bounds.size.height);
-                    window.paint_quad(fill(bounds, th.control));
-                    window.paint_quad(fill(b(0., 0., width * ((average + 60.) / 60.).clamp(0., 1.), height, bounds.origin), with_alpha(color, 0.5)));
-                    let marker = width * ((peak + 60.) / 60.).clamp(0., 1.);
-                    window.paint_quad(fill(b((marker - 2.).max(0.), 0., 2., height, bounds.origin), if clipping { th.error } else { color }));
-                }).flex_1().h(gpui::rems(6./16.)))
+                .child(crate::ui::adw::reading(gpui::SharedString::from(format!("{key:?}-{label}-{channel}")), peaks[channel], rms[channel], accent)
+                    .flex_1().h(gpui::rems(6./16.)))
                 .child(div().w(gpui::rems(118./16.)).text_xs().text_color(if clipping { th.error } else { th.text_secondary })
                     .child(format!("{peak:.1} / {average:.1} dBFS")))
         })).into_any_element()

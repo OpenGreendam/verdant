@@ -90,6 +90,7 @@ mod __pui_generated {
     pub struct VerdantDragRegion {
         props: VerdantDragRegionProps,
         style_projection: Option<Box<dyn Fn(&VerdantDragRegionProjection, &mut Sty)>>,
+        content: Option<Box<dyn Fn(&mut g::Window, &mut g::App) -> g::AnyElement>>,
         publication: p::PublicationQueue<VerdantDragRegionCommand>,
         view_axis: p::view_axis::ViewAxis,
         resolve_token: Box<dyn Fn(&str, &mut Sty)>,
@@ -121,6 +122,7 @@ mod __pui_generated {
             Self {
                 props,
                 style_projection: None,
+                content: None,
                 publication: p::PublicationQueue::new(),
                 view_axis,
                 resolve_token: Box::new(resolve_token),
@@ -132,6 +134,14 @@ mod __pui_generated {
             s: impl Fn(&VerdantDragRegionProjection, &mut Sty) + 'static,
         ) -> Self {
             self.style_projection = Some(Box::new(s));
+            self
+        }
+
+        pub fn with_content(
+            mut self,
+            c: impl Fn(&mut g::Window, &mut g::App) -> g::AnyElement + 'static,
+        ) -> Self {
+            self.content = Some(Box::new(c));
             self
         }
 
@@ -262,7 +272,7 @@ mod __pui_generated {
     }
 
     impl g::Render for VerdantDragRegion {
-        fn render(&mut self, _window: &mut g::Window, cx: &mut Cx<Self>) -> impl g::IntoElement {
+        fn render(&mut self, window: &mut g::Window, cx: &mut Cx<Self>) -> impl g::IntoElement {
             use g::InteractiveElement as _;
             use g::IntoElement as _;
             use g::ParentElement as _;
@@ -279,13 +289,14 @@ mod __pui_generated {
             self.view_axis.publish(__pui_axis_options);
             let mut node = g::div();
             p::style_tokens(
-                &["absolute", "inset-0"],
+                &["absolute", "inset-0", "clip"],
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
             if let Some(a) = &self.style_projection {
                 a(&self.projection(), node.style());
             }
+            node = node.children(self.content.as_ref().map(|content| content(window, cx)));
             p::view_axis::view_axis(
                 node,
                 self.view_axis.handle(),

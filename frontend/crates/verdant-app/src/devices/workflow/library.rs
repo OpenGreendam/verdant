@@ -5,7 +5,7 @@ use gpui::{App, AppContext, Render, WeakEntity};
 use std::rc::Rc;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection};
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
-use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
+use crate::ui::scroll::{Port, ScrollAxis, viewport};
 use crate::ui::text_field::{Event as TextEvent, Options as TextOptions};
 use crate::ui::UiAuthority;
 
@@ -389,15 +389,15 @@ impl Library {
             draw,
             sink,
         )
-        .scroll_engine(Engine::Port(self.scroll.clone()))
+        .scroll_port(self.scroll.clone())
     }
 
     fn render_results(&mut self, rows: &[Row], handle: CollectionHandle, authority: UiAuthority,
-        engine: Engine, cx: &mut Context<Self>) -> gpui::AnyElement {
+        engine: Port, cx: &mut Context<Self>) -> gpui::AnyElement {
         self.browser = Some(handle.clone());
         let cursor = handle.cursor(cx);
         let th = self.th; let keys = handle.clone();
-        let mut list = viewport("preset-list", "匹配的预设", ScrollAxis::Vertical).port(engine.port()).size_full().min_w_0().min_h_0()
+        let mut list = viewport("preset-list", "匹配的预设", ScrollAxis::Vertical).port(&engine).size_full().min_w_0().min_h_0()
             .on_key_down(move |event, window, cx| { keys.handle_key(None, event, window, cx); })
             .flex().flex_col().gap(px(3.));
         for (index, row) in rows.iter().enumerate() {

@@ -5,7 +5,8 @@ import { type AxisSample, definePrototype, tw } from '@proto.ui/core/authoring';
  *
  * It holds the contact from the press to the release, also outside its own box, and says where the
  * contact is. What a distance means belongs to the control: a knob turns it into a value, a point
- * of a graph into a place. It draws nothing, so it lies over or under any face.
+ * of a graph into a place. It draws nothing itself. It lies over or under any face, or holds the
+ * drawing of an editing area, which it clips; what lies on that drawing hears a press first.
  */
 export default definePrototype({
   name: 'verdant-drag-region',
@@ -47,6 +48,6 @@ export default definePrototype({
 
     def.view.axis({ mode: 'both', disabled: props.disabled, onSample });
 
-    return (renderer) => renderer.el('div', { style: tw('absolute inset-0') });
+    return (renderer) => renderer.el('div', { style: tw('absolute inset-0 clip') }, [renderer.slot()]);
   },
 });

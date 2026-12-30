@@ -11,8 +11,8 @@ use std::path::PathBuf;
 
 use gpui::{
     App, AppContext, Context, IntoElement, Render, Role, SharedString,
-    UniformListScrollHandle, WeakEntity, Window, div,
-    prelude::*, px, uniform_list,
+    WeakEntity, Window, div,
+    prelude::*, px,
 };
 #[cfg(not(target_os = "android"))]
 use gpui::{Menu, MenuItem as OsMenuItem};
@@ -25,10 +25,10 @@ use crate::devices::DeviceTarget;
 use crate::editor::integrations::IntegrationAction;
 use crate::editor::{Bottom, Editor, LaneTool, Tool, TopMenu};
 use crate::export::ExportSetting;
-use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection, reveal_uniform_item};
+use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionProps, collection};
 use crate::ui::adw::Button;
 use crate::ui::Activation;
-use crate::ui::scroll::Engine;
+use crate::ui::scroll::{Port, ScrollAxis, rows};
 use crate::ui::UiAuthority;
 use crate::windows::{InnerFrame, InnerOptions};
 
@@ -1244,7 +1244,7 @@ impl SelectTarget for Editor {
 struct HistoryPanel {
     frame: InnerFrame,
     editor: WeakEntity<Editor>,
-    scroll: UniformListScrollHandle,
+    scroll: Port,
     selected: usize,
     displayed: Option<(String, verdant_domain::Revision)>,
 }
@@ -1257,7 +1257,7 @@ impl Editor {
         crate::windows::embed(editor.clone(), InnerOptions::new("history", "撤销历史", 440.0, 560.0), cx, move |frame, _, cx| {
             cx.new(|cx| {
                 cx.observe(&owner, |_, _, cx| cx.notify()).detach();
-                HistoryPanel { frame, editor, scroll: UniformListScrollHandle::new(), selected: 0, displayed: None }
+                HistoryPanel { frame, editor, scroll: Port::new(ScrollAxis::Vertical, cx), selected: 0, displayed: None }
             })
         });
     }
@@ -1412,18 +1412,9 @@ impl Render for HistoryPanel {
 
         let draw = move |handle: &CollectionHandle,
                          focus: &gpui::FocusHandle,
-                         _: Option<crate::ui::scroll::Engine>,
+                         _: Option<Port>,
                          window: &mut Window,
                          cx: &mut App| {
-            reveal_uniform_item(
-                "history-reveal",
-                selected,
-                &draw_authority,
-                count + 1,
-                &scroll,
-                window,
-                cx,
-            );
             let h = handle.clone();
             let keyboard = handle.clone();
             let panel = panel.clone();
@@ -1436,10 +1427,9 @@ impl Render for HistoryPanel {
                     keyboard.handle_key(None, event, window, cx);
                 })
                 .child(
-                    uniform_list("history-rows", count + 1, move |range, _, cx| {
-                        panel.update(cx, |view, cx| view.rows(range, &h, &auth, cx))
-                    })
-                    .track_scroll(&scroll)
+                    rows("history-rows", "历史状态", &scroll, count + 1, gpui::rems(34. / 16.).to_pixels(window.rem_size()), window,
+                        |range| panel.update(cx, |view, cx| view.rows(range, &h, &auth, cx)))
+                    .reveal_item(selected, format!("{}-{count}", auth.key()))
                     .size_full(),
                 )
                 .into_any_element()
@@ -1489,7 +1479,7 @@ impl Render for HistoryPanel {
             std::rc::Rc::new(draw),
             std::rc::Rc::new(sink),
         )
-        .scroll_engine(Engine::Uniform(self.scroll.clone()));
+        .scroll_port(self.scroll.clone());
 
         crate::ui::adw::pane("undo-history")
             .size_full()
@@ -1604,7 +1594,7 @@ mod tests {
             HistoryPanel {
                 frame: InnerFrame::default(),
                 editor: editor.downgrade(),
-                scroll: UniformListScrollHandle::new(),
+                scroll: Port::new(ScrollAxis::Vertical, cx),
                 selected: 0,
                 displayed: None,
             }

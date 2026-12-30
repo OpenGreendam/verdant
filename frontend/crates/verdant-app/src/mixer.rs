@@ -23,7 +23,7 @@ use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, C
 use crate::ui::adw::Button;
 use crate::ui::Activation;
 use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
-use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
+use crate::ui::scroll::{Port, ScrollAxis, viewport};
 use crate::ui::adw::{Size, Variant};
 use crate::ui_controls::{numeric_pill, selectable_command_button};
 
@@ -151,7 +151,7 @@ impl gpui::RenderOnce for MixerTracks {
             ..Default::default()
         };
         let engine = window.use_keyed_state(SharedString::from(format!("mixer-engine-{:?}",self.editor.entity_id())),cx,|_,cx|Port::new(ScrollAxis::Horizontal,cx));
-        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(CollectionHandle, Engine)>));
+        let source = std::rc::Rc::new(std::cell::RefCell::new(None::<(CollectionHandle, Port)>));
         let source_draw = source.clone(); let entity = self.editor.clone(); let draw_auth = authority.clone();
         let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle, focus, engine, _, cx| {
             let engine = engine.expect("mixer collection viewport");
@@ -162,7 +162,7 @@ impl gpui::RenderOnce for MixerTracks {
                     let header = ed.interaction.mixer_drag().filter(|drag|drag.track==track.id).map(|drag|drag.header.clone()).unwrap_or_else(||track.header());
                     strip(ed,&entity,index,track.id.clone(),header,handle,&draw_auth,cx).into_any_element()
                 }).collect::<Vec<_>>();
-                viewport("mixer-strips", "混音轨道", ScrollAxis::Horizontal).port(engine.port()).size_full().track_focus(focus).flex().gap(px(8.0))
+                viewport("mixer-strips", "混音轨道", ScrollAxis::Horizontal).port(&engine).size_full().track_focus(focus).flex().gap(px(8.0))
                     .on_key_down(move |event,window,cx|crate::ui::collection::key(&keyboard,event,window,cx)).children(rows).into_any_element()
             })
         });
@@ -196,7 +196,7 @@ impl gpui::RenderOnce for MixerTracks {
                         }
                         let anchor = if keyboard {
                             let viewport = engine.handle().bounds();
-                            engine.port().drawn_item(index).map(|bounds| {
+                            engine.drawn_item(index).map(|bounds| {
                                 let x = bounds.center().x.clamp(viewport.left(), viewport.right());
                                 point(x, viewport.top() + px(24.))
                             }).unwrap_or_else(|| window.mouse_position())
@@ -211,7 +211,7 @@ impl gpui::RenderOnce for MixerTracks {
             }
         });
         crate::ui::collection::collection("mixer-track-list", props, draw, sink)
-            .scroll_engine(Engine::Port(engine.read(cx).clone()))
+            .scroll_port(engine.read(cx).clone())
     }
 }
 

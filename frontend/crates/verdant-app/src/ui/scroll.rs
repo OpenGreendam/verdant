@@ -1,13 +1,14 @@
 //! Viewports over content that is larger than themselves, on the compiled `scroll-area` prototypes.
-//! The prototype hears the wheel, the finger and the scroll keys. A `UniformList` scrolls itself,
-//! because it draws only the rows in view.
+//! The prototype hears the wheel, the finger and the scroll keys. `rows` draws only those rows of a
+//! long list that are in view.
 
 use std::cell::{Cell, RefCell};
+use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Display, ElementId, Entity, Pixels, Point, RenderOnce, ScrollHandle,
-    SharedString, StyleRefinement, UniformListScrollHandle, Window, div, prelude::*, relative,
+    SharedString, StyleRefinement, Window, div, prelude::*, px, relative,
 };
 use verdant_scroll_both::{VerdantScrollBoth, VerdantScrollBothProps};
 use verdant_scroll_horizontal::{VerdantScrollHorizontal, VerdantScrollHorizontalProps};
@@ -44,6 +45,8 @@ pub(crate) struct Port {
     handle: ScrollHandle,
     /// The boxes of the children as they lie before the offset.
     items: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    /// The height of a row where the only child is a long list.
+    row: Rc<Cell<Option<Pixels>>>,
 }
 
 impl Port {
@@ -66,7 +69,7 @@ impl Port {
             ScrollAxis::Horizontal => area!(Horizontal, VerdantScrollHorizontal, VerdantScrollHorizontalProps),
             ScrollAxis::Both => area!(Both, VerdantScrollBoth, VerdantScrollBothProps),
         };
-        Self { area, face, handle, items: Rc::default() }
+        Self { area, face, handle, items: Rc::default(), row: Rc::default() }
     }
 
     pub(crate) fn handle(&self) -> &ScrollHandle {
@@ -83,7 +86,20 @@ impl Port {
 
     /// The box of a child before the offset, in window coordinates.
     pub(crate) fn item(&self, index: usize) -> Option<Bounds<Pixels>> {
-        self.items.borrow().get(index).copied()
+        let items = self.items.borrow();
+        let Some(row) = self.row.get() else { return items.get(index).copied() };
+        let list = *items.first()?;
+        let top = row * index as f32;
+        (top < list.size.height).then(|| Bounds {
+            origin: list.origin + gpui::point(px(0.), top),
+            size: gpui::size(list.size.width, row),
+        })
+    }
+
+    /// How many rows of a long list are in view at once.
+    pub(crate) fn page(&self) -> Option<usize> {
+        let rows = self.handle.bounds().size.height / self.row.get()?;
+        (rows > 0.).then(|| rows.floor().max(1.) as usize)
     }
 
     /// The box of a child where it was last drawn.
@@ -123,29 +139,6 @@ impl Port {
     }
 }
 
-/// What scrolls the rows of a collection.
-#[derive(Clone)]
-pub(crate) enum Engine {
-    Port(Port),
-    Uniform(UniformListScrollHandle),
-}
-
-impl Engine {
-    pub(crate) fn port(&self) -> &Port {
-        match self {
-            Self::Port(port) => port,
-            Self::Uniform(_) => panic!("a uniform list scrolls itself"),
-        }
-    }
-
-    pub(crate) fn handle(&self) -> ScrollHandle {
-        match self {
-            Self::Port(port) => port.handle.clone(),
-            Self::Uniform(uniform) => uniform.0.borrow().base_handle.clone(),
-        }
-    }
-}
-
 // ScrollHandle stores offsets without invalidating its view. These updates can
 // originate in input or next-frame callbacks, where there is no rendering view.
 pub(super) fn set_scroll_offset(handle: &ScrollHandle, offset: Point<Pixels>, window: &mut Window) {
@@ -166,6 +159,7 @@ pub(crate) struct Viewport {
     label: SharedString,
     axis: ScrollAxis,
     port: Option<Port>,
+    row: Option<Pixels>,
     reveal: Option<(usize, SharedString)>,
 }
 
@@ -179,8 +173,31 @@ pub(crate) fn viewport(id: impl Into<ElementId>, label: impl Into<SharedString>,
         label: label.into(),
         axis,
         port: None,
+        row: None,
         reveal: None,
     }
+}
+
+/// A long list whose rows are all `height` high. `draw` gives those in view and a few outside.
+pub(crate) fn rows<E: IntoElement>(
+    id: impl Into<ElementId>, label: impl Into<SharedString>, port: &Port, count: usize, height: Pixels,
+    window: &Window, draw: impl FnOnce(Range<usize>) -> Vec<E>,
+) -> Viewport {
+    const OUTSIDE: usize = 2;
+    let seen = port.handle.bounds().size.height;
+    // Before the first layout the list may be as high as the window.
+    let seen = if seen > px(0.) { seen } else { window.viewport_size().height };
+    let end = height * count as f32;
+    // The list may have become shorter since the last layout, which puts the offset right.
+    let top = (-port.handle.offset().y).min(end - seen).max(px(0.));
+    let first = ((top / height) as usize).saturating_sub(OUTSIDE);
+    let last = (((top + seen) / height).ceil() as usize + OUTSIDE).min(count);
+    let drawn = draw(first..last).into_iter().map(|row| div().w_full().h(height).child(row));
+    let mut view = viewport(id, label, ScrollAxis::Vertical).port(port)
+        .child(div().relative().w_full().h(end)
+            .child(div().absolute().top(height * first as f32).left_0().w_full().children(drawn)));
+    view.row = Some(height);
+    view
 }
 
 impl Viewport {
@@ -272,6 +289,7 @@ impl RenderOnce for Viewport {
         });
         let port = state.update(cx, |state, _| {
             if let Some(given) = given { state.port = given; }
+            state.port.row.set(self.row);
             if state.reveal != self.reveal {
                 state.pending.set(self.reveal.as_ref().map(|(index, _)| *index));
                 state.reveal = self.reveal;

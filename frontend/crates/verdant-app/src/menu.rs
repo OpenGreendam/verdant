@@ -11,7 +11,7 @@ use crate::editor::Editor;
 use crate::ui::UiAuthority;
 use crate::ui::collection::{CollectionEvent, CollectionHandle, CollectionMode, CollectionOrientation, CollectionProps};
 use crate::ui::popover::{Anchor, popover};
-use crate::ui::scroll::{Engine, Port, ScrollAxis, viewport};
+use crate::ui::scroll::{Port, ScrollAxis, viewport};
 use std::path::{Path, PathBuf};
 use verdant_exchange::Format;
 
@@ -840,7 +840,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
     let draw_path = path.clone();
     let outside = path.is_empty().then(|| root.clone());
     let id: SharedString = if path.is_empty() { "compiled-context-menu".into() } else { format!("compiled-submenu-{}", menu.instance).into() };
-    let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &gpui::FocusHandle, engine: Option<Engine>, window: &mut Window, cx: &mut gpui::App| {
+    let draw: crate::ui::collection::Draw = std::rc::Rc::new(move |handle: &CollectionHandle, focus: &gpui::FocusHandle, engine: Option<Port>, window: &mut Window, cx: &mut gpui::App| {
         let engine = engine.expect("menu viewport binding");
         *source_draw.borrow_mut() = Some(handle.clone());
         #[cfg(test)]
@@ -912,7 +912,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
         });
     });
     let collection = crate::ui::collection::collection(id, props, draw, sink)
-        .scroll_engine(Engine::Port(viewport))
+        .scroll_port(viewport)
         .unhandled_key(Rc::new(move |event, window, cx| {
             if event.keystroke.key == "left" && let Some(parent) = &parent
                 && let Some(source) = parent.borrow().as_ref() {
@@ -923,7 +923,7 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
 }
 
 fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outside: Option<&OpenMenu>, handle: CollectionHandle,
-    leaf_source: &CollectionSource, authority: UiAuthority, engine: Engine, window: &Window, cx: &mut Context<Editor>) -> impl IntoElement {
+    leaf_source: &CollectionSource, authority: UiAuthority, engine: Port, window: &Window, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
     let win = window.viewport_size();
     let cascade = matches!(menu.origin, MenuAnchor::Item { .. }) || menu.items.iter().any(|item| item.is_submenu(ed));
@@ -959,7 +959,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         })
     };
     let dismiss_auth = authority.clone();
-    let list = viewport("context-menu", menu.label.clone(), ScrollAxis::Vertical).port(engine.port())
+    let list = viewport("context-menu", menu.label.clone(), ScrollAxis::Vertical).port(&engine)
         .key_context("ContextMenu").occlude()
         .size_full()
         .p(px(6.0))

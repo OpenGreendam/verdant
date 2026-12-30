@@ -231,6 +231,8 @@ pub(crate) fn resolve(token: &str, style: &mut StyleRefinement) {
         "meter-lamp" => s.top_0().left_0().right_0().h(px(4.)),
         "meter-way" => s.top(px(6.)).bottom_0().left_0().right_0(),
         "meter-fill-x" => s.top_0().bottom_0().left_0(),
+        "meter-mark" => s.top_0().bottom_0().ml(px(-2.)).w(px(2.)),
+        "bg-secondary" => s.bg(th.text_secondary),
         "meter-fill-y" => s.bottom_0().left_0().right_0(),
         "bg-meter-low" => s.bg(th.meter_low),
         "bg-meter-high" => s.bg(th.meter_high),
@@ -399,8 +401,49 @@ pub(crate) fn frame(edge: bool, corners: Corners<Pixels>) -> Surface {
 
 /// How loud the two sides of a sound are. `line` shows the louder one alone.
 pub(crate) fn meter(line: bool, peaks: (f32, f32)) -> adw_meter::AdwMeterProps {
-    let top = |peak: f32| ((1. - f64::from(crate::clock::meter_fraction(peak))) * 1e4).round() / 100.;
-    adw_meter::AdwMeterProps { line, left: top(peaks.0), right: top(peaks.1) }
+    adw_meter::AdwMeterProps {
+        shape: if line { "line" } else { "columns" }.to_owned(),
+        left: 100. - loudness(peaks.0),
+        right: 100. - loudness(peaks.1),
+        ..adw_meter::AdwMeterProps::new()
+    }
+}
+
+/// A share of the way from -60 dB to full scale, from 0 to 100.
+fn loudness(level: f32) -> f64 { (f64::from(crate::clock::meter_fraction(level)) * 1e4).round() / 100. }
+
+/// One side of a sound beside its numbers: a bar for the average and a mark at the peak.
+#[derive(IntoElement)]
+pub(crate) struct Reading {
+    place: Div,
+    id: ElementId,
+    props: adw_meter::AdwMeterProps,
+}
+
+pub(crate) fn reading(id: impl Into<ElementId>, peak: f32, average: f32, accent: bool) -> Reading {
+    let props = adw_meter::AdwMeterProps {
+        shape: "reading".to_owned(),
+        left: 100. - loudness(peak),
+        average: loudness(average),
+        accent,
+        ..adw_meter::AdwMeterProps::new()
+    };
+    Reading { place: div(), id: id.into(), props }
+}
+
+impl Styled for Reading {
+    fn style(&mut self) -> &mut StyleRefinement { self.place.style() }
+}
+
+impl RenderOnce for Reading {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui::AppContext as _;
+        let props = self.props;
+        let control = window.use_keyed_state((self.id, "reading"), cx, |_, cx| cx.new(|_| adw_meter::AdwMeter::new(props.clone(), resolve)));
+        let control = control.read(cx).clone();
+        control.update(cx, |control, cx| control.set_props(props, cx));
+        self.place.child(control)
+    }
 }
 
 /// A key of a piano.
