@@ -35,16 +35,15 @@ ALL_CONTROLS=(
   "adw-indicator:AdwIndicator"
   "adw-row:AdwRow"
   "adw-scale:AdwScale"
+  "adw-meter:AdwMeter"
   "adw-popover:AdwPopover"
   "adw-sheet:AdwSheet"
   "adw-surface:AdwSurface"
   "adw-toggle:AdwToggle"
-  "runtime-status:VerdantRuntimeStatus"
   "collection-control:VerdantCollectionControl"
   "continuous-control:VerdantContinuousControl"
   "drag-source:VerdantDragSource"
   "drag-region:VerdantDragRegion"
-  "gesture-surface:VerdantGestureSurface"
   "graph-point:VerdantGraphPoint"
   "normalized-knob:VerdantNormalizedKnob"
   "overlay-control:VerdantOverlayControl"
@@ -163,7 +162,7 @@ if [[ "${1:-}" == "--all" ]]; then
   exit 0
 fi
 
-SRC="${1:-proto-ui-04/src/runtime-status.proto.ts}"
-OUT="${2:-proto-ui-04/generated/runtime-status/Component.rs}"
+SRC="${1:-proto-ui-04/src/adw-button.proto.ts}"
+OUT="${2:-proto-ui-04/generated/adw-button/Component.rs}"
 NAME="${3:-VerdantRuntimeStatus}"
 compile_one "$SRC" "$OUT" "$NAME"

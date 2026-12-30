@@ -45,7 +45,7 @@ pub(crate) fn theme() -> Theme {
 
 /// Heights, radii and type of libadwaita. Measures follow the root font size,
 /// which is larger for touch.
-pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
+pub(crate) fn resolve(token: &str, style: &mut StyleRefinement) {
     let th = THEME.get();
     let fill = |alpha: f32| with_alpha(th.text, alpha);
     let rem = |px: f32| gpui::rems(px / 16.);
@@ -221,6 +221,19 @@ pub(super) fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-key-lit" => s.bg(with_alpha(th.accent, 0.6)),
         "bg-mark" => s.bg(th.accent_text),
         "rounded-key" => s.rounded(px(4.)),
+        // The shade of the main window, in the clear margin around it.
+        "shadow-frame" => s.shadow(vec![
+            BoxShadow { color: gpui::hsla(0., 0., 0., 0.28), offset: gpui::point(px(0.), px(2.)), blur_radius: px(crate::window_chrome::SHADOW_MARGIN - 2.), spread_radius: px(0.), inset: false },
+            BoxShadow { color: gpui::hsla(0., 0., 0., 0.14), offset: Default::default(), blur_radius: px(2.), spread_radius: px(1.), inset: false },
+        ]),
+        "gap-meter" => s.gap(px(3.)),
+        "w-meter" => s.w(px(6.)),
+        "meter-lamp" => s.top_0().left_0().right_0().h(px(4.)),
+        "meter-way" => s.top(px(6.)).bottom_0().left_0().right_0(),
+        "meter-fill-x" => s.top_0().bottom_0().left_0(),
+        "meter-fill-y" => s.bottom_0().left_0().right_0(),
+        "bg-meter-low" => s.bg(th.meter_low),
+        "bg-meter-high" => s.bg(th.meter_high),
         "shadow-window" => s.shadow(window_shadow(th, 0.22)),
         "shadow-window-front" => s.shadow(window_shadow(th, 0.36)),
         "h-menu-item" => s.h(rem(MENU_ITEM)),
@@ -376,6 +389,18 @@ pub(crate) fn badge(id: impl Into<ElementId>, alarm: bool) -> Surface {
 pub(crate) fn window(id: impl Into<ElementId>, maximized: bool, front: bool) -> Surface {
     Surface { current: front, layout: Layout::Stack(0.), ..Surface::new(id, if maximized { "window-full" } else { "window" }) }
         .size_full()
+}
+
+/// The main window where it draws its own frame: its shade, which lies behind, or its edge, which lies on top.
+pub(crate) fn frame(edge: bool, corners: Corners<Pixels>) -> Surface {
+    Surface::new(if edge { "frame-edge" } else { "frame" }, if edge { "frame-edge" } else { "frame" })
+        .corners(corners).absolute().inset_0()
+}
+
+/// How loud the two sides of a sound are. `line` shows the louder one alone.
+pub(crate) fn meter(line: bool, peaks: (f32, f32)) -> adw_meter::AdwMeterProps {
+    let top = |peak: f32| ((1. - f64::from(crate::clock::meter_fraction(peak))) * 1e4).round() / 100.;
+    adw_meter::AdwMeterProps { line, left: top(peaks.0), right: top(peaks.1) }
 }
 
 /// A key of a piano.

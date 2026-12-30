@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    AccessibleAction, AnyElement, App, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, Global,
-    HitboxBehavior, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseExitEvent,
-    MouseUpEvent, ParentElement, Render, RenderOnce, Role, SharedString, StatefulInteractiveElement,
-    Styled, TouchDragEvent, TouchPhase, WeakEntity, Window, canvas, div,
+    AccessibleAction, AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Global,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, RenderOnce, Role,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, div,
 };
+use proto_ui_gpui_support::view_axis::AxisPress;
+use verdant_drag_region::{VerdantDragRegion, VerdantDragRegionProps, VerdantDragRegionSignal};
 use verdant_performance_key::{
     VerdantPerformanceKey, VerdantPerformanceKeyProps, VerdantPerformanceKeySignal,
 };
@@ -177,6 +178,9 @@ struct PerformanceKeyHost {
     typing: bool,
     latched: bool,
     focus: FocusHandle,
+    /// Holds the press of the mouse or a finger until its release, wherever that is.
+    region: Entity<VerdantDragRegion>,
+    _samples: gpui::Subscription,
     draw: DrawKey,
     callback: KeyCallback,
     requested_generation: f64,
@@ -314,64 +318,17 @@ impl PerformanceKeyHost {
         }
     }
 
-    fn release_mouse(owner: &WeakEntity<Self>, app: &mut App) {
-        if let Some(key) = owner.upgrade() && key.read(app).direct {
-            key.update(app, |key, cx| key.set_contact(Contact::Direct, false, cx));
+    fn press(&mut self, press: &AxisPress, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let touch = press.pointer_type == "touch";
+        // Leave the piano roll's touch stream to GPUI. Pans become scroll events and a completed tap
+        // synthesizes one down/up.
+        if self.disabled || touch && self.momentary || window.default_prevented() || window.captured_hitbox().is_some() {
+            return false;
         }
-    }
-
-    // Install capture before the first press so an outside up in the same frame
-    // can release this key. GPUI offers one claimed touch drag per window.
-    fn pointer_events(owner: WeakEntity<Self>, momentary: bool) -> impl IntoElement {
-        canvas(
-            move |bounds, window, _| {
-                (!momentary).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal))
-            },
-            move |bounds, hit, window, _| {
-                let up = owner.clone();
-                window.on_mouse_event(move |event: &MouseUpEvent, phase, _, app| {
-                    if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                        Self::release_mouse(&up, app);
-                    }
-                });
-                let exit = owner.clone();
-                window.on_mouse_event(move |_: &MouseExitEvent, phase, _, app| {
-                    if phase == DispatchPhase::Capture {
-                        Self::release_mouse(&exit, app);
-                    }
-                });
-                // Leave the piano roll's touch stream to GPUI. Pans become
-                // scroll events and a completed tap synthesizes one down/up.
-                let Some(hit) = hit else { return };
-                window.on_mouse_event(move |event: &TouchDragEvent, phase, window, app| {
-                    match (phase, event.phase) {
-                        (DispatchPhase::Bubble, TouchPhase::Started) => {
-                            if window.default_prevented() || window.captured_hitbox().is_some()
-                                || !bounds.contains(&event.start_position)
-                                || !hit.is_hovered_at(event.start_position, window)
-                            {
-                                return;
-                            }
-                            let Some(key) = owner.upgrade() else { return };
-                            if key.read(app).disabled { return; }
-                            key.update(app, |key, cx| {
-                                window.focus(&key.focus, cx);
-                                key.set_contact(Contact::Touch, true, cx);
-                            });
-                            window.prevent_default();
-                            app.stop_propagation();
-                        }
-                        (DispatchPhase::Capture, TouchPhase::Ended | TouchPhase::Cancelled) => {
-                            if let Some(key) = owner.upgrade() && key.read(app).touch {
-                                key.update(app, |key, cx| key.set_contact(Contact::Touch, false, cx));
-                                app.stop_propagation();
-                            }
-                        }
-                        _ => {}
-                    }
-                });
-            },
-        ).absolute().inset_0().size_full()
+        window.focus(&self.focus, cx);
+        self.set_contact(if touch { Contact::Touch } else { Contact::Direct }, true, cx);
+        cx.stop_propagation();
+        true
     }
 }
 
@@ -392,15 +349,7 @@ impl Render for PerformanceKeyHost {
             return element;
         }
         element
-            .child(Self::pointer_events(cx.weak_entity(), self.momentary))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
-                if this.disabled || window.default_prevented() {
-                    return;
-                }
-                window.focus(&this.focus, cx);
-                this.set_contact(Contact::Direct, true, cx);
-                cx.stop_propagation();
-            }))
+            .child(div().absolute().inset_0().child(self.region.clone()))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 if event.is_held || this.disabled {
                     return;
@@ -434,7 +383,23 @@ impl RenderOnce for Key {
                     this.cancel(cx);
                 }
             });
+            let region = cx.new(|_| VerdantDragRegion::new(VerdantDragRegionProps { disabled: self.disabled }, crate::ui::adw::resolve));
+            let key = cx.weak_entity();
+            region.read(cx).axis_handle().admit(move |press, window, app| {
+                key.update(app, |key, cx| key.press(press, window, cx)).unwrap_or(false)
+            });
+            let samples = cx.subscribe_in(&region, window, |key: &mut PerformanceKeyHost, _, signal: &VerdantDragRegionSignal, window, cx| {
+                let VerdantDragRegionSignal::sampled(sample) = signal;
+                let touch = sample.pointerType == "touch";
+                let at = window.mouse_position();
+                let left = !touch && !crate::host_pointer::contains_window_point(window, (f64::from(at.x), f64::from(at.y)));
+                if left || matches!(sample.phase.as_str(), "end" | "cancel") {
+                    key.set_contact(if touch { Contact::Touch } else { Contact::Direct }, false, cx);
+                }
+            });
             PerformanceKeyHost {
+                region,
+                _samples: samples,
                 id: format!("perf-key-{}-{}", self.scope, self.note).into(),
                 scope: self.scope.clone(),
                 note: self.note,
@@ -473,6 +438,8 @@ impl RenderOnce for Key {
                     });
                 }
             }
+            let disabled = host.disabled;
+            host.region.update(cx, |region, cx| region.set_props(VerdantDragRegionProps { disabled }, cx));
             host.draw = self.draw;
             host.callback = self.callback;
         });

@@ -85,6 +85,8 @@ fn note_final_up_sample_commits_through_a_stopped_child_bubble(cx: &mut TestAppC
         host.block_up.set(true);
         // The OS coalesces every move; the terminal sample is still an edit.
         mouse_up(window, cx, point(px(210.0), px(90.0)));
+    }).unwrap();
+        window.update(cx, |host, window, cx| {
         assert_eq!(note(host, cx).start_tick, 160);
         assert_eq!(host.editor.read(cx).revision().get(), 1);
         assert!(host.editor.read(cx).session.pointer_owner().is_none());
@@ -119,7 +121,7 @@ fn note_exit_blur_detach_and_project_change_release_capture_before_up(cx: &mut T
         }).unwrap();
         if reason == "escape" { cx.simulate_keystrokes(window.into(), "escape"); }
         crate::native_test_support::frames(window, cx);
-        window.update(cx, |host, window, cx| {
+        let revision = window.update(cx, |host, window, cx| {
             if reason == "blur" {
                 assert!(host.outside.is_focused(window),"the native focus transfer reaches the outside target");
                 assert_eq!(gesture_surface::surface_focused(host.editor.entity_id(), "piano-roll", window, cx), Some(false));
@@ -129,6 +131,9 @@ fn note_exit_blur_detach_and_project_change_release_capture_before_up(cx: &mut T
             assert!(window.captured_hitbox().is_none(), "{reason} released native capture without up");
             let revision = host.editor.read(cx).revision();
             mouse_up(window, cx, point(px(210.0), px(90.0)));
+            revision
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
             assert_eq!(host.editor.read(cx).revision(), revision);
             assert_eq!(note(host, cx).start_tick, 100);
         }).unwrap();
@@ -146,10 +151,14 @@ fn note_touch_keeps_its_native_arena_when_mouse_up_and_exit_arrive(cx: &mut Test
         mouse_down(window, cx, point(px(170.0), px(90.0)));
         mouse_up(window, cx, point(px(230.0), px(90.0)));
         window.dispatch_event(gpui::PlatformInput::MouseExited(gpui::MouseExitEvent::default()), cx);
+    }).unwrap();
+        window.update(cx, |host, window, cx| {
         assert_eq!(host.editor.read(cx).session.pointer_owner(), Some(PointerId::Touch(0)));
         assert_eq!(host.editor.read(cx).revision().get(), 0);
         host.block_up.set(true);
         touch(window, cx, TouchPhase::Ended, point(px(210.0), px(90.0)));
+    }).unwrap();
+        window.update(cx, |host, _, cx| {
         assert_eq!(note(host, cx).start_tick, 160);
         assert_eq!(host.editor.read(cx).revision().get(), 1);
         assert!(host.editor.read(cx).session.pointer_owner().is_none());
@@ -197,9 +206,13 @@ fn production_pitch_touch_uses_final_sample_and_ignores_a_rival_mouse(cx: &mut T
         touch(window, cx, TouchPhase::Started, point(px(110.0), px(90.0)));
         assert!(host.editor.read(cx).interaction.lane_stroke().is_some_and(|stroke| stroke.roll && stroke.pointer == PointerId::Touch(0)));
         mouse_up(window, cx, point(px(180.0), px(20.0)));
+    }).unwrap();
+        window.update(cx, |host, window, cx| {
         assert_eq!(host.editor.read(cx).revision().get(), 0);
         assert!(host.editor.read(cx).interaction.lane_stroke().is_some());
         touch(window, cx, TouchPhase::Ended, point(px(190.0), px(70.0)));
+    }).unwrap();
+        window.update(cx, |host, _, cx| {
         assert!(host.editor.read(cx).interaction.lane_stroke().is_none());
         assert_eq!(host.editor.read(cx).revision().get(), 1);
         let drawn = note(host, cx).curves.pitch_millicent_points;
@@ -218,7 +231,11 @@ fn invalid_terminal_sample_cancels_note_pencil_and_pitch_previews(cx: &mut TestA
             window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                 position: start + point(px(30.0), px(-10.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
             }), cx);
+        }).unwrap();
+        window.update(cx, |_, window, cx| {
             mouse_up(window, cx, point(px(f32::NAN), px(90.0)));
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             let editor = host.editor.read(cx);
             assert_eq!(editor.revision().get(), 0, "invalid terminal sample cannot commit {tool:?}");
             assert!(editor.interaction.note_creation().is_none());
@@ -236,10 +253,10 @@ fn production_roll_window_bounds_cancel_mouse_and_touch_without_leave(cx: &mut T
         for is_touch in [false, true] {
             for terminal_only in [false, true] {
                 let window = open(cx, tool == Tool::Pitch);
+                let start = if tool == Tool::Pencil { point(px(260.0), px(90.0)) } else { point(px(150.0), px(90.0)) };
+                let preview = start + point(px(30.0), px(-10.0));
                 window.update(cx, |host, window, cx| {
                     host.editor.update(cx, |editor, _| editor.tool = tool);
-                    let start = if tool == Tool::Pencil { point(px(260.0), px(90.0)) } else { point(px(150.0), px(90.0)) };
-                    let preview = start + point(px(30.0), px(-10.0));
                     if is_touch {
                         touch(window, cx, TouchPhase::Started, start);
                         touch(window, cx, TouchPhase::Moved, preview);
@@ -249,6 +266,8 @@ fn production_roll_window_bounds_cancel_mouse_and_touch_without_leave(cx: &mut T
                             position: preview, pressed_button: Some(MouseButton::Left), ..Default::default()
                         }), cx);
                     }
+                }).unwrap();
+        window.update(cx, |host, window, cx| {
                     let editor = host.editor.read(cx);
                     assert!(editor.session.pointer_owner().is_some() || editor.interaction.note_creation().is_some() || editor.interaction.lane_stroke().is_some());
                     // No MouseExited notification: reproduce an implicit grab
@@ -262,6 +281,8 @@ fn production_roll_window_bounds_cancel_mouse_and_touch_without_leave(cx: &mut T
                             position: outside, pressed_button: Some(MouseButton::Left), ..Default::default()
                         }), cx);
                     }
+                }).unwrap();
+        window.update(cx, |host, window, cx| {
                     let editor = host.editor.read(cx);
                     assert!(editor.interaction.note_creation().is_none(), "{tool:?} touch={is_touch} up={terminal_only}");
                     assert!(editor.interaction.lane_stroke().is_none());
@@ -272,6 +293,8 @@ fn production_roll_window_bounds_cancel_mouse_and_touch_without_leave(cx: &mut T
                         if is_touch { touch(window, cx, TouchPhase::Ended, preview); }
                         else { mouse_up(window, cx, preview); }
                     }
+                }).unwrap();
+                window.update(cx, |host, _, cx| {
                     assert_eq!(host.editor.read(cx).revision().get(), 0, "late release cannot revive the cancelled edit");
                     assert_eq!(note(host, cx).start_tick, 100);
                 }).unwrap();
@@ -299,6 +322,8 @@ fn note_mod_window_bounds_cancel_before_outside_sample_or_commit(cx: &mut TestAp
             };
             mouse_down(window, cx, position);
             assert!(has_note_mod_drag(host.editor.entity_id(), cx));
+        }).unwrap();
+        window.update(cx, |_, window, cx| {
             let outside = point(px(170.0), px(-20.0));
             if terminal_only { mouse_up(window, cx, outside); }
             else {
@@ -306,9 +331,13 @@ fn note_mod_window_bounds_cancel_before_outside_sample_or_commit(cx: &mut TestAp
                     position: outside, pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
             }
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             assert!(!has_note_mod_drag(host.editor.entity_id(), cx));
             assert!(window.captured_hitbox().is_none());
             if !terminal_only { mouse_up(window, cx, point(px(190.0), px(80.0))); }
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
             assert_eq!(host.editor.read(cx).revision().get(), 0);
             assert_eq!(note(host, cx).portamento_ms, None);
         }).unwrap();
@@ -319,19 +348,34 @@ fn note_mod_window_bounds_cancel_before_outside_sample_or_commit(cx: &mut TestAp
 #[gpui::test]
 fn late_surface_cancellation_cannot_retire_the_next_contact_on_the_same_root(cx: &mut TestAppContext) {
     let window = open(cx, false);
+    let position = point(px(150.0), px(90.0));
+    window.update(cx, |_, window, cx| mouse_down(window, cx, position)).unwrap();
     window.update(cx, |host, window, cx| {
-        let position = point(px(150.0), px(90.0));
-        mouse_down(window, cx, position);
-        gesture_surface::cancel_from_editor_deferred(host.editor.entity_id(), cx);
-        mouse_up(window, cx, position);
-        mouse_down(window, cx, position);
-        assert!(gesture_surface::has_contact(host.editor.entity_id(), cx));
+        let editor = host.editor.entity_id();
+        let input = gesture_surface::test_surface_input(editor, "piano-roll", cx).unwrap();
+        // The cleanup of the first contact waits. That contact ends at once, and another begins.
+        gesture_surface::cancel_from_editor_deferred(editor, cx);
+        input.cancel(window, cx);
+        assert!(!gesture_surface::has_contact(editor, cx) && window.captured_hitbox().is_none());
+        assert!(input.begin(PointerId::Touch(0), 150.0, 90.0, window, cx));
     }).unwrap();
     cx.run_until_parked();
     window.update(cx, |host, window, cx| {
-        assert_eq!(host.editor.read(cx).session.pointer_owner(), Some(PointerId::Mouse));
-        assert!(window.captured_hitbox().is_some(), "old cleanup preserves the replacement native capture");
+        let editor = host.editor.entity_id();
+        assert!(gesture_surface::has_contact(editor, cx), "old cleanup preserves the replacement");
+        // The release of the first contact is none of the second.
         mouse_up(window, cx, point(px(210.0), px(90.0)));
+    }).unwrap();
+    window.update(cx, |host, window, cx| {
+        let editor = host.editor.entity_id();
+        assert!(gesture_surface::has_contact(editor, cx));
+        assert_eq!(note(host, cx).start_tick, 100);
+        gesture_surface::test_surface_input(editor, "piano-roll", cx).unwrap().cancel(window, cx);
+        mouse_down(window, cx, position);
+        assert!(window.captured_hitbox().is_some());
+    }).unwrap();
+    window.update(cx, |_, window, cx| mouse_up(window, cx, point(px(210.0), px(90.0)))).unwrap();
+    window.update(cx, |host, _, cx| {
         assert_eq!(note(host, cx).start_tick, 160);
         assert_eq!(host.editor.read(cx).revision().get(), 1);
         assert!(!gesture_surface::has_contact(host.editor.entity_id(), cx));

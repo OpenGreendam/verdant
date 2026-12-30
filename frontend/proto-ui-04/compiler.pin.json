@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "9a41df86d2d9f607efd3a767084052682d813b11"
+    "revision": "be13b698491d889df898451bd6d0b4e74d20c7c1"
   },
   "toolchain": {
     "node": "24.22.3",
@@ -34,6 +34,11 @@
       "source": "proto-ui-04/src/adw-indicator.proto.ts",
       "name": "AdwIndicator",
       "generated": "proto-ui-04/generated/adw-indicator/Component.rs"
+    },
+    "adw-meter": {
+      "source": "proto-ui-04/src/adw-meter.proto.ts",
+      "name": "AdwMeter",
+      "generated": "proto-ui-04/generated/adw-meter/Component.rs"
     },
     "adw-popover": {
       "source": "proto-ui-04/src/adw-popover.proto.ts",
@@ -85,11 +90,6 @@
       "name": "VerdantDragSource",
       "generated": "proto-ui-04/generated/drag-source/Component.rs"
     },
-    "gesture-surface": {
-      "source": "proto-ui-04/src/gesture-surface.proto.ts",
-      "name": "VerdantGestureSurface",
-      "generated": "proto-ui-04/generated/gesture-surface/Component.rs"
-    },
     "graph-point": {
       "source": "proto-ui-04/src/graph-point.proto.ts",
       "name": "VerdantGraphPoint",
@@ -109,11 +109,6 @@
       "source": "proto-ui-04/src/performance-key.proto.ts",
       "name": "VerdantPerformanceKey",
       "generated": "proto-ui-04/generated/performance-key/Component.rs"
-    },
-    "runtime-status": {
-      "source": "proto-ui-04/src/runtime-status.proto.ts",
-      "name": "VerdantRuntimeStatus",
-      "generated": "proto-ui-04/generated/runtime-status/Component.rs"
     },
     "scroll-both": {
       "source": "proto-ui-04/src/scroll-both.proto.ts",

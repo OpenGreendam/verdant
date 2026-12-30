@@ -16,7 +16,6 @@ pub(crate) mod knob;
 pub(crate) mod overlay;
 pub(crate) mod performance_key;
 pub(crate) mod popover;
-pub(crate) mod runtime_status;
 pub(crate) mod scalar;
 pub(crate) mod scroll;
 pub(crate) mod sheet;
@@ -181,6 +180,16 @@ pub(crate) struct MoveGestureLease {
     binding: Rc<dyn MoveGestureBinding>,
 }
 
+pub(crate) fn sample_modifiers(sample: &VerdantDragRegionData0) -> Modifiers {
+    Modifiers {
+        alt: sample.altKey,
+        control: sample.ctrlKey,
+        platform: sample.metaKey,
+        shift: sample.shiftKey,
+        ..Default::default()
+    }
+}
+
 impl MoveGestureLease {
     pub(crate) fn new(binding: Box<dyn MoveGestureBinding>) -> Rc<Self> {
         Rc::new(Self {
@@ -235,13 +244,7 @@ impl MoveGestureLease {
             input,
             position: Point::new(sample.x, sample.y),
             total_delta: Point::new(sample.distanceX, sample.distanceY),
-            modifiers: Modifiers {
-                alt: sample.altKey,
-                control: sample.ctrlKey,
-                platform: sample.metaKey,
-                shift: sample.shiftKey,
-                ..Default::default()
-            },
+            modifiers: sample_modifiers(sample),
             double: sample.pressCount >= 2.0,
         };
         if sample.phase == "start" {

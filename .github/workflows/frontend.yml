@@ -359,7 +359,7 @@ jobs:
           VERDANT_PLUGIN_HOST="$host" cargo test --offline --locked --release -p verdant-plugins --test builtin_signal export_hosts_process_at_each_admitted_rate_without_entering_the_live_graph
           cargo test --offline --locked --release -p verdant-session
           # Exercise the complete application suite on every native runner,
-          # including the compiled Proto-UI 0.4 runtime-status regressions.
+          # including the compiled Proto-UI 0.4 regressions.
           cargo test --offline --locked --release -p verdant-app --bin verdant-gui -- --test-threads=1
           cargo test --offline --locked --release -p verdant-worker --bin verdant-worker --test voice_package
       - name: Assemble and check the native package

@@ -285,6 +285,11 @@ mod __pui_generated {
                         &["size-full", "bg-surface", "text-foreground"],
                     ),
                     (
+                        __pui_cse_0 == "frame",
+                        &["size-full", "bg-surface", "shadow-frame"],
+                    ),
+                    (__pui_cse_0 == "frame-edge", &["size-full", "edge-all"]),
+                    (
                         __pui_cse_0 == "key-white",
                         &[
                             "size-full",

@@ -19,13 +19,13 @@ path = "src/main.rs"
 anyhow.workspace = true
 gpui.workspace = true
 proto-ui-gpui-support = { path = "../proto-ui-gpui-support" }
-verdant-runtime-status = { package = "generated-gpui-verdant-runtime-status", path = "../../proto-ui-04/generated/runtime-status" }
 adw-button = { package = "generated-gpui-adw-button", path = "../../proto-ui-04/generated/adw-button" }
 adw-caption = { package = "generated-gpui-adw-caption", path = "../../proto-ui-04/generated/adw-caption" }
 adw-dial = { package = "generated-gpui-adw-dial", path = "../../proto-ui-04/generated/adw-dial" }
 adw-dot = { package = "generated-gpui-adw-dot", path = "../../proto-ui-04/generated/adw-dot" }
 adw-indicator = { package = "generated-gpui-adw-indicator", path = "../../proto-ui-04/generated/adw-indicator" }
 adw-row = { package = "generated-gpui-adw-row", path = "../../proto-ui-04/generated/adw-row" }
+adw-meter = { package = "generated-gpui-adw-meter", path = "../../proto-ui-04/generated/adw-meter" }
 adw-scale = { package = "generated-gpui-adw-scale", path = "../../proto-ui-04/generated/adw-scale" }
 adw-popover = { package = "generated-gpui-adw-popover", path = "../../proto-ui-04/generated/adw-popover" }
 adw-sheet = { package = "generated-gpui-adw-sheet", path = "../../proto-ui-04/generated/adw-sheet" }

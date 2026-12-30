@@ -326,18 +326,18 @@ impl Editor {
             None if total > 0 && ready < total => format!("{voice} · {ready}/{total} 就绪"),
             None => voice.clone(),
         };
-        let (runtime_label, runtime_tone) = if self.scheduler.active().is_some() {
-            ("渲染中".to_string(), "info")
+        let (runtime_label, runtime_color) = if self.scheduler.active().is_some() {
+            ("渲染中".to_string(), th.accent)
         } else if errors > 0 {
-            (format!("{errors} 处错误"), "error")
+            (format!("{errors} 处错误"), th.error)
         } else if matches!(self.worker_status, WorkerStatus::Exited(_) | WorkerStatus::SpawnFailed(_)) {
-            ("后端离线".to_string(), "error")
+            ("后端离线".to_string(), th.error)
         } else if self.scheduler.capabilities.as_ref().is_some_and(|c| c.test_double) {
-            ("测试替身".to_string(), "warning")
+            ("测试替身".to_string(), th.warning)
         } else if voice.starts_with("尚无") || voice.starts_with("正在连接") {
-            ("未就绪".to_string(), "warning")
+            ("未就绪".to_string(), th.warning)
         } else {
-            ("就绪".to_string(), "success")
+            ("就绪".to_string(), th.success)
         };
 
         // Window title (AdwWindowTitle): the project, and render state as subtitle.
@@ -393,7 +393,11 @@ impl Editor {
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleLoop, "repeat", "循环播放", "transport-loop", Some(pb.looping), cx)))
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::ToggleMetronome, "metronome", "节拍器", "transport-click", Some(pb.metronome), cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
-            .when(medium_up, |bar| bar.child(crate::ui::runtime_status::chip(runtime_label, runtime_tone, th, cx)))
+            .when(medium_up, |bar| bar.child(
+                crate::ui::adw::button("runtime-status", runtime_label).compact()
+                    .leading(crate::ui::adw::dot("runtime-tone", runtime_color).mark())
+                    .tooltip("渲染状态与声库")
+                    .on_click(cx.listener(|ed, _, _, cx| ed.open_right_dock(RightDockTab::RenderInserts, cx)))))
             // End: render (badge carries errors), primary menu, dock.
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::RenderNow, "audio-waveform", "立即渲染", "render", Some(self.scheduler.active().is_some()), cx)
                 .relative()
@@ -1663,7 +1667,7 @@ impl Render for Editor {
             .children(modal)
             .children(menu)
             .children(text_prompt);
-        crate::window_chrome::frame_window(root, chrome, th, window)
+        crate::window_chrome::frame_window(root, chrome, window)
     }
 }
 
@@ -1766,6 +1770,31 @@ mod right_dock_tests {
 
     fn has_splitter(window: &Window, cx: &gpui::App) -> bool {
         crate::ui::scalar::test_scalar_info(window, "splitter-right-dock", cx).is_some()
+    }
+
+    #[gpui::test]
+    fn the_state_of_the_renderer_opens_its_panel(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(1200.0), px(720.0)), |window, cx| Editor::for_native_test(instrument_project(), window, cx));
+        window.update(cx, |ed, window, cx| {
+            window.activate_window();
+            ed.layout.show_right_dock = false;
+            ed.layout.set_panel_open(RightDockTab::RenderInserts, false);
+            ed.layout.right_dock_tab = RightDockTab::VoiceTimbre;
+            cx.notify();
+        }).unwrap();
+        frames(window, cx);
+        window.update(cx, |_, window, cx| {
+            let bounds = action_bounds(window, Role::Button, "未就绪", cx);
+            assert!(bounds.size.width > px(40.0), "it takes the width of its label");
+            let position = bounds.center();
+            window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button: MouseButton::Left, ..Default::default() }), cx);
+            window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position, button: MouseButton::Left, ..Default::default() }), cx);
+        }).unwrap();
+        frames(window, cx);
+        window.update(cx, |ed, _, _| {
+            assert!(ed.right_dock_visible() && ed.layout.panel_open(RightDockTab::RenderInserts));
+            assert_eq!(ed.layout.right_dock_tab, RightDockTab::RenderInserts);
+        }).unwrap();
     }
 
     #[gpui::test]

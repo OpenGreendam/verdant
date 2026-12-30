@@ -649,15 +649,21 @@ mod pointer_boundary_tests {
                 window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent {
                     position: point(px(70.0), px(20.0)), pressed_button: Some(MouseButton::Left), ..Default::default()
                 }), cx);
+            }).unwrap();
+            window.update(cx, |_, window, cx| {
                 let outside = point(px(320.0), px(60.0));
                 if terminal {
                     window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: outside, button: MouseButton::Left, ..Default::default() }), cx);
                 } else {
                     window.dispatch_event(gpui::PlatformInput::MouseMove(MouseMoveEvent { position: outside, pressed_button: Some(MouseButton::Left), ..Default::default() }), cx);
                 }
+            }).unwrap();
+            window.update(cx, |host, window, cx| {
                 assert!(!owns_automation_drag(&host.editor, &AutomationTarget::MasterGain, cx));
                 assert!(window.captured_hitbox().is_none());
                 window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent { position: point(px(70.0), px(20.0)), button: MouseButton::Left, ..Default::default() }), cx);
+            }).unwrap();
+            window.update(cx, |host, _, cx| {
                 assert_eq!(host.editor.read(cx).revision().get(), 0);
                 assert!(AutomationDocument::from_project(host.editor.read(cx).project()).unwrap().lane(&AutomationTarget::MasterGain).is_none());
             }).unwrap();
@@ -671,6 +677,8 @@ mod pointer_boundary_tests {
             window.dispatch_event(gpui::PlatformInput::MouseUp(MouseUpEvent {
                 position: point(px(200.0), px(90.0)), button: MouseButton::Left, ..Default::default()
             }), cx);
+        }).unwrap();
+        window.update(cx, |host, window, cx| {
             let ed = host.editor.read(cx);
             assert_eq!(ed.revision().get(), 1);
             let document = AutomationDocument::from_project(ed.project()).unwrap();

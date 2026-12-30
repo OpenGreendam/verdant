@@ -8,12 +8,14 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId,
+    AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId,
     FocusHandle, Global, Hitbox, InteractiveElement, IntoElement, KeyDownEvent, Modifiers,
-    MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent, ParentElement,
+    MouseButton, MouseDownEvent, MouseExitEvent, ParentElement,
     Pixels, Point, Render, RenderOnce, SharedString, StatefulInteractiveElement, Styled,
-    TouchDragEvent, TouchId, TouchPhase, WeakEntity, Window, div, prelude::FluentBuilder,
+    WeakEntity, Window, div, prelude::FluentBuilder,
 };
+use proto_ui_gpui_support::view_axis::AxisPress;
+use verdant_drag_region::{VerdantDragRegion, VerdantDragRegionData0, VerdantDragRegionProps, VerdantDragRegionSignal};
 use verdant_session::PointerId;
 
 use crate::{editor::Editor, ui::UiAuthority};
@@ -268,8 +270,8 @@ struct Contact {
     lease: u64,
     cancel: CancelCallback,
     hitbox: Option<gpui::HitboxId>,
-    touch_id: Option<TouchId>,
-    touch_start: Option<Point<Pixels>>,
+    /// Where the region of the contact began in the window.
+    origin: Point<Pixels>,
     capture: Option<crate::host_pointer::OwnedPointerCapture>,
 }
 
@@ -368,6 +370,24 @@ pub(crate) struct Input {
     focus: FocusHandle,
     state: Rc<RefCell<SurfaceState>>,
     target: Rc<RefCell<Target>>,
+    canvas: Rc<RefCell<Option<Canvas>>>,
+}
+
+type Send = Rc<dyn Fn(Sample, &mut Window, &mut App) -> bool>;
+
+/// The canvas that the surface drew last, which knows what lies under a press.
+#[derive(Clone)]
+struct Canvas {
+    bounds: Bounds<Pixels>,
+    hitbox: Hitbox,
+    send: Send,
+}
+
+impl Canvas {
+    fn sample(&self, phase: PointerPhase, pointer: PointerId, position: Point<Pixels>, modifiers: Modifiers, clicks: usize) -> Sample {
+        let local = position - self.bounds.origin;
+        Sample { phase, pointer, x: f64::from(local.x), y: f64::from(local.y), position, modifiers, clicks }
+    }
 }
 
 fn pointer_label(pointer: PointerId) -> &'static str {
@@ -440,16 +460,6 @@ impl Input {
         }
     }
 
-    fn owns_mouse_capture(&self, window: &Window, cx: &App) -> bool {
-        self.contact(window, cx).is_some_and(|contact| {
-            contact.pointer == PointerId::Mouse
-                && contact
-                    .capture
-                    .as_ref()
-                    .is_some_and(|capture| capture.is_current(window, cx))
-        })
-    }
-
     pub(crate) fn contact_current(&self, window: &Window, cx: &App) -> bool {
         self.contact(window, cx).is_some_and(|contact| {
             contact.pointer != PointerId::Mouse
@@ -457,23 +467,6 @@ impl Input {
                     .capture
                     .as_ref()
                     .is_some_and(|capture| capture.is_current(window, cx))
-        })
-    }
-
-    fn set_touch_token(&self, touch_id: TouchId, start: Point<Pixels>, window: &Window, cx: &mut App) {
-        if !self.owns(window, cx) {
-            return;
-        }
-        let id = self.editor_id();
-        if let Some(contact) = cx.global_mut::<Contacts>().active.get_mut(&id) {
-            contact.touch_id = Some(touch_id);
-            contact.touch_start = Some(start);
-        }
-    }
-
-    fn owns_touch(&self, touch_id: TouchId, window: &Window, cx: &App) -> bool {
-        self.contact(window, cx).is_some_and(|contact| {
-            matches!(contact.pointer, PointerId::Touch(_)) && contact.touch_id == Some(touch_id)
         })
     }
 
@@ -562,8 +555,7 @@ impl Input {
                 lease,
                 cancel: target.cancel,
                 hitbox: None,
-                touch_id: None,
-                touch_start: None,
+                origin: Point::default(),
                 capture: None,
             },
         );
@@ -1253,6 +1245,9 @@ impl Surface {
 
 struct SurfaceHost {
     input: Input,
+    /// Follows the hand from a press that the canvas takes to its release.
+    region: Entity<VerdantDragRegion>,
+    _samples: gpui::Subscription,
     draw: DrawCallback,
     focus: FocusHandle,
     _window_sub: Option<gpui::Subscription>,
@@ -1269,6 +1264,9 @@ impl Drop for SurfaceHost {
         let window_handle = self.window;
         input.state.borrow_mut().attached = false;
         let _ = input.reset_local_state();
+        // What the canvas sends to holds this input in turn.
+        let canvas = input.canvas.borrow_mut().take();
+        drop(canvas);
         self.app
             .spawn(async move |cx| {
                 let _ = cx.update(|cx| {
@@ -1312,8 +1310,10 @@ impl Render for SurfaceHost {
         drop(state);
 
         let input = self.input.clone();
+        let context = self.input.clone();
         let child = (self.draw)(self.input.clone());
         div()
+            .relative()
             .id(ElementId::from(SharedString::from(format!(
                 "surface-{}",
                 self.surface_key.1
@@ -1381,6 +1381,9 @@ impl Render for SurfaceHost {
                     }
                 }
             })
+            // Under the canvas: whatever lies on it hears a press first.
+            .child(div().absolute().inset_0().child(self.region.clone())
+                .on_mouse_down(MouseButton::Right, move |event, window, cx| context.context(event, window, cx)))
             .child(child)
             .into_any_element()
     }
@@ -1418,7 +1421,16 @@ impl RenderOnce for Surface {
                 focus: focus.clone(),
                 state,
                 target,
+                canvas: Rc::default(),
             };
+            let region = cx.new(|_| VerdantDragRegion::new(VerdantDragRegionProps { disabled }, crate::ui::adw::resolve));
+            let taker = input.clone();
+            region.read(cx).axis_handle().admit(move |press, window, cx| taker.admit(press, window, cx));
+            let follower = input.clone();
+            let samples = window.subscribe(&region, cx, move |_, signal: &VerdantDragRegionSignal, window, cx| {
+                let VerdantDragRegionSignal::sampled(sample) = signal;
+                follower.follow(sample, window, cx);
+            });
             let win_input = input.clone();
             let _window_sub = Some(cx.observe_window_activation(window, move |_, window, cx| {
                 if !window.is_window_active() {
@@ -1433,6 +1445,8 @@ impl RenderOnce for Surface {
             }));
             SurfaceHost {
                 input,
+                region,
+                _samples: samples,
                 draw: self.draw.clone(),
                 focus,
                 _window_sub,
@@ -1465,6 +1479,7 @@ impl RenderOnce for Surface {
                 state.attached = true;
             }
             host.draw = self.draw;
+            host.region.update(cx, |region, cx| region.set_props(VerdantDragRegionProps { disabled }, cx));
             if should_cancel {
                 let input = host.input.clone();
                 let wh = window.window_handle();
@@ -1487,234 +1502,101 @@ impl RenderOnce for Surface {
     }
 }
 
-/// Physical pointer + touch transport wiring into an [`Input`] contact controller.
+/// Makes the drawn canvas the one that takes the presses of its surface. `send` answers a press with
+/// whether it starts a contact. A finger that it refuses goes on to a scroll or a long press.
 pub(crate) fn install_pointer_input(
     input: &Input,
     bounds: Bounds<Pixels>,
     hitbox: &Hitbox,
     window: &mut Window,
-    callback: impl Fn(Sample, &mut Window, &mut App) -> bool + 'static,
+    send: impl Fn(Sample, &mut Window, &mut App) -> bool + 'static,
 ) {
-    let callback = Rc::new(callback);
+    let canvas = Canvas { bounds, hitbox: hitbox.clone(), send: Rc::new(send) };
+    let last = input.canvas.borrow_mut().replace(canvas);
+    drop(last);
+    // The region holds on beyond the window, as a browser does. An edit here ends at its border.
+    let gate = input.clone();
+    window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
+        if phase == DispatchPhase::Capture {
+            gate.cancel_pointer(PointerId::Mouse, window, cx);
+        }
+    });
+}
 
-    // Mouse Down (Bubble)
-    {
-        let (gate, hit, send) = (input.clone(), hitbox.clone(), callback.clone());
-        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble || !hit.is_hovered(window) {
-                return;
-            }
-            if !crate::host_pointer::contains_window_point(
-                window,
-                (f64::from(event.position.x), f64::from(event.position.y)),
-            ) {
-                return;
-            }
-            let p = event.position - bounds.origin;
-            let mut sample = Sample {
-                phase: PointerPhase::Begin,
-                pointer: PointerId::Mouse,
-                x: f64::from(p.x),
-                y: f64::from(p.y),
-                position: event.position,
-                modifiers: event.modifiers,
-                clicks: event.click_count,
-            };
-            if event.button == MouseButton::Right {
-                if gate.activate(window, cx) {
-                    sample.phase = PointerPhase::Context;
-                    send(sample, window, cx);
-                    cx.stop_propagation();
-                }
-            } else if event.button == MouseButton::Left
-                && window.captured_hitbox().is_none()
-                && gate.begin(sample.pointer, sample.x, sample.y, window, cx)
-            {
-                if send(sample, window, cx) {
-                    gate.capture(hit.id, window, cx);
-                } else {
-                    gate.cancel(window, cx);
-                }
-                cx.stop_propagation();
-            }
-        });
+impl Input {
+    fn canvas(&self) -> Option<Canvas> {
+        self.canvas.borrow().clone()
     }
 
-    // Mouse Move (Capture)
-    {
-        let (gate, send) = (input.clone(), callback.clone());
-        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture {
-                return;
-            }
-            if !gate
-                .contact(window, cx)
-                .is_some_and(|contact| contact.pointer == PointerId::Mouse)
-            {
-                return;
-            }
-            if event.pressed_button != Some(MouseButton::Left) || !gate.owns_mouse_capture(window, cx) {
-                gate.cancel_pointer(PointerId::Mouse, window, cx);
-                return;
-            }
-            if !crate::host_pointer::contains_window_point(
-                window,
-                (f64::from(event.position.x), f64::from(event.position.y)),
-            ) {
-                gate.cancel_pointer(PointerId::Mouse, window, cx);
-                return;
-            }
-            let p = event.position - bounds.origin;
-            let sample = Sample {
-                phase: PointerPhase::Sample,
-                pointer: PointerId::Mouse,
-                x: f64::from(p.x),
-                y: f64::from(p.y),
-                position: event.position,
-                modifiers: event.modifiers,
-                clicks: 1,
-            };
-            if gate.sample(sample.pointer, sample.x, sample.y, window, cx) {
-                send(sample, window, cx);
-            }
-        });
+    fn admit(&self, press: &AxisPress, window: &mut Window, cx: &mut App) -> bool {
+        let Some(canvas) = self.canvas() else { return false };
+        let touch = press.pointer_type == "touch";
+        let pointer = if touch { PointerId::Touch(0) } else { PointerId::Mouse };
+        if window.captured_hitbox().is_some()
+            || !canvas.hitbox.is_hovered_at(press.position, window)
+            || !in_window(press.position, window)
+        {
+            return false;
+        }
+        let sample = canvas.sample(PointerPhase::Begin, pointer, press.position, press.modifiers,
+            if touch { 1 } else { press.press_count as usize });
+        if !self.begin(pointer, sample.x, sample.y, window, cx) {
+            return false;
+        }
+        if !touch {
+            cx.stop_propagation();
+        }
+        if !(canvas.send)(sample, window, cx) {
+            self.cancel(window, cx);
+            return false;
+        }
+        self.capture(canvas.hitbox.id, window, cx);
+        let id = self.editor_id();
+        if self.owns(window, cx) && let Some(contact) = cx.global_mut::<Contacts>().active.get_mut(&id) {
+            contact.origin = press.position - press.local;
+        }
+        true
     }
 
-    // Mouse Up (Capture)
-    {
-        let (gate, send) = (input.clone(), callback.clone());
-        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
-            if phase != DispatchPhase::Capture || event.button != MouseButton::Left {
-                return;
-            }
-            if !gate
-                .contact(window, cx)
-                .is_some_and(|contact| contact.pointer == PointerId::Mouse)
-            {
-                return;
-            }
-            if !gate.owns_mouse_capture(window, cx) {
-                gate.cancel_pointer(PointerId::Mouse, window, cx);
-                return;
-            }
-            if !crate::host_pointer::contains_window_point(
-                window,
-                (f64::from(event.position.x), f64::from(event.position.y)),
-            ) {
-                gate.cancel_pointer(PointerId::Mouse, window, cx);
-                return;
-            }
-            let p = event.position - bounds.origin;
-            let mut sample = Sample {
-                phase: PointerPhase::Sample,
-                pointer: PointerId::Mouse,
-                x: f64::from(p.x),
-                y: f64::from(p.y),
-                position: event.position,
-                modifiers: event.modifiers,
-                clicks: 1,
-            };
-            if gate.sample(sample.pointer, sample.x, sample.y, window, cx) {
-                send(sample, window, cx);
-            }
-            if gate.finish(sample.pointer, sample.x, sample.y, window, cx) {
-                sample.phase = PointerPhase::Finish;
-                send(sample, window, cx);
-            }
-        });
+    /// What the region says of a press that was taken.
+    fn follow(&self, sample: &VerdantDragRegionData0, window: &mut Window, cx: &mut App) {
+        let pointer = if sample.pointerType == "touch" { PointerId::Touch(0) } else { PointerId::Mouse };
+        // The editor can end the contact before the hand does.
+        let Some(contact) = self.contact(window, cx).filter(|contact| contact.pointer == pointer) else { return };
+        let position = contact.origin + gpui::point(gpui::px(sample.x as f32), gpui::px(sample.y as f32));
+        let end = sample.phase == "end";
+        let held = pointer != PointerId::Mouse || contact.capture.as_ref().is_some_and(|capture|
+            if end { capture.ends_here(window, cx) } else { capture.is_current(window, cx) });
+        if sample.phase == "start" {
+            return;
+        }
+        let canvas = self.canvas().filter(|_| held && sample.phase != "cancel" && in_window(position, window));
+        let Some(canvas) = canvas else {
+            self.cancel_pointer(pointer, window, cx);
+            return;
+        };
+        let mut next = canvas.sample(PointerPhase::Sample, pointer, position, crate::ui::sample_modifiers(sample), 1);
+        if self.sample(pointer, next.x, next.y, window, cx) {
+            (canvas.send)(next, window, cx);
+        }
+        if end && self.finish(pointer, next.x, next.y, window, cx) {
+            next.phase = PointerPhase::Finish;
+            (canvas.send)(next, window, cx);
+        }
     }
 
-    // Mouse Exit (Capture)
-    {
-        let gate = input.clone();
-        window.on_mouse_event(move |_: &MouseExitEvent, phase, window, cx| {
-            if phase == DispatchPhase::Capture {
-                gate.cancel_pointer(PointerId::Mouse, window, cx);
-            }
-        });
+    fn context(&self, event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+        let Some(canvas) = self.canvas() else { return };
+        if canvas.hitbox.is_hovered(window) && in_window(event.position, window) && self.activate(window, cx) {
+            let sample = canvas.sample(PointerPhase::Context, PointerId::Mouse, event.position, event.modifiers, event.click_count);
+            (canvas.send)(sample, window, cx);
+            cx.stop_propagation();
+        }
     }
+}
 
-    // Touch Arena (Bubble on Start, Capture on Move/End/Cancel)
-    {
-        let (gate, hit, send) = (input.clone(), hitbox.clone(), callback);
-        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-            let expected = if event.phase == TouchPhase::Started {
-                DispatchPhase::Bubble
-            } else {
-                DispatchPhase::Capture
-            };
-            if phase != expected {
-                return;
-            }
-            let touch_id = TouchId(0);
-            let pointer = PointerId::Touch(0);
-            if event.phase == TouchPhase::Started {
-                if window.default_prevented()
-                    || window.captured_hitbox().is_some()
-                    || !hit.is_hovered_at(event.position, window)
-                {
-                    return;
-                }
-            } else if !gate.owns_touch(touch_id, window, cx) {
-                return;
-            }
-            if !crate::host_pointer::contains_window_point(
-                window,
-                (f64::from(event.position.x), f64::from(event.position.y)),
-            ) {
-                gate.cancel_pointer(pointer, window, cx);
-                return;
-            }
-            let p = event.position - bounds.origin;
-            let mut sample = Sample {
-                phase: PointerPhase::Sample,
-                pointer,
-                x: f64::from(p.x),
-                y: f64::from(p.y),
-                position: event.position,
-                modifiers: Modifiers::default(),
-                clicks: 1,
-            };
-            match event.phase {
-                TouchPhase::Started => {
-                    if !gate.begin(pointer, sample.x, sample.y, window, cx) {
-                        return;
-                    }
-                    gate.set_touch_token(touch_id, event.position, window, cx);
-                    sample.phase = PointerPhase::Begin;
-                    if send(sample, window, cx) {
-                        gate.capture(hit.id, window, cx);
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    } else {
-                        gate.cancel(window, cx);
-                    }
-                }
-                TouchPhase::Moved => {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    if gate.sample(pointer, sample.x, sample.y, window, cx) {
-                        send(sample, window, cx);
-                    }
-                }
-                TouchPhase::Ended => {
-                    window.prevent_default();
-                    cx.stop_propagation();
-                    if gate.sample(pointer, sample.x, sample.y, window, cx) {
-                        send(sample, window, cx);
-                    }
-                    if gate.finish(pointer, sample.x, sample.y, window, cx) {
-                        sample.phase = PointerPhase::Finish;
-                        send(sample, window, cx);
-                    }
-                }
-                TouchPhase::Cancelled => {
-                    gate.cancel_pointer(pointer, window, cx);
-                    cx.stop_propagation();
-                }
-            }
-        });
-    }
+fn in_window(position: Point<Pixels>, window: &Window) -> bool {
+    crate::host_pointer::contains_window_point(window, (f64::from(position.x), f64::from(position.y)))
 }
 
 /// Restores application canvas focus after a toolbar command.

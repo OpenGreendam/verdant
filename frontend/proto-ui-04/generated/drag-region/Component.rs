@@ -255,6 +255,10 @@ mod __pui_generated {
                 |_, _| {},
             );
         }
+
+        pub fn axis_handle(&self) -> p::view_axis::ViewAxisHandle {
+            self.view_axis.handle()
+        }
     }
 
     impl g::Render for VerdantDragRegion {
