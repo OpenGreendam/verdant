@@ -4,14 +4,13 @@
 use gpui::{
     App, Context, CursorStyle, Div, Entity, Global, HitboxBehavior, IntoElement,
     Pixels, Role, SharedString, Stateful, Window, canvas, div, fill, prelude::*, px,
-    svg,
+    
 };
 #[cfg(test)]
 use gpui::{DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent};
 use verdant_backend::Route;
 use verdant_domain::timing::note_name;
 
-use crate::assets::icon;
 use crate::commands::{
     self as controls, AppCommand, CommandArg as Arg, NumericId as Num, NumericPhase,
     NumericTarget as _, SelectId,
@@ -29,8 +28,6 @@ pub const LAYOUT_PREFS_KEY: &str = "ui_layout";
 /// Design-system uniform row height tokens so horizontal toolbars/rows never stair-step.
 /// libadwaita metrics: header bar buttons 32 px, toolbar controls 30 px,
 /// fields and buttons in panes 34 px.
-pub const BAR_BTN_H: f32 = 30.0;
-pub const PANEL_BTN_H: f32 = 34.0;
 pub const HDR_BTN_H: f32 = 22.0;
 
 pub fn route_display_name(route: Route) -> &'static str {
@@ -543,26 +540,22 @@ fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
             let text = if compact { format!("{label} {formatted}") } else { formatted };
             let stepper = |direction: f64, symbol: &'static str| {
                 let actions = actions.clone();
-                action(symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
-                    .disabled(disabled)
-                    .w(px(if compact { 24.0 } else { 30.0 })).h_full().flex_none()
-                    .flex().items_center().justify_center().border_l_1().border_color(th.shade)
-                    .text_color(th.text).hover(move |s| s.bg(th.control_pressed)).active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.control_pressed)))
-                    .child(svg().path(icon(symbol)).size(px(13.0)).text_color(th.text))
+                let step = crate::ui::adw::icon_button(symbol, symbol, format!("{label}{}", if direction < 0.0 { "减少" } else { "增加" }))
+                    .flat().disabled(disabled)
+                    // The arrow keys step the number, so Tab passes from one number to the next.
+                    .tab_stop(false)
                     .on_click(move |event, window, cx| {
                         actions.adjust(direction, event.modifiers().shift, window, cx);
                         cx.stop_propagation();
-                    })
+                    });
+                if compact { step.mini() } else { step.compact() }
             };
-            div().h(px(if compact || !named { BAR_BTN_H } else { PANEL_BTN_H })).w_full().flex().items_center()
-                .rounded(px(6.0)).bg(th.control).border_1()
-                .border_color(if display.active || display.focus_visible { th.accent } else { th.control })
-                .overflow_hidden()
+            crate::ui::adw::spin("spin", compact, display.active || display.focus_visible)
                 .child(div().h_full().px(px(if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
                     .when(compact, |d| d.justify_center()).text_sm()
                     .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
-                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).into_any_element()
+                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()).into_any_element()
         },
         move |ed, event, window, cx| {
             if cx.try_global::<NumericScrubState>().is_none() { cx.set_global(NumericScrubState::default()); }
@@ -593,7 +586,7 @@ fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
             Arg::Note(note) | Arg::NotePhone(note, _) => ed.index.contains(note),
             _ => true,
         });
-    let pill = div().id(key).h(px(if compact || !named { BAR_BTN_H } else { PANEL_BTN_H }));
+    let pill = div().id(key).min_h(gpui::rems(if compact { 28.0 } else { 34.0 } / 16.0)).flex().items_center();
     if !named { return pill.w_full().child(scalar); }
     if compact { pill.child(scalar) }
     else { pill.flex().items_center().gap(px(12.0))

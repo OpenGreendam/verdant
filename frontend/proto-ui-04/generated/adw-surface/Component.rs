@@ -23,6 +23,7 @@ mod __pui_generated {
         pub variant: String,
         pub focused: bool,
         pub invalid: bool,
+        pub current: bool,
         pub disabled: bool,
     }
 
@@ -32,6 +33,7 @@ mod __pui_generated {
                 variant: String::from("dialog"),
                 focused: false,
                 invalid: false,
+                current: false,
                 disabled: false,
             }
         }
@@ -92,6 +94,7 @@ mod __pui_generated {
             let changed = self.props.variant != props.variant
                 || self.props.focused != props.focused
                 || self.props.invalid != props.invalid
+                || self.props.current != props.current
                 || self.props.disabled != props.disabled;
             self.props = props;
             if changed {
@@ -166,10 +169,59 @@ mod __pui_generated {
                             "text-body",
                         ],
                     ),
+                    (
+                        __pui_cse_0 == "menu",
+                        &[
+                            "size-full",
+                            "bg-popover",
+                            "text-foreground",
+                            "rounded-dialog",
+                            "shadow-popover",
+                            "text-body",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "menu-item",
+                        &[
+                            "flex",
+                            "items-center",
+                            "w-full",
+                            "h-menu-item",
+                            "px-menu-item",
+                            "rounded-control",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "spin",
+                        &[
+                            "flex",
+                            "items-center",
+                            "w-full",
+                            "h-control",
+                            "bg-control",
+                            "rounded-control",
+                            "text-body",
+                        ],
+                    ),
+                    (
+                        __pui_cse_0 == "spin-compact",
+                        &[
+                            "flex",
+                            "items-center",
+                            "w-full",
+                            "h-control-compact",
+                            "bg-control",
+                            "rounded-control-compact",
+                            "text-body",
+                        ],
+                    ),
                 ],
                 Some(self.resolve_token.as_ref()),
                 node.style(),
             );
+            if self.props.current {
+                (self.resolve_token)("bg-flat-hover", node.style());
+            }
             if self.props.focused {
                 (self.resolve_token)("ring-field", node.style());
             }

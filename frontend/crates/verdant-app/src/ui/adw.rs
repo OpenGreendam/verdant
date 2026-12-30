@@ -17,6 +17,9 @@ use gpui::{
 use super::{Activation, ActivationOrigin, ActivationOriginGuard, UiAuthority};
 use crate::theme::{Theme, mix, with_alpha};
 
+/// The height of a menu item at the default font size.
+pub(crate) const MENU_ITEM: f32 = 30.;
+
 thread_local! {
     static THEME: Cell<Theme> = Cell::new(Theme::dark());
     static TOUCH: Cell<bool> = const { Cell::new(false) };
@@ -87,6 +90,15 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "rounded-toast" => s.rounded(px(20.)),
         "shadow-dialog" => s.shadow_xl(),
         "p-alert" => s.p(px(24.)),
+        // Its outline takes no room, so the list starts where the popover does.
+        "shadow-popover" => {
+            let mut s = s.shadow_xl();
+            let outline = BoxShadow { inset: false, spread_radius: px(1.), ..ring(th.shade).remove(0) };
+            s.box_shadow.get_or_insert_default().push(outline);
+            s
+        }
+        "h-menu-item" => s.h(rem(MENU_ITEM)),
+        "px-menu-item" => s.px(px(10.)),
         "px-field" => s.px(px(10.)),
         "px-toast" => s.px(px(18.)),
         "py-toast" => s.py(px(9.)),
@@ -119,6 +131,7 @@ pub(crate) struct Surface {
     id: ElementId,
     variant: &'static str,
     focused: bool,
+    current: bool,
     children: Vec<AnyElement>,
 }
 
@@ -149,6 +162,21 @@ pub(crate) fn toast(id: impl Into<ElementId>) -> Surface {
     Surface::new(id, "toast")
 }
 
+/// The popover of a menu. It fills the place the menu computes.
+pub(crate) fn menu(id: impl Into<ElementId>) -> Surface {
+    Surface::new(id, "menu").size_full()
+}
+
+/// The row of a menu. `current` is the one the pointer or the keys are on.
+pub(crate) fn menu_item(id: impl Into<ElementId>, current: bool) -> Surface {
+    Surface { current, ..Surface::new(id, "menu-item").w_full() }
+}
+
+/// The box of a number with its steps.
+pub(crate) fn spin(id: impl Into<ElementId>, compact: bool, focused: bool) -> Surface {
+    Surface { focused, ..Surface::new(id, if compact { "spin-compact" } else { "spin" }).w_full() }
+}
+
 struct SurfaceState {
     control: Entity<adw_surface::AdwSurface>,
     children: Rc<RefCell<Vec<AnyElement>>>,
@@ -156,7 +184,7 @@ struct SurfaceState {
 
 impl Surface {
     fn new(id: impl Into<ElementId>, variant: &'static str) -> Self {
-        Self { place: div().flex().flex_none(), id: id.into(), variant, focused: false, children: Vec::new() }
+        Self { place: div().flex().flex_none(), id: id.into(), variant, focused: false, current: false, children: Vec::new() }
     }
 }
 
@@ -180,12 +208,14 @@ impl RenderOnce for Surface {
             variant: self.variant.to_owned(),
             focused: self.focused,
             invalid: false,
+            current: self.current,
             disabled: false,
         };
         let state = window.use_keyed_state((self.id, "surface"), cx, |_, cx| {
             let children = Rc::<RefCell<Vec<AnyElement>>>::default();
             let content = children.clone();
             let centred = self.variant == "scrim";
+            let row = matches!(self.variant, "menu-item" | "spin" | "spin-compact");
             let control = AdwSurface::new(props.clone(), resolve)
                 .with_style_projection(|_, style| {
                     style.flex_grow = Some(1.);
@@ -196,6 +226,7 @@ impl RenderOnce for Surface {
                         .size_full()
                         .min_w_0()
                         .when(centred, |d| d.flex().items_center().justify_center())
+                        .when(row, |d| d.flex().items_center())
                         .children(content.take())
                         .into_any_element()
                 });

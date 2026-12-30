@@ -129,7 +129,7 @@ pub(crate) fn remember_recent_file(prefs: &mut crate::files::Prefs, path: &Path)
 pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: crate::editor::Bottom, count_in: u32) -> Vec<MenuItem> {
     use crate::editor::{Bottom as B, TopMenu as T};
     use crate::ui_controls::WidthClass as W2;
-    let open = |label: &'static str, menu| MenuItem::action(label, AppCommand::OpenMenu(menu)).with_hint("›");
+    let open = |label: &'static str, menu| MenuItem::action(label, AppCommand::OpenMenu(menu));
     let mut items = vec![
         MenuItem::action("新建工程", AppCommand::NewProject).with_hint("Ctrl+N"),
         MenuItem::file("打开工程…", FileAction::Open).with_hint("Ctrl+O"),
@@ -229,7 +229,7 @@ impl MenuItem {
     pub fn submenu(label: impl Into<SharedString>, items: Vec<MenuItem>) -> Self {
         // Stay openable even when every child is disabled, so users can see what exists.
         let enabled = !items.is_empty();
-        Self { hint: "›".into(), ..Self::new(label, Some(MenuCommand::Submenu(items))) }.enabled(enabled)
+        Self::new(label, Some(MenuCommand::Submenu(items))).enabled(enabled)
     }
     pub fn with_hint(mut self, hint: impl Into<SharedString>) -> Self { self.hint = hint.into(); self }
     pub fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
@@ -252,7 +252,7 @@ impl MenuItem {
             _ => false,
         }
     }
-    fn row_height(&self) -> f32 { if self.is_separator() { 9.0 } else if self.header { 22.0 } else { 26.0 } }
+    fn row_height(&self) -> f32 { if self.is_separator() { 11.0 } else if self.header { 26.0 } else { crate::ui::adw::MENU_ITEM } }
     fn state(&self, ed: &Editor) -> (bool, Option<bool>) {
         if let Some(MenuCommand::Boolean(target)) = &self.command {
             let current = target.current(ed);
@@ -921,10 +921,13 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         let (above, below) = dropdown_room(button, win.height);
         available_height = available_height.min(above.max(below));
     }
-    let height = px(menu.items.iter().map(MenuItem::row_height).sum::<f32>() + 14.0).min(available_height).max(px(0.0));
+    // The rows follow the root font size, which is larger for touch.
+    let rem = |px: f32| gpui::rems(px / 16.0);
+    let height = (rem(menu.items.iter().map(MenuItem::row_height).sum()).to_pixels(window.rem_size()) + px(12.0)).min(available_height).max(px(0.0));
     // Reserve a check column only in menus that contain toggles.
     let checks = menu.items.iter().any(|item| item.checked.is_some());
     let selected = menu.selected;
+    let glyph = |name, color| gpui::svg().path(crate::assets::icon(name)).size(px(14.0)).text_color(color);
     let hover = {
         let editor = cx.weak_entity();
         let path = path.to_vec();
@@ -950,16 +953,15 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
         .key_context("ContextMenu").occlude()
         .w_full().max_h(height).overflow_y_scroll().track_scroll(&engine.handle(cx))
         .on_scroll(move |_,window,cx| engine.notify_input(window,cx))
-        .p(px(6.0)).rounded(px(12.0)).bg(th.popover).border_1().border_color(th.shade).shadow_lg()
-        .text_sm().text_color(th.text)
+        .p(px(6.0))
         .children(menu.items.iter().enumerate().map(|(i, item)| {
             if item.is_separator() {
-                return div().h(px(9.0)).mx(px(8.0)).flex().items_center()
+                return div().h(rem(item.row_height())).flex_none().mx(px(10.0)).flex().items_center()
                     .child(div().w_full().h(px(1.0)).bg(th.shade)).into_any_element();
             }
             if item.header {
-                return div().h(px(22.0)).mx(px(4.0)).px(px(10.0)).when(checks, |d| d.pl(px(28.0)))
-                    .flex().items_end().pb(px(3.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
+                return div().h(rem(item.row_height())).flex_none().px(px(10.0)).when(checks, |d| d.pl(px(34.0)))
+                    .flex().items_end().pb(px(4.0)).text_xs().font_weight(gpui::FontWeight::SEMIBOLD).text_color(th.text_secondary)
                     .child(item.label.clone()).into_any_element();
             }
             let (enabled, checked) = item.state(ed);
@@ -977,14 +979,17 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
                 .aria_label(item.label.clone())
                 .when_some(checked, |d, on| d.aria_selected(on))
                 .when(submenu, |action| action.aria_expanded(expanded))
-                .when(i == selected && enabled, |d| d.aria_active_descendant().bg(th.hover))
-                .h(px(26.0)).px(px(10.0)).flex().items_center().rounded(px(6.0))
-                .when(enabled, |d| d.active(move |s| s.bg(crate::ui_controls::pressed_fill(th, th.hover))))
+                .when(i == selected && enabled, |d| d.aria_active_descendant())
+                .w_full().flex_none().rounded(px(9.0))
+                // Over the light of the current row, so a press shows as a darker one.
+                .when(enabled, |d| d.active(move |s| s.bg(th.hover)))
+                .child(crate::ui::adw::menu_item("row", (i == selected && enabled) || expanded)
                 .text_color(if enabled { th.text } else { th.text_tertiary })
-                .when(checks, |d| d.child(div().w(px(18.0)).flex_none().text_color(th.accent).child(if checked == Some(true) { "✓" } else { "" })))
-                .child(div().flex_1().truncate().child(item.label.clone()))
-                .when(submenu || !item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
-                    .child(if submenu && item.hint.is_empty() { "›".into() } else { item.hint.clone() })))
+                .when(checks, |d| d.child(div().w(px(24.0)).flex_none().when(checked == Some(true), |d| d.child(glyph("check", th.text)))))
+                .child(div().flex_1().min_w_0().truncate().child(item.label.clone()))
+                .when(!item.hint.is_empty(), |d| d.child(div().ml(px(12.0)).flex_none().text_xs().text_color(th.text_secondary)
+                    .child(item.hint.clone())))
+                .when(submenu, |d| d.child(div().ml(px(8.0)).flex_none().child(glyph("chevron-right", th.text_secondary)))))
                 .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
                 .on_click(move |event, window, cx| {
                     if submenu && event.is_mouse() && choose.expanded(cx) == Some(i) {
@@ -1011,7 +1016,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     let arrow = Rc::new(Cell::new(None::<(f64, bool)>));
     let paint_arrow = arrow.clone();
     let content = div().absolute().left_0().top_0().w(width).h(height)
-        .child(list)
+        .child(crate::ui::adw::menu("menu-popover").child(list))
         // The GtkPopover tail, pointing at the anchor.
         .when(matches!(menu.origin, MenuAnchor::Point(_)), |d| d.child(gpui::canvas(|_, _, _| (), move |bounds, (), window, _| {
             let Some((ax, below)) = paint_arrow.get() else { return; };
