@@ -23,7 +23,7 @@ use verdant_domain::{
     Command, CommandBatch, NoteId, ProjectStore, Pronunciation, PronunciationSource, Revision, TRACK_COLORS, TempoMap, TrackId,
     Vibrato,
 };
-use verdant_session::{EditorSession, Effect, LyricOutcome, LyricSession, Viewport, parse_lyric_input};
+use verdant_session::{EditorSession, Effect, LyricOutcome, LyricSession, LyricTarget, Viewport, parse_lyric_input};
 
 use crate::theme::Theme;
 
@@ -1989,6 +1989,11 @@ impl Editor {
                     self.notice(error);
                 }
             }
+            C::ConvertPhonemes => {
+                if let Err(error) = self.convert_phonemes(cx) {
+                    self.notice(error);
+                }
+            }
             C::ContinueSyllable => {
                 if let Err(error) = self.continue_syllable(cx) {
                     self.notice(error);
@@ -2863,51 +2868,61 @@ impl Editor {
 
     // ---- lyric editing (SPEC §7) ---------------------------------------------
 
-    pub fn lyric_display(&self, id: &NoteId) -> String {
-        let Some(n) = self.project().track(&self.session.track).and_then(|t| t.note(id)) else { return String::new() };
-        if n.pronunciation.alphabet.is_some() {
-            return format!("{}/{}", n.lyric, verdant_domain::pronunciation_display(&n.pronunciation));
-        }
-        let py = &n.pronunciation.pinyin;
-        if !py.is_empty() && normalize_pinyin(py) != normalize_pinyin(&n.lyric) { format!("{}/{}", n.lyric, py) } else { n.lyric.clone() }
+    pub fn begin_lyric(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_note_text(LyricTarget::Words, id, window, cx);
     }
 
-    pub fn begin_lyric(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
-        if self.interaction.lyric().is_some_and(|l| l.note_id == id) {
+    pub fn begin_phonemes(&mut self, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_note_text(LyricTarget::Phonemes, id, window, cx);
+    }
+
+    fn begin_note_text(&mut self, target: LyricTarget, id: NoteId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.interaction.lyric().is_some_and(|l| l.note_id == id && l.target == target) {
             return;
         }
         self.end_lyric(true, None, window, cx);
         if self.interaction.lyric().is_some() {
             return;
         }
-        let text = self.lyric_display(&id);
-        if let Some(n) = self.project().track(&self.session.track).and_then(|t| t.note(&id)).cloned() {
-            self.session.viewport.reveal(&n);
-        }
+        let Some(note) = self.active_track().and_then(|t| t.note(&id)).cloned() else { return };
+        self.session.viewport.reveal(&note);
+        let track = self.session.track.clone();
         self.session.selection = [id.clone()].into();
-        self.interaction = ActiveInteraction::Lyric(LyricSession::new(self.session.track.clone(), id, &text));
+        self.interaction = ActiveInteraction::Lyric(match target {
+            LyricTarget::Words => LyricSession::new(track, id, &note.lyric),
+            LyricTarget::Phonemes => LyricSession::phonemes(track, id, &self.phoneme_text(&note)),
+        });
         window.focus(&self.focus_lyric, cx);
         cx.notify();
     }
 
-    /// Turn a lyric field text into one transaction (lyric + explicit pinyin).
+    /// Turn a lyric with its reading (`好/hao3`) into one transaction.
     pub fn commit_lyric_text(&mut self, id: &NoteId, text: &str, cx: &mut Context<Self>) -> bool {
         let track = self.session.track.clone();
-        self.commit_lyric_on_track(&track, id, text, cx)
+        self.commit_note_text(LyricTarget::Words, &track, id, text, cx).is_some()
     }
 
-    fn commit_lyric_on_track(&mut self, track: &TrackId, id: &NoteId, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(note) = self.project().track(track).and_then(|t| t.note(id)).cloned() else { return false };
-        let commands = match self.lyric_commands(track, &note, text) {
-            Ok(commands) => commands,
-            Err(reason) => { self.notice(reason); cx.notify(); return false; }
+    /// Commits what an inline box holds. Returns the note that took the end of it, from which Tab goes on.
+    fn commit_note_text(&mut self, target: LyricTarget, track: &TrackId, id: &NoteId, text: &str, cx: &mut Context<Self>) -> Option<NoteId> {
+        let note = self.project().track(track).and_then(|t| t.note(id)).cloned()?;
+        let planned = match target {
+            LyricTarget::Words => self.words_batch(track, &note, text),
+            LyricTarget::Phonemes => self.phoneme_commands(track, &note, text).map(|commands| (commands, id.clone(), Vec::new())),
         };
+        let (commands, last, left) = match planned {
+            Ok(planned) => planned,
+            Err(reason) => { self.notice(reason); cx.notify(); return None; }
+        };
+        let label = match target { LyricTarget::Words => "编辑歌词", LyricTarget::Phonemes => "编辑音素" };
         // A normalized no-op is also a successful confirmation. On failure,
         // callers retaining pending text must be able to retry it unchanged.
-        match self.persistence.commit(self.revision(), CommandBatch { label: "编辑歌词".into(), commands }) {
-            Ok(Some(_)) => { self.after_change(cx); true }
-            Ok(None) => true,
-            Err(e) => { self.notice(format!("未提交：{e}")); cx.notify(); false }
+        match self.persistence.commit(self.revision(), CommandBatch { label: label.into(), commands }) {
+            Ok(changed) => {
+                if changed.is_some() { self.after_change(cx); }
+                if !left.is_empty() { self.notice(format!("后面没有音符了，「{}」没有填入", left.join(" "))); cx.notify(); }
+                Some(last)
+            }
+            Err(e) => { self.notice(format!("未提交：{e}")); cx.notify(); None }
         }
     }
 
@@ -2925,7 +2940,7 @@ impl Editor {
             return true;
         }
         if let LyricOutcome::Commit(text) = lyric.clone().confirm() {
-            if !self.commit_lyric_on_track(&lyric.track, &lyric.note_id, &text, cx) {
+            if self.commit_note_text(lyric.target, &lyric.track, &lyric.note_id, &text, cx).is_none() {
                 self.interaction = ActiveInteraction::Lyric(lyric);
                 return false;
             }
@@ -2939,10 +2954,14 @@ impl Editor {
     /// moves on to the next/previous note (Tab / Shift-Tab).
     pub fn end_lyric(&mut self, confirm: bool, advance: Option<bool>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = self.interaction.take_lyric() else { return };
+        let mut last = l.note_id.clone();
         if confirm {
             let exists = self.project().track(&l.track).and_then(|t| t.note(&l.note_id)).is_some();
             let rejected = exists && (l.state.is_composing() || match l.clone().confirm() {
-                LyricOutcome::Commit(text) => !self.commit_lyric_on_track(&l.track, &l.note_id, &text, cx),
+                LyricOutcome::Commit(text) => match self.commit_note_text(l.target, &l.track, &l.note_id, &text, cx) {
+                    Some(note) => { last = note; false }
+                    None => true,
+                },
                 _ => false,
             });
             if rejected {
@@ -2956,26 +2975,16 @@ impl Editor {
         self.lyric_bounds = None;
         if let Some(forward) = advance {
             let p = self.store().snapshot();
-            self.session.selection = [l.note_id.clone()].into();
+            let from = if forward { last } else { l.note_id.clone() };
+            self.session.selection = [from.clone()].into();
             if let Some(next) = self.session.step_selection(&p, forward) {
-                if next != l.note_id {
-                    self.begin_lyric(next, window, cx);
+                if next != from {
+                    self.begin_note_text(l.target, next, window, cx);
                     return;
                 }
             }
         }
         window.focus(&self.focus_roll, cx);
-        cx.notify();
-    }
-
-    /// IME commit arrives through `replace_text_in_range` (see `lyric_view`).
-    #[allow(dead_code)]
-    pub fn lyric_ime_commit(&mut self, range: Option<std::ops::Range<usize>>, text: &str, cx: &mut Context<Self>) {
-        let Some(l) = self.interaction.lyric_mut() else { return };
-        let id = l.note_id.clone();
-        if let LyricOutcome::Commit(full) = l.on_ime_commit(range, text) {
-            self.commit_lyric_text(&id, &full, cx);
-        }
         cx.notify();
     }
 

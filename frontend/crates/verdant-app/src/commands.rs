@@ -121,6 +121,7 @@ pub enum AppCommand {
     BatchLyrics(bool),
     ShiftLyrics(bool),
     ContinueSyllable,
+    ConvertPhonemes,
     VibratoShape,
     ToggleVibrato,
     SetVowel(&'static str),

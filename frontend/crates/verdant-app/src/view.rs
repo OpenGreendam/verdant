@@ -603,9 +603,9 @@ impl Editor {
             };
             notes = notes
                 .child(row("歌词", if note.lyric.is_empty() { "（空）".into() } else { note.lyric.clone() }, th))
-                .child(row("当前读音", verdant_domain::pronunciation_display(&note.pronunciation), th))
+                .child(row("当前读音", verdant_domain::sung_reading(&self.resolved_note(note).pronunciation), th))
                 .child(
-                    icon_command_button(self, AppCommand::EditLyric(id.clone()), "pencil", "内联编辑歌词 / 音标 (Enter)", "edit-lyric", None, cx),
+                    icon_command_button(self, AppCommand::EditLyric(id.clone()), "pencil", "编辑歌词", "edit-lyric", None, cx),
                 )
                 .child(
                     div()
@@ -614,21 +614,18 @@ impl Editor {
                         .child(state),
                 );
 
-            let readings = verdant_domain::hanzi_readings(&note.lyric);
-            if !readings.is_empty() {
+            let readings = verdant_domain::sung_readings(&note.lyric);
+            if readings.len() > 1 {
                 let lyric_base = note.lyric.clone();
-                let cur_py = note.pronunciation.pinyin.clone();
+                let cur_py = self.resolved_note(note).pronunciation.pinyin;
                 notes = notes
-                    .child(div().text_xs().text_color(th.text_secondary).child(if readings.len() > 1 {
-                        "多音字候选（点击切换）："
-                    } else {
-                        "标准读音（点击填入）："
-                    }))
+                    .child(div().text_xs().text_color(th.text_secondary).child("多音字"))
                     .child(div().flex().flex_wrap().gap(px(4.0)).children(readings.into_iter().enumerate().map(|(ri, py)| {
                         let nid = id.clone();
                         let full = format!("{lyric_base}/{py}");
-                        let active = cur_py == py;
-                        crate::ui::adw::button(SharedString::from(format!("insp-py-{ri}")), py).selected(active).on_click(cx.listener(
+                        let sung = verdant_domain::without_tone(&py).to_string();
+                        let active = verdant_domain::without_tone(&cur_py) == sung;
+                        crate::ui::adw::button(SharedString::from(format!("insp-py-{ri}")), sung).selected(active).on_click(cx.listener(
                             move |ed, _, _, cx| {
                                 ed.commit_lyric_text(&nid, &full, cx);
                             },

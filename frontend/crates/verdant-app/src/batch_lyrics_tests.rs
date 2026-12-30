@@ -245,3 +245,35 @@ fn batch_prompt_ime_uses_relative_utf16_selection_and_keeps_graphemes_intact() {
     assert_eq!(inline.confirm(), LyricOutcome::Commit("绿𝄞坝".into()));
     assert_eq!(inline.confirm(), LyricOutcome::None);
 }
+
+#[test]
+fn a_line_written_on_one_note_gives_each_word_a_note_and_keeps_sustains() {
+    let words = |text: &str| sung_words(text);
+    assert_eq!(words("我爱你，宝宝"), ["我", "爱", "你", "宝", "宝"]);
+    assert_eq!(words("きゃりー"), ["きゃ", "りー"]);
+    assert_eq!(words("love你 hello +"), ["love", "你", "hello", "+"]);
+    assert_eq!(words("す2"), ["す2"]);
+
+    let mut notes = track(&["a", "+", "b", "c"]).notes;
+    notes[1].set_continuation(true);
+    let taken = |words: &[&str]| {
+        let words: Vec<String> = words.iter().map(|w| (*w).into()).collect();
+        let (targets, used) = word_targets(&notes, &words);
+        (targets.iter().map(|n| n.lyric.clone()).collect::<Vec<_>>().join(""), used)
+    };
+    assert_eq!(taken(&["你", "好"]), ("ab".into(), 2));
+    assert_eq!(taken(&["你", "+", "好"]), ("a+b".into(), 3));
+    assert_eq!(taken(&["一", "二", "三", "四"]), ("abc".into(), 3));
+}
+
+#[test]
+fn converting_phonemes_drops_a_reading_written_by_hand_and_keeps_the_velocity() {
+    let mut note = track(&["海"]).notes.remove(0);
+    note.pronunciation = manual("hei1");
+    note.pronunciation.consonant_velocity = Some(90);
+    let read = automatic_reading(&note);
+    assert_eq!(read.lyric, "海");
+    assert_eq!(read.pronunciation.pinyin, "hai3");
+    assert_eq!(read.pronunciation.source, PronunciationSource::ExplicitMap);
+    assert_eq!(read.pronunciation.consonant_velocity, Some(90));
+}

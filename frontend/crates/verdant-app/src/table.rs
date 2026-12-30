@@ -213,7 +213,7 @@ fn note_row(ed: &Editor, index: usize, collection: &CollectionHandle, authority:
     let increment = collection.clone(); let increment_auth = authority.clone();
     let decrement = collection.clone(); let decrement_auth = authority.clone();
     let select = collection.clone(); let select_auth = authority.clone();
-    let reading = verdant_domain::pronunciation_display(&note.pronunciation);
+    let reading = verdant_domain::sung_reading(&note.pronunciation);
     let label = format!("音符 {}，{}，起点 {} tick，长度 {} tick，歌词 {}，读音 {}{}", id, name, note.start_tick, note.duration_tick,
         note.lyric, reading, if ed.error_notes.contains(&id) { "，渲染预检错误" } else { "" });
     Some(crate::ui::adw::row(SharedString::from(format!("note-{id}")), crate::ui::adw::List::Table, label)

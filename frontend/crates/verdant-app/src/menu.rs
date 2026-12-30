@@ -674,6 +674,7 @@ impl Editor {
             MenuItem::action("导入 verdant-voice 声库…", AppCommand::Integration(I::InstallVoice)),
             MenuItem::separator(),
             MenuItem::header("读音"),
+            MenuItem::action("按歌词转换音素", AppCommand::ConvertPhonemes).with_hint("Ctrl+R"),
             MenuItem::action("读音器与默认语言…", AppCommand::Integration(I::Phonemizers)),
             MenuItem::submenu("多语言分段", vec![
                 MenuItem::action("添加分段映射…", AppCommand::Integration(I::AddSegment)),

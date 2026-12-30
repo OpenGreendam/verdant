@@ -22,7 +22,7 @@ pub use ids::{NoteId, PointId, Revision, TrackId};
 pub use journal::JournalError;
 pub use model::{Note, PPQ, Project, Pronunciation, PronunciationSource, TRACK_COLORS, Track, TrackHeader, Vibrato};
 pub use persistence::{PersistenceError, ProjectPersistence, RecoveryReport};
-pub use pronunciation::{HANZI_PINYIN_PROFILE, hanzi_readings, hanzi_primary_reading, pronunciation_for_lyric, parse_phonetic_lyric, pronunciation_display};
+pub use pronunciation::{HANZI_PINYIN_PROFILE, hanzi_readings, hanzi_primary_reading, pronunciation_for_lyric, parse_phonetic_lyric, pronunciation_display, sung_reading, sung_readings, with_dictionary_tone, without_tone};
 pub use store::{Commit, CommitKind, DomainError, ProjectStore};
 pub use synthesis::{ConsonantDynamicsSettings, ModelDynamicsSettings, PhonemeTimingSettings, PhoneticCorrectionSettings, SynthesisOptions, SynthesisSettings, VocalTractSettings, VocoderHighbandSettings, WidebandSettings};
 pub use synthesis::OutputTransientsSettings;

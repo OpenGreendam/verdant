@@ -198,11 +198,20 @@ pub enum LyricOutcome {
     Commit(String),
 }
 
-/// One inline lyric editing session bound to a note.
+/// What the text of an inline session belongs to. The words and the way they are sung are two
+/// things: writing one never shows or asks for the other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LyricTarget {
+    Words,
+    Phonemes,
+}
+
+/// One inline editing session bound to a note.
 #[derive(Clone, Debug)]
 pub struct LyricSession {
     pub track: TrackId,
     pub note_id: NoteId,
+    pub target: LyricTarget,
     pub state: TextEditState,
     /// Text last committed to the project (or the original lyric).
     committed: String,
@@ -210,7 +219,11 @@ pub struct LyricSession {
 
 impl LyricSession {
     pub fn new(track: TrackId, note_id: NoteId, current: &str) -> Self {
-        LyricSession { track, note_id, state: TextEditState::new(current), committed: current.to_string() }
+        LyricSession { track, note_id, target: LyricTarget::Words, state: TextEditState::new(current), committed: current.to_string() }
+    }
+
+    pub fn phonemes(track: TrackId, note_id: NoteId, current: &str) -> Self {
+        LyricSession { target: LyricTarget::Phonemes, ..Self::new(track, note_id, current) }
     }
 
     /// Composition finished (platform committed text). One transaction.

@@ -276,7 +276,7 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                             }
                         } else {
                             let fallback = if !note.pronunciation.pinyin.is_empty() {
-                                note.pronunciation.pinyin.as_str()
+                                verdant_domain::without_tone(&note.pronunciation.pinyin)
                             } else if !note.lyric.is_empty() {
                                 note.lyric.as_str()
                             } else {
@@ -324,7 +324,7 @@ fn install_timeline_phoneme_input(editor:&Entity<Editor>,bounds:Bounds<Pixels>,h
     input:&crate::ui::gesture_surface::Input,window:&mut Window) {
     let editor=editor.clone();
     let policy=input.clone();
-    crate::ui::gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,_window,cx| {
+    crate::ui::gesture_surface::install_pointer_input(input,bounds,hitbox,window,move |event,window,cx| {
         use crate::ui::gesture_surface::{PointerPhase, SelectionPolicy, SurfaceOperation};
         let local_x=event.x;
         match event.phase {
@@ -384,6 +384,12 @@ fn install_timeline_phoneme_input(editor:&Entity<Editor>,bounds:Bounds<Pixels>,h
             }
         };
 
+        // The words are written on the note; how they are sung is written here.
+        if event.clicks >= 2 && let Some((None, Some(note))) = &hit {
+            let note = note.clone();
+            editor.update(cx, |ed, cx| ed.begin_phonemes(note, window, cx));
+            return false;
+        }
         if let Some((maybe_drag, maybe_note)) = hit {
             let intent = editor.update(cx, |ed, _| {
                 policy.phoneme_gesture(ed, maybe_drag.is_some(), maybe_note.is_some(), maybe_drag.is_some())

@@ -405,6 +405,58 @@ impl Editor {
         let changed=lyric_note(note,text,proxies)?;
         Ok(vec![Command::ReplaceNotes{track:track.clone(),notes:vec![changed]}])
     }
+    /// The words written in the box of one note. More words than one go to the notes after it.
+    /// Returns the change and the note that took the last word.
+    pub(crate) fn words_batch(&self,track:&TrackId,note:&Note,text:&str)->Result<(Vec<Command>,NoteId,Vec<String>),String>{
+        let words=sung_words(text);
+        if words.len()<2||text.contains('/')||text.trim()==note.lyric{return Ok((self.lyric_commands(track,note,text)?,note.id.clone(),Vec::new()));}
+        let all=&self.project().track(track).ok_or("轨道不存在")?.notes;
+        let from=lyric_position(note,all)?;
+        let (targets,used)=word_targets(&all[from..],&words);
+        let proxies=self.scheduler.capabilities.as_ref().and_then(|c|c.native_score.as_ref()).map(|n|n.english_vowel_proxies.as_slice()).unwrap_or_default();
+        let notes=distribute_lyrics(&targets,all,&words[..used],proxies)?;
+        let last=targets.last().map_or_else(||note.id.clone(),|n|n.id.clone());
+        Ok((vec![Command::ReplaceNotes{track:track.clone(),notes}],last,words[used..].to_vec()))
+    }
+    /// The phonemes as the phoneme box shows them: no lyric, no tone, no brackets.
+    pub(crate) fn phoneme_text(&self,note:&Note)->String{
+        let reading=self.resolved_note(note).pronunciation;
+        if reading.alphabet.is_some(){reading.phonemes.join(" ")}else{verdant_domain::sung_reading(&reading)}
+    }
+    /// What the phoneme box means. An empty box gives the note back to the automatic reading.
+    pub(crate) fn phoneme_commands(&self,track:&TrackId,note:&Note,text:&str)->Result<Vec<Command>,String>{
+        let text=text.trim();
+        if text.is_empty(){return Ok(vec![Command::ReplaceNotes{track:track.clone(),notes:vec![automatic_reading(note)]}]);}
+        let resolved=self.resolved_note(note);
+        let authored=match resolved.pronunciation.alphabet {
+            Some(_) if !text.starts_with('[')=>{
+                let shown=verdant_domain::pronunciation_display(&resolved.pronunciation);
+                let head=shown.split_once(':').map_or("",|(head,_)|head);
+                format!("{head}:{text}]")
+            }
+            Some(_)=>text.to_string(),
+            None=>verdant_domain::with_dictionary_tone(&note.lyric,&text.to_lowercase()),
+        };
+        let proxies=self.scheduler.capabilities.as_ref().and_then(|c|c.native_score.as_ref()).map(|n|n.english_vowel_proxies.as_slice()).unwrap_or_default();
+        let changed=lyric_note(note,&format!("{}/{authored}",note.lyric),proxies)?;
+        if changed.lyric!=note.lyric{return Err(format!("看不懂音素「{text}」"));}
+        Ok(vec![Command::ReplaceNotes{track:track.clone(),notes:vec![changed]}])
+    }
+    /// Reads the lyrics again. Selected notes give up a reading written by hand; without a
+    /// selection the whole track is read and those readings stay.
+    pub(crate) fn convert_phonemes(&mut self,cx:&mut Context<Self>)->Result<(),String>{
+        let selected=self.selected_notes();
+        let all=selected.is_empty();
+        let notes=if all{self.active_track().ok_or("轨道不存在")?.notes.clone()}else{selected};
+        let notes:Vec<_>=notes.into_iter().filter(|n|!n.is_continuation()).collect();
+        let kept=if all{notes.iter().filter(|n|explicit_lyric_reading(n)).count()}else{0};
+        let changed:Vec<_>=notes.iter().filter(|n|!all||!explicit_lyric_reading(n)).map(automatic_reading).collect();
+        if changed.is_empty(){return Err("没有可以转换音素的音符".into());}
+        let count=changed.len();
+        self.commit(self.revision(),CommandBatch::single("按歌词转换音素",Command::ReplaceNotes{track:self.session.track.clone(),notes:changed}),cx);
+        self.notice(if kept>0{format!("已转换 {count} 个音符的音素，保留 {kept} 个手工音素")}else{format!("已转换 {count} 个音符的音素")});
+        Ok(())
+    }
     pub(crate) fn paste_lyrics(&mut self,text:&str,character:bool,cx:&mut Context<Self>)->Result<(),String>{
         let tokens=batch_lyric_tokens(text,character)?;
         let track=self.active_track().ok_or("轨道不存在")?;
@@ -502,6 +554,43 @@ fn batch_lyric_tokens(text:&str,character:bool)->Result<Vec<String>,String>{
         else {characters.extend(token.graphemes(true).map(str::to_string));}
     }
     Ok(characters)
+}
+
+/// The words of one line as they are sung: a Chinese character, a kana with the small kana and the
+/// long mark after it, and a run of any other letters each take one note.
+fn sung_words(text:&str)->Vec<String>{
+    use unicode_segmentation::UnicodeSegmentation;
+    let single=|g:&str|g.chars().next().is_some_and(|c|matches!(c as u32,0x3040..=0x30ff|0x3400..=0x9fff|0xf900..=0xfaff|0x20000..=0x323af));
+    let joins=|g:&str|"ぁぃぅぇぉゃゅょゎァィゥェォャュョヮー".contains(g);
+    let mut words=Vec::new();
+    for token in lyric_tokens(text).unwrap_or_else(|_|vec![text.trim().to_string()]){
+        let mut open=false;
+        for g in token.graphemes(true){
+            let extend=if single(g){joins(g)&&!words.is_empty()&&open}else{open&&words.last().is_some_and(|w:&String|!single(w)||g.chars().all(|c|c.is_ascii_digit()))};
+            if extend{words.last_mut().expect("open word").push_str(g);}else{words.push(g.to_string());}
+            open=true;
+        }
+    }
+    words
+}
+
+/// The notes that take these words, and how many words found one. A note that holds the syllable
+/// before it is passed over, so a melisma keeps its shape; `+` and `-` may take it.
+fn word_targets(notes:&[Note],words:&[String])->(Vec<Note>,usize){
+    let mut targets=Vec::new();
+    for (index,note) in notes.iter().enumerate(){
+        let Some(word)=words.get(targets.len()) else{break};
+        if index==0||(!note.is_muted()&&(!note.is_continuation()||matches!(word.as_str(),"+"|"-"))){targets.push(note.clone());}
+    }
+    let used=targets.len();(targets,used)
+}
+
+/// The note without a reading of its own, so the lyric alone decides it.
+fn automatic_reading(note:&Note)->Note{
+    let bare=Pronunciation{consonant_velocity:note.pronunciation.consonant_velocity,unknown:note.pronunciation.unknown.clone(),..Default::default()};
+    let mut changed=note.clone();
+    changed.pronunciation=verdant_domain::pronunciation_for_lyric(&bare,&note.lyric,&note.lyric,None).unwrap_or(bare);
+    changed
 }
 
 /// Shared by inline and batch edits: unchanged spellings retain authored

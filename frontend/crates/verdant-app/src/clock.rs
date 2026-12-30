@@ -116,7 +116,11 @@ pub fn playback_layer(editor: Entity<Editor>, touch_seen: bool) -> impl IntoElem
         }
         // Keep IME and lyric actions outside PianoRoll, above the playhead,
         // under the same Editor action ancestor and below popup menus.
-        if let Some(anchor) = anchors.iter().find(|a| a.surface == Surface::Roll) {
+        let surface = match editor.read(cx).interaction.lyric().map(|lyric| lyric.target) {
+            Some(verdant_session::LyricTarget::Phonemes) => Surface::PhonemeLane,
+            _ => Surface::Roll,
+        };
+        if let Some(anchor) = anchors.iter().find(|a| a.surface == surface) {
             let lyric = editor.update(cx, |ed, cx| {
                 crate::lyric_view::lyric_overlay(ed, &editor, cx).map(|lyric|
                     div().relative().size_full().child(lyric).into_any_element())

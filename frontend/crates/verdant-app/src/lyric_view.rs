@@ -3,6 +3,7 @@
 //! owns cursor/selection, IME, clipboard, and editing history.
 
 use gpui::{Context, Entity, Role, SharedString, Window, div, prelude::*, px};
+use verdant_session::LyricTarget;
 use crate::{
     editor::Editor,
     ui::UiAuthority,
@@ -17,30 +18,18 @@ fn mirror(state: &mut verdant_session::TextEditState, value: &str, composing: bo
     state.reversed = false;
 }
 
-/// The input proposes a completed lyric; the existing document transaction
-/// still owns revision validation, pinyin parsing and undo.
+/// The box proposes its text; the document transaction owns the check of the revision, the
+/// distribution over the notes and undo.
 fn lyric_event(ed: &mut Editor, event: Event, window: &mut Window, cx: &mut Context<Editor>) {
     match event {
         Event::Changed { value, composing } => {
             if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, composing); }
             cx.notify();
         }
-        Event::Replaced { value } => {
+        // A word that the input method ends is not the end of the line: the note takes the line
+        // when the box closes, as one step of the history.
+        Event::Replaced { value } | Event::CompositionEnd { value } => {
             if let Some(lyric) = ed.interaction.lyric_mut() { mirror(&mut lyric.state, &value, false); }
-            cx.notify();
-        }
-        Event::CompositionEnd { value } => {
-            let Some(lyric) = ed.interaction.lyric_mut() else { return };
-            mirror(&mut lyric.state, &value, false);
-            let id = lyric.note_id.clone();
-            let mut accepted = lyric.clone();
-            if let verdant_session::LyricOutcome::Commit(text) = accepted.confirm() {
-                if ed.commit_lyric_text(&id, &text, cx) {
-                    if let Some(current) = ed.interaction.lyric_mut() {
-                        if current.note_id == id && current.state.text == text { current.confirm(); }
-                    }
-                }
-            }
             cx.notify();
         }
         Event::Submit { value } => {
@@ -63,16 +52,17 @@ fn lyric_event(ed: &mut Editor, event: Event, window: &mut Window, cx: &mut Cont
 
 pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Editor>) -> Option<impl IntoElement + use<>> {
     let lyric = ed.interaction.lyric()?;
-    let (x, y, w, h) = crate::roll::note_overlay_rect(ed, &lyric.note_id)?;
-    let (width, height) = (w.max(180.0), h.max(26.0));
+    let (x, mut y, w, mut h) = crate::roll::note_overlay_rect(ed, &lyric.note_id)?;
+    let words = lyric.target == LyricTarget::Words;
+    if !words { (y, h) = (0., f64::from(crate::phoneme_lane::PHONEME_LANE_H)); }
+    let (width, height) = (w.max(120.0), h.max(26.0));
     let composing = lyric.state.is_composing();
     let owner = editor.downgrade();
     let generation = ed.document_generation;
     let track = lyric.track.clone();
     let note = lyric.note_id.clone();
-    let key = SharedString::from(format!("lyric-text-{generation}-{track}-{note}"));
-    let commands = Commands::default();
-    let field = text_field::inline(key, "输入歌词或读音…", lyric.state.text.clone(),
+    let key = SharedString::from(format!("lyric-text-{generation}-{track}-{note}-{words}"));
+    let field = text_field::inline(key, if words { "歌词" } else { "音素" }, lyric.state.text.clone(),
         Options { auto_focus: true, select_all: true, submit_on_enter: true, cancel_on_escape: true,
             advance_on_tab: true, commit_on_blur: true, inline: true, numeric: None, search_navigation: false },
         move |event, window, cx| {
@@ -81,43 +71,10 @@ pub fn lyric_overlay(ed: &Editor, editor: &Entity<Editor>, _cx: &mut Context<Edi
                     || !ed.interaction.lyric().is_some_and(|lyric| lyric.track == track && lyric.note_id == note) { return; }
                 lyric_event(ed, event, window, cx);
             });
-        }).commands(commands.clone());
-
-    let raw_text = lyric.state.text.trim();
-    let hanzi = raw_text.split('/').next().unwrap_or("").trim();
-    let hanzi = if hanzi.is_empty() { ed.active_track().and_then(|t| t.note(&lyric.note_id)).map(|n| n.lyric.as_str()).unwrap_or("") } else { hanzi };
-    let readings = verdant_domain::hanzi_readings(hanzi);
-    let mut pills = Vec::new();
-    for (index, py) in readings.iter().enumerate() {
-        let full = format!("{hanzi}/{py}");
-        let label = if readings.len() > 1 { format!("{hanzi} · {py}") } else { py.clone() };
-        let commands = commands.clone();
-        pills.push(crate::ui::adw::button(SharedString::from(format!("lyric-cand-{index}")), label).compact().suggested().aria_label(format!("采用读音 {full}"))
-            .disabled(composing)
-            .on_click(move |_, window, cx| { commands.replace(&full, None, window, cx); commands.advance(true, cx); })
-            .into_any_element());
-    }
-    for (key, label, template, advance) in [
-        ("sustain", "+ 延音", "+".to_string(), true),
-        ("kana", "假名…", format!("{}/[ja/kana:]", if hanzi.is_empty() { "ら" } else { hanzi }), false),
-        ("ipa", "IPA…", format!("{}/[en:]", if hanzi.is_empty() { "la" } else { hanzi }), false),
-        ("next", "下一音 ⇥", String::new(), true),
-    ] {
-        let commands = commands.clone();
-        pills.push(crate::ui::adw::button(SharedString::from(format!("lyric-tpl-{key}")), label).compact().disabled(composing)
-            .on_click(move |_, window, cx| {
-                if key != "next" {
-                    let position = template.encode_utf16().count().saturating_sub(1);
-                    commands.replace(&template, (!advance).then_some(position..position), window, cx);
-                }
-                if advance { commands.advance(true, cx); }
-            }).into_any_element());
-    }
+        });
     Some(div().absolute().left(px(x as f32 - 2.)).top(px((y - (height - h) / 2.) as f32))
-        .key_context("LyricEditor").track_focus(&ed.focus_lyric).flex().flex_col().gap(px(3.))
-        .child(crate::ui::adw::entry("lyric-entry", composing).inset(0., 5., 0., 7.).w(px(width as f32)).h(px(height as f32)).child(field))
-        .child(crate::ui::adw::popup("lyric-choices").inset(4., 5., 4., 5.)
-            .child(div().flex().flex_wrap().items_center().gap(px(4.)).children(pills))))
+        .key_context("LyricEditor").track_focus(&ed.focus_lyric)
+        .child(crate::ui::adw::entry("lyric-entry", composing).inset(0., 5., 0., 7.).w(px(width as f32)).h(px(height as f32)).child(field)))
 }
 
 /// Prompt confirmation is one domain intent. Text composition and editing

@@ -167,6 +167,7 @@ shortcuts![
         ("secondary-k l left", Workspace, "歌词循环左移", AppCommand::ShiftLyrics(false)),
         ("secondary-k l right", Workspace, "歌词循环右移", AppCommand::ShiftLyrics(true)),
         ("secondary-k l e", Workspace, "同音节延续", AppCommand::ContinueSyllable),
+        ("secondary-r", Workspace, "按歌词转换音素", AppCommand::ConvertPhonemes),
     ],
     "走带与速度" => [
         ("space", Workspace, "播放 / 暂停", AppCommand::TogglePlay),
