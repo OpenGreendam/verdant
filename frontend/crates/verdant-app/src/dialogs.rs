@@ -12,7 +12,7 @@ use verdant_domain::{Command, CommandBatch, Revision, TrackId, Vibrato};
 
 use crate::editor::{ActiveInteraction, Editor};
 use crate::paint::b;
-use crate::theme::{Theme, with_alpha};
+use crate::theme::Theme;
 use crate::ui::{Activation, UiAuthority};
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
 use crate::ui::scroll::{Engine, EngineBinding, region};
@@ -676,69 +676,34 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: Overl
         ),
     };
 
-    let close = handle.clone();
     let cancel = handle.clone();
-    let close_auth = authority.clone();
     let cancel_auth = authority.clone();
     Some(
-        div()
-            .id("modal-dialog-backdrop")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(with_alpha(th.window, 0.78))
-            .occlude()
+        crate::ui::adw::scrim("modal-dialog-backdrop")
             .child(
-                div()
-                    .id("modal-dialog")
-                    .key_context("ModalDialog")
-                    .w(px(560.0))
-                    .max_h(px(680.0))
-                    .overflow_y_scroll().track_scroll(&engine.handle(cx))
-                    .on_scroll(move |_, window, cx| engine.notify_input(window, cx))
-                    .p(px(18.0))
-                    .rounded(px(12.0))
-                    .bg(th.popover)
-                    .border_1()
-                    .border_color(th.shade)
-                    .shadow_lg()
-                    .flex()
-                    .flex_col()
-                    .gap(px(14.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .border_b_1()
-                            .border_color(th.shade)
-                            .pb(px(10.0))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
-                            .child(
-                                crate::ui::adw::button("modal-close-x", "✕")
-                                    .on_click(move |_, w, cx| close.choose(0, &close_auth, w, cx)),
-                            ),
-                    )
-                    .child(body)
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .border_t_1()
-                            .border_color(th.shade)
-                            .pt(px(10.0))
-                            .child(
-                                crate::ui::adw::button("modal-cancel", "取消 (Esc)")
-                                    .on_click(move |_, w, cx| cancel.choose(0, &cancel_auth, w, cx)),
-                            )
-                            .child(
-                                crate::ui::adw::button("modal-confirm", "应用 (Enter)").suggested()
-                                    .on_click(move |_, w, cx| handle.choose(1, &authority, w, cx)),
-                            ),
-                    ),
+                crate::ui::adw::dialog("modal-dialog").w(px(560.0)).max_w_full().child(
+                    div()
+                        .key_context("ModalDialog")
+                        .max_h(px(680.0))
+                        .flex()
+                        .flex_col()
+                        // The two answers sit in the title bar, as in a GNOME action dialog.
+                        .child(
+                            div().flex_none().h(px(48.0)).px(px(8.0)).flex().items_center().gap(px(8.0))
+                                .child(div().w(px(88.0)).flex().child(crate::ui::adw::button("modal-cancel", "取消").tooltip("Esc")
+                                    .on_click(move |_, w, cx| cancel.choose(0, &cancel_auth, w, cx))))
+                                .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(FontWeight::BOLD).child(title))
+                                .child(div().w(px(88.0)).flex().justify_end().child(crate::ui::adw::button("modal-confirm", "应用").suggested().tooltip("Enter")
+                                    .on_click(move |_, w, cx| handle.choose(1, &authority, w, cx)))),
+                        )
+                        .child(
+                            div().id("modal-dialog-body").flex_1().min_h_0()
+                                .overflow_y_scroll().track_scroll(&engine.handle(cx))
+                                .on_scroll(move |_, window, cx| engine.notify_input(window, cx))
+                                .px(px(18.0)).pt(px(6.0)).pb(px(20.0))
+                                .child(body),
+                        ),
+                ),
             )
             .into_any_element(),
     )
@@ -753,15 +718,15 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
         .child(div().text_xs().text_color(th.text_secondary).child("选择主音（Root）与调式预设，或单独开关 12 个半音音级。卷帘与琴键将高亮音阶内音高。"))
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("主音 (Root)"))
         .child(
-            div().flex().flex_wrap().gap(px(4.0)).children((0u8..12).map(|r| {
-                crate::ui::adw::button(SharedString::from(format!("scale-root-{r}")), NOTE_ROOT_NAMES[r as usize]).selected(root == r)
+            div().flex().child(crate::ui::adw::linked().children((0u8..12).map(|r| {
+                crate::ui::adw::segment(SharedString::from(format!("scale-root-{r}")), NOTE_ROOT_NAMES[r as usize], root == r)
                     .on_click(cx.listener(move |ed, _, _, cx| {
                         if let Some(ModalDialog::Scale { root: cur, .. }) = ed.interaction.modal_mut() {
                             *cur = r;
                             cx.notify();
                         }
                     }))
-            })),
+            }))),
         )
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("调式预设"))
         .child(
@@ -770,7 +735,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                 .flex_wrap()
                 .gap(px(5.0))
                 .child(
-                    crate::ui::adw::button("scale-preset-off", "关闭音阶高亮").selected(intervals.is_empty()).on_click(cx.listener(
+                    crate::ui::adw::button("scale-preset-off", "关闭音阶高亮").compact().selected(intervals.is_empty()).on_click(cx.listener(
                         |ed, _, _, cx| {
                             if let Some(ModalDialog::Scale { intervals: iv, .. }) = ed.interaction.modal_mut() {
                                 iv.clear();
@@ -781,7 +746,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                 )
                 .children(SCALE_PRESETS.iter().enumerate().map(|(i, &(name, degs))| {
                     let active = intervals == degs;
-                    crate::ui::adw::button(SharedString::from(format!("scale-preset-{i}")), name).selected(active).on_click(cx.listener(
+                    crate::ui::adw::button(SharedString::from(format!("scale-preset-{i}")), name).compact().selected(active).on_click(cx.listener(
                         move |ed, _, _, cx| {
                             if let Some(ModalDialog::Scale { intervals: iv, .. }) = ed.interaction.modal_mut() {
                                 *iv = degs.to_vec();
@@ -797,7 +762,7 @@ fn render_scale_body(ed: &Editor, root: u8, intervals: &[u8], cx: &mut Context<E
                 let on = intervals.contains(&deg);
                 let pitch_name = NOTE_ROOT_NAMES[((root + deg) % 12) as usize];
                 let basis = modal_authority(ed);
-                crate::ui::adw::button(SharedString::from(format!("scale-deg-{deg}")), format!("{} ({pitch_name})", DEGREE_LABELS[deg as usize])).selected(on)
+                crate::ui::adw::button(SharedString::from(format!("scale-deg-{deg}")), format!("{} ({pitch_name})", DEGREE_LABELS[deg as usize])).compact().selected(on)
                 .role(Role::CheckBox).authority(basis.clone())
                 .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
                     if modal_authority(ed) != basis { return; }
@@ -835,7 +800,7 @@ fn render_segment_body(
         .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child("目标轨道"))
         .child(
             div().flex().flex_wrap().gap(px(5.0)).children(ed.project().tracks.iter().enumerate().map(|(i, tr)| {
-                crate::ui::adw::button(SharedString::from(format!("seg-track-{i}")), format!("{} · {}", i + 1, tr.name)).selected(track_index == i)
+                crate::ui::adw::button(SharedString::from(format!("seg-track-{i}")), format!("{} · {}", i + 1, tr.name)).compact().selected(track_index == i)
                 .on_click(cx.listener(move |ed, _, _, cx| {
                     if let Some(ModalDialog::Segment { track_index: ti, .. }) = ed.interaction.modal_mut() {
                         *ti = i;
@@ -854,7 +819,7 @@ fn render_segment_body(
                     div()
                         .flex()
                         .gap(px(4.0))
-                        .child(crate::ui::adw::button("seg-from-selection", "设为选中音符区间").on_click(cx.listener(
+                        .child(crate::ui::adw::button("seg-from-selection", "设为选中音符区间").compact().on_click(cx.listener(
                             |ed, _, _, cx| {
                                 let notes = ed.selected_notes();
                                 if let (Some(f), Some(l)) = (notes.first(), notes.last()) {
@@ -870,7 +835,7 @@ fn render_segment_body(
                                 }
                             },
                         )))
-                        .child(crate::ui::adw::button("seg-from-loop", "设为循环区间").on_click(cx.listener(|ed, _, _, cx| {
+                        .child(crate::ui::adw::button("seg-from-loop", "设为循环区间").compact().on_click(cx.listener(|ed, _, _, cx| {
                             let pb = ed.playback_settings();
                             if pb.loop_end > pb.loop_start {
                                 if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
@@ -895,7 +860,7 @@ fn render_segment_body(
                 .child(div().flex_1().child(format!("第 {} 小节 第 {} 拍 ({start_tick} tick)", s_pos.bar, s_pos.beat)))
                 .children([("-1小节", -bar_ticks), ("-1拍", -beat_ticks), ("+1拍", beat_ticks), ("+1小节", bar_ticks)].into_iter().map(
                     |(lbl, delta)| {
-                        crate::ui::adw::button(SharedString::from(format!("seg-s-{lbl}")), lbl).on_click(cx.listener(
+                        crate::ui::adw::button(SharedString::from(format!("seg-s-{lbl}")), lbl).compact().on_click(cx.listener(
                             move |ed, _, _, cx| {
                                 if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                     *st = (*st + delta).max(0);
@@ -919,7 +884,7 @@ fn render_segment_body(
                 .child(div().flex_1().child(format!("第 {} 小节 第 {} 拍 ({end_tick} tick)", e_pos.bar, e_pos.beat)))
                 .children([("-1小节", -bar_ticks), ("-1拍", -beat_ticks), ("+1拍", beat_ticks), ("+1小节", bar_ticks)].into_iter().map(
                     |(lbl, delta)| {
-                        crate::ui::adw::button(SharedString::from(format!("seg-e-{lbl}")), lbl).on_click(cx.listener(
+                        crate::ui::adw::button(SharedString::from(format!("seg-e-{lbl}")), lbl).compact().on_click(cx.listener(
                             move |ed, _, _, cx| {
                                 if let Some(ModalDialog::Segment { start_tick: st, end_tick: et, .. }) = ed.interaction.modal_mut() {
                                     *et = (*et + delta).max(*st + 1);
@@ -935,7 +900,7 @@ fn render_segment_body(
             div().flex().flex_col().gap(px(5.0)).children(verdant_backend::phonemizer::capabilities().iter().map(|cap| {
                 let id_str = cap.id.to_string();
                 let active = selected_id == cap.id;
-                crate::ui::adw::button(SharedString::from(format!("seg-phonemizer-{}", cap.id)), format!("{} ({})", cap.name, cap.id)).selected(active).fill()
+                crate::ui::adw::button(SharedString::from(format!("seg-phonemizer-{}", cap.id)), format!("{} ({})", cap.name, cap.id)).compact().selected(active).fill()
                 .on_click(cx.listener(move |ed, _, _, cx| {
                     if let Some(ModalDialog::Segment { selected_id: sel, .. }) = ed.interaction.modal_mut() {
                         *sel = id_str.clone();
@@ -991,7 +956,7 @@ fn render_vibrato_body(
                 .gap(px(5.0))
                 .child(div().text_xs().text_color(th.text_secondary).child("快速预设："))
                 .children(VibratoPreset::ALL.into_iter().map(|preset| {
-                    crate::ui::adw::button(SharedString::from(format!("vib-preset-{preset:?}")), preset.label()).on_click(
+                    crate::ui::adw::button(SharedString::from(format!("vib-preset-{preset:?}")), preset.label()).compact().on_click(
                         cx.listener(move |ed, _, _, cx| {
                             let mut v = Vibrato::DEFAULT;
                             preset.apply(&mut v);
@@ -1010,7 +975,7 @@ fn render_vibrato_body(
                         }),
                     )
                 }))
-                .child(crate::ui::adw::button("vib-preset-off", "关闭颤音").selected(depth_cents == 0.0).on_click(cx.listener(|ed, _, _, cx| {
+                .child(crate::ui::adw::button("vib-preset-off", "关闭颤音").compact().selected(depth_cents == 0.0).on_click(cx.listener(|ed, _, _, cx| {
                     if let Some(ModalDialog::VibratoShape { depth_cents: d, .. }) = ed.interaction.modal_mut() {
                         *d = 0.0;
                         cx.notify();
@@ -1053,7 +1018,7 @@ fn render_transform_body(
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(crate::ui::adw::button("tf-exact", "精确数值输入…（不限滑块范围）").on_click(cx.listener(|ed, _, window, cx| {
+        .child(crate::ui::adw::button("tf-exact", "精确数值输入…（不限滑块范围）").compact().on_click(cx.listener(|ed, _, window, cx| {
             if let Err(error) = ed.prompt_exact_dialog(window, cx) {
                 ed.notice(error);
                 cx.notify();
@@ -1064,7 +1029,7 @@ fn render_transform_body(
                 .flex()
                 .flex_wrap()
                 .gap(px(5.0))
-                .child(crate::ui::adw::button("tf-invert", "上下反转 (-100%)").selected(value_scale_percent == -100.0).on_click(cx.listener(
+                .child(crate::ui::adw::button("tf-invert", "上下反转 (-100%)").compact().selected(value_scale_percent == -100.0).on_click(cx.listener(
                     |ed, _, _, cx| {
                         if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = -100.0;
@@ -1072,7 +1037,7 @@ fn render_transform_body(
                         }
                     },
                 )))
-                .child(crate::ui::adw::button("tf-half", "幅度减半 (50%)").selected(value_scale_percent == 50.0).on_click(cx.listener(
+                .child(crate::ui::adw::button("tf-half", "幅度减半 (50%)").compact().selected(value_scale_percent == 50.0).on_click(cx.listener(
                     |ed, _, _, cx| {
                         if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = 50.0;
@@ -1080,7 +1045,7 @@ fn render_transform_body(
                         }
                     },
                 )))
-                .child(crate::ui::adw::button("tf-boost", "幅度增强 (150%)").selected(value_scale_percent == 150.0).on_click(cx.listener(
+                .child(crate::ui::adw::button("tf-boost", "幅度增强 (150%)").compact().selected(value_scale_percent == 150.0).on_click(cx.listener(
                     |ed, _, _, cx| {
                         if let Some(ModalDialog::TransformPoints { value_scale_percent: vs, .. }) = ed.interaction.modal_mut() {
                             *vs = 150.0;
@@ -1088,7 +1053,7 @@ fn render_transform_body(
                         }
                     },
                 )))
-                .child(crate::ui::adw::button("tf-reset", "重置为单位变换").on_click(cx.listener(|ed, _, _, cx| {
+                .child(crate::ui::adw::button("tf-reset", "重置为单位变换").compact().on_click(cx.listener(|ed, _, _, cx| {
                     if let Some(ModalDialog::TransformPoints {
                         offset_ticks: ot, time_scale_percent: ts, value_offset: vo, value_scale_percent: vs, ..
                     }) = ed.interaction.modal_mut()
@@ -1183,7 +1148,7 @@ fn render_clip_body(
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(crate::ui::adw::button("clip-exact", "精确输入 tick / 帧 / 线性增益…").on_click(cx.listener(|ed, _, window, cx| {
+        .child(crate::ui::adw::button("clip-exact", "精确输入 tick / 帧 / 线性增益…").compact().on_click(cx.listener(|ed, _, window, cx| {
             if let Err(error) = ed.prompt_exact_dialog(window, cx) {
                 ed.notice(error);
                 cx.notify();
@@ -1198,7 +1163,7 @@ fn render_clip_body(
                 .child(div().w(px(90.0)).text_color(th.text_secondary).child("排列起点"))
                 .child(div().flex_1().child(format!("第 {} 小节 第 {} 拍 ({start_tick} tick)", pos.bar, pos.beat)))
                 .children([("-1小节", -bar), ("-1拍", -beat), ("+1拍", beat), ("+1小节", bar)].into_iter().map(|(lbl, d)| {
-                    crate::ui::adw::button(SharedString::from(format!("clip-st-{lbl}")), lbl).on_click(cx.listener(
+                    crate::ui::adw::button(SharedString::from(format!("clip-st-{lbl}")), lbl).compact().on_click(cx.listener(
                         move |ed, _, _, cx| {
                             if let Some(ModalDialog::AudioClipEdit { start_tick: st, .. }) = ed.interaction.modal_mut() {
                                 *st = st.saturating_add(d).max(0);
@@ -1217,7 +1182,7 @@ fn render_clip_body(
                 .child(div().w(px(90.0)).text_color(th.text_secondary).child("源裁剪起点"))
                 .child(div().flex_1().child(format!("{offset_seconds:.3} 秒 ({offset_frames} 帧)")))
                 .children([("-1.0s", -1.0), ("-0.1s", -0.1), ("+0.1s", 0.1), ("+1.0s", 1.0)].into_iter().map(|(lbl, d)| {
-                    crate::ui::adw::button(SharedString::from(format!("clip-off-{lbl}")), lbl).on_click(cx.listener(
+                    crate::ui::adw::button(SharedString::from(format!("clip-off-{lbl}")), lbl).compact().on_click(cx.listener(
                         move |ed, _, _, cx| {
                             if let Some(ModalDialog::AudioClipEdit { offset_frames, sample_rate, .. }) = ed.interaction.modal_mut() {
                                 *offset_frames = nudge_clip_frames(*offset_frames, d, *sample_rate);
@@ -1236,7 +1201,7 @@ fn render_clip_body(
                 .child(div().w(px(90.0)).text_color(th.text_secondary).child("音频片段时长"))
                 .child(div().flex_1().child(format!("{duration_seconds:.3} 秒 ({duration_frames} 帧)")))
                 .children([("-1.0s", -1.0), ("-0.1s", -0.1), ("+0.1s", 0.1), ("+1.0s", 1.0)].into_iter().map(|(lbl, d)| {
-                    crate::ui::adw::button(SharedString::from(format!("clip-dur-{lbl}")), lbl).on_click(cx.listener(
+                    crate::ui::adw::button(SharedString::from(format!("clip-dur-{lbl}")), lbl).compact().on_click(cx.listener(
                         move |ed, _, _, cx| {
                             if let Some(ModalDialog::AudioClipEdit { duration_frames, sample_rate, .. }) = ed.interaction.modal_mut() {
                                 *duration_frames = nudge_clip_frames(*duration_frames, d, *sample_rate).max(1);
@@ -1278,7 +1243,7 @@ fn render_clip_body(
         }))
         .child({
             let basis = modal_authority(ed);
-            crate::ui::adw::button("clip-modal-mute", if muted { "状态：已静音" } else { "状态：正常发声" }).selected(muted)
+            crate::ui::adw::button("clip-modal-mute", if muted { "状态：已静音" } else { "状态：正常发声" }).compact().selected(muted)
                 .role(Role::Switch).authority(basis.clone())
                 .on_click(cx.listener(move |ed, event: &Activation, _, cx| {
                     if modal_authority(ed) != basis { return; }

@@ -5,7 +5,6 @@
 use gpui::{Context, Entity, Role, SharedString, Window, div, prelude::*, px};
 use crate::{
     editor::Editor,
-    theme::with_alpha,
     ui::UiAuthority,
     ui::overlay::{OverlayProps, overlay},
     ui::text_field::{self, Commands, Event, Options},
@@ -208,17 +207,17 @@ fn native_prompt_overlay(ed: &Editor, editor: &Entity<Editor>, commands: Command
         }).commands(commands.clone());
     let cancel = commands.clone();
     let composing = prompt.state.is_composing();
-    Some(div().absolute().inset_0().flex().items_center().justify_center().bg(with_alpha(th.window, 0.78)).occlude()
-        .child(div().id("workflow-prompt").w(px(560.)).p(px(18.)).rounded(px(12.))
-            .bg(th.popover).border_1().border_color(th.shade).shadow_lg().flex().flex_col().gap(px(12.))
+    use crate::ui::adw;
+    Some(adw::scrim("workflow-prompt-backdrop")
+        .child(adw::alert("workflow-prompt").w(px(420.)).max_w_full().child(div().flex().flex_col().gap(px(18.))
             .key_context("TextPrompt")
-            .child(div().text_sm().child(title)).children(ed.voice_import_details(cx))
-            .child(div().h(px(36.)).w_full().overflow_hidden().bg(th.control).border_1().border_color(th.accent).child(field))
-            .child(div().flex().justify_end().gap(px(8.))
-                .child(crate::ui::adw::button("workflow-prompt-cancel", "取消").disabled(composing)
+            .child(div().w_full().text_center().font_weight(gpui::FontWeight::BOLD).child(title)).children(ed.voice_import_details(cx))
+            .child(adw::field("workflow-prompt-field", true).w_full().child(field))
+            .child(div().flex().gap(px(12.))
+                .child(adw::button("workflow-prompt-cancel", "取消").flex_1().tooltip("Esc").disabled(composing)
                     .on_click(move |_, window, cx| cancel.cancel(window, cx)))
-                .child(crate::ui::adw::button("workflow-prompt-confirm", "应用").suggested().disabled(composing)
-                    .on_click(move |_, window, cx| commands.submit(window, cx)))))
+                .child(adw::button("workflow-prompt-confirm", "应用").flex_1().tooltip("Enter").suggested().disabled(composing)
+                    .on_click(move |_, window, cx| commands.submit(window, cx))))))
         .into_any_element())
 }
 

@@ -29,6 +29,7 @@ NODE_BIN="${NODE_BIN:-${PROTO_NODE:-node}}"
 
 ALL_CONTROLS=(
   "adw-button:AdwButton"
+  "adw-surface:AdwSurface"
   "adw-toggle:AdwToggle"
   "runtime-status:VerdantRuntimeStatus"
   "action-control:VerdantActionControl"

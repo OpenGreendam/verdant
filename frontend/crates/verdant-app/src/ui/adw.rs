@@ -77,15 +77,23 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-destructive" => s.bg(th.destructive),
         "bg-destructive-hover" => s.bg(mix(th.destructive, th.accent_text, 0.10)),
         "bg-destructive-active" => s.bg(mix(th.destructive, gpui::rgb(0), 0.20)),
+        "size-full" => s.size_full(),
+        "bg-scrim" => s.bg(gpui::rgba(if th.dark { 0x00000080 } else { 0x00000040 })),
+        "bg-popover" => s.bg(th.popover),
+        "bg-field" => s.bg(fill(0.10)),
+        "bg-toast" => s.bg(if th.dark { gpui::rgb(0x3c3c40) } else { gpui::rgb(0x2e2e32) }),
+        "text-on-toast" => s.text_color(gpui::rgb(0xffffff)),
+        "rounded-dialog" => s.rounded(px(15.)),
+        "rounded-toast" => s.rounded(px(20.)),
+        "shadow-dialog" => s.shadow_xl(),
+        "p-alert" => s.p(px(24.)),
+        "px-field" => s.px(px(10.)),
+        "px-toast" => s.px(px(18.)),
+        "py-toast" => s.py(px(9.)),
+        "ring-field" => s.shadow(ring(th.accent)),
+        "ring-invalid" => s.shadow(ring(th.error)),
         "opacity-50" => s.opacity(0.5),
-        "ring-focus" => s.shadow(vec![BoxShadow {
-            color: with_alpha(th.accent, 0.5).into(),
-            offset: Default::default(),
-            blur_radius: px(0.),
-            spread_radius: px(2.),
-            // Inside, as in libadwaita. An outer one would show through a translucent fill.
-            inset: true,
-        }]),
+        "ring-focus" => s.shadow(ring(with_alpha(th.accent, 0.5))),
         _ => {
             debug_assert!(false, "unknown Adwaita token {token}");
             s
@@ -93,6 +101,116 @@ fn resolve(token: &str, style: &mut StyleRefinement) {
     };
 }
 
+/// Inside, as in libadwaita. An outer one would show through a translucent fill.
+fn ring(color: gpui::Rgba) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: color.into(),
+        offset: Default::default(),
+        blur_radius: px(0.),
+        spread_radius: px(2.),
+        inset: true,
+    }]
+}
+
+/// An area that holds other content. Styles place it; its look comes from the prototype.
+#[derive(IntoElement)]
+pub(crate) struct Surface {
+    place: Div,
+    id: ElementId,
+    variant: &'static str,
+    focused: bool,
+    children: Vec<AnyElement>,
+}
+
+/// Dims the window behind a dialog, which it centres, and keeps presses from it.
+pub(crate) fn scrim(id: impl Into<ElementId>) -> Surface {
+    let mut scrim = Surface::new(id, "scrim");
+    scrim.place = scrim.place.absolute().inset_0().occlude();
+    scrim
+}
+
+/// A dialog with a title bar (AdwDialog). Its content reaches the edges.
+pub(crate) fn dialog(id: impl Into<ElementId>) -> Surface {
+    Surface::new(id, "dialog")
+}
+
+/// A short question (AdwAlertDialog).
+pub(crate) fn alert(id: impl Into<ElementId>) -> Surface {
+    Surface::new(id, "alert")
+}
+
+/// The box of a text input.
+pub(crate) fn field(id: impl Into<ElementId>, focused: bool) -> Surface {
+    Surface { focused, ..Surface::new(id, "field") }
+}
+
+/// A message that goes away by itself.
+pub(crate) fn toast(id: impl Into<ElementId>) -> Surface {
+    Surface::new(id, "toast")
+}
+
+struct SurfaceState {
+    control: Entity<adw_surface::AdwSurface>,
+    children: Rc<RefCell<Vec<AnyElement>>>,
+}
+
+impl Surface {
+    fn new(id: impl Into<ElementId>, variant: &'static str) -> Self {
+        Self { place: div().flex().flex_none(), id: id.into(), variant, focused: false, children: Vec::new() }
+    }
+}
+
+impl Styled for Surface {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.place.style()
+    }
+}
+
+impl ParentElement for Surface {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Surface {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use adw_surface::{AdwSurface, AdwSurfaceProps};
+        use gpui::AppContext as _;
+        let props = AdwSurfaceProps {
+            variant: self.variant.to_owned(),
+            focused: self.focused,
+            invalid: false,
+            disabled: false,
+        };
+        let state = window.use_keyed_state((self.id, "surface"), cx, |_, cx| {
+            let children = Rc::<RefCell<Vec<AnyElement>>>::default();
+            let content = children.clone();
+            let centred = self.variant == "scrim";
+            let control = AdwSurface::new(props.clone(), resolve)
+                .with_style_projection(|_, style| {
+                    style.flex_grow = Some(1.);
+                    style.min_size.width = Some(px(0.).into());
+                })
+                .with_content(move |_, _| {
+                    div()
+                        .size_full()
+                        .min_w_0()
+                        .when(centred, |d| d.flex().items_center().justify_center())
+                        .children(content.take())
+                        .into_any_element()
+                });
+            let control = cx.new(|_| control);
+            SurfaceState { control, children }
+        });
+        let (control, children) = {
+            let state = state.read(cx);
+            (state.control.clone(), state.children.clone())
+        };
+        control.update(cx, |control, cx| control.set_props(props, cx));
+        children.replace(self.children);
+        self.place.child(control)
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Variant {
@@ -155,6 +273,7 @@ fn role_name(role: Role) -> &'static str {
 }
 
 type Navigate = Rc<dyn Fn(usize, &mut Window, &mut App)>;
+type Enter = Rc<dyn Fn(&mut Window, &mut App)>;
 type Press = Rc<dyn Fn(&Activation, &mut Window, &mut App)>;
 
 /// What the mounted control reads back from the element that was built last.
@@ -345,6 +464,7 @@ pub(crate) struct Button {
     authority: UiAuthority,
     navigation: Option<(usize, usize, Navigate)>,
     press: Option<Press>,
+    enter: Option<Enter>,
 }
 
 /// A control with visible text, which is also its name.
@@ -424,6 +544,7 @@ impl Button {
             authority: UiAuthority::default(),
             navigation: None,
             press: None,
+            enter: None,
         }
     }
 
@@ -543,6 +664,12 @@ impl Button {
         self.press = Some(Rc::new(press));
         self
     }
+
+    /// Enter answers the dialog around the control. Space still presses the control.
+    pub(crate) fn on_enter(mut self, enter: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.enter = Some(Rc::new(enter));
+        self
+    }
 }
 
 /// Styles place the control among its neighbours. Its look comes from the prototype.
@@ -655,8 +782,12 @@ impl RenderOnce for Button {
             .id(self.id)
             .capture_any_mouse_down(move |_, _, _| pointer.begin(ActivationOrigin::Pointer))
             .on_mouse_up_out(gpui::MouseButton::Left, move |_, _, _| drop(released.began.take()))
-            .capture_key_down(move |event, _, _| {
-                if matches!(event.keystroke.key.as_str(), "space" | "enter") {
+            .capture_key_down(move |event, window, cx| {
+                if let Some(enter) = self.enter.as_ref().filter(|_| event.keystroke.key == "enter") {
+                    enter(window, cx);
+                    window.prevent_default();
+                    cx.stop_propagation();
+                } else if matches!(event.keystroke.key.as_str(), "space" | "enter") {
                     keyboard.begin(ActivationOrigin::Keyboard);
                 }
             })

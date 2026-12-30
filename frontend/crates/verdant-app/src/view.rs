@@ -1776,14 +1776,11 @@ impl Editor {
             // and the system tab.
             .children(self.notices.back().map(|notice| {
                 div().absolute().bottom(px(18.0)).left_0().right_0().flex().justify_center()
-                    .child(div().id("toast").role(Role::Status).aria_label(notice.text.clone())
-                        .max_w(px(560.0)).min_h(px(40.0)).px(px(18.0)).py(px(9.0)).rounded(px(20.0))
-                        .flex().items_center().gap(px(12.0))
-                        .bg(if th.dark { gpui::rgb(0x3c3c40) } else { gpui::rgb(0x2e2e32) })
-                        .text_color(gpui::rgb(0xffffff)).text_sm().shadow_lg()
+                    .child(crate::ui::adw::toast("toast-box").max_w(px(560.0)).child(div().id("toast").role(Role::Status).aria_label(notice.text.clone())
+                        .min_h(px(22.0)).flex().items_center().gap(px(12.0))
                         .child(div().flex_1().min_w_0().child(notice.text.clone()))
                         .child(crate::ui::adw::icon_button("toast-dismiss", "x", "关闭通知").mini().tint(gpui::rgb(0xffffff))
-                            .on_click(cx.listener(|ed, _, _, cx| { ed.notices.clear(); cx.notify(); }))))
+                            .on_click(cx.listener(|ed, _, _, cx| { ed.notices.clear(); cx.notify(); })))))
             }))
             .into_any_element()
     }

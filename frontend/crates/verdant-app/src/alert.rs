@@ -11,9 +11,9 @@ use gpui::{
     PromptResponse, Render, RenderablePromptHandle, Window, div, prelude::*, px,
 };
 
-use crate::theme::{Theme, with_alpha};
+use crate::theme::Theme;
 use crate::ui::UiAuthority;
-use crate::ui::controls::action;
+use crate::ui::adw;
 use crate::ui::overlay::{OverlayHandle, OverlayProps, overlay};
 
 /// The theme the editor last rendered with; prompts follow it.
@@ -90,34 +90,26 @@ impl AlertDialog {
         let stacked = self.actions.len() > 2 || self.actions.iter().any(|a| a.label().chars().count() > 8);
         let buttons = self.actions.iter().enumerate().map(|(ix, button)| {
             let primary = Some(ix) == suggested;
-            let (bg, fg) = match (primary, destructive) {
-                (true, true) => (th.error, gpui::rgb(0xffffff)),
-                (true, false) => (th.accent, gpui::rgb(0xffffff)),
-                _ => (th.control, th.text),
-            };
             let response = handle.clone();
             let auth = authority.clone();
             let submit = handle.clone();
             let submit_auth = authority.clone();
-            action(ix, button.label().to_string())
+            adw::button(ix, button.label().clone())
                 .authority(authority.clone())
-                .h(px(40.0)).px(px(16.0)).flex().items_center().justify_center().rounded(px(10.0))
-                .bg(bg).text_color(fg).text_sm().font_weight(FontWeight::SEMIBOLD).cursor_pointer()
-                .hover(move |s| s.bg(with_alpha(bg, 0.85))).active(move |s| s.bg(with_alpha(bg, 0.7)))
+                .when(primary, |b| if destructive { b.variant(adw::Variant::Destructive) } else { b.suggested() })
                 .when(!stacked, |b| b.flex_1())
-                .child(button.label().clone())
                 .on_click(move |_, window, cx| { response.choose(ix, &auth, window, cx); cx.stop_propagation(); })
                 .on_enter(move |window, cx| submit.submit(&submit_auth, window, cx))
         });
-        let card = div().id("alert-dialog").w(px(372.0)).max_w(px(560.0)).flex().flex_col().gap(px(6.0))
-            .p(px(24.0)).rounded(px(14.0)).bg(th.popover).border_1().border_color(th.shade).shadow_lg()
+        let card = div().flex().flex_col().gap(px(6.0))
             .child(div().w_full().text_center().text_color(th.text).font_weight(FontWeight::BOLD).child(self.heading.clone()))
             .children(self.body.clone().map(|body| div().w_full().text_center().text_sm().text_color(th.text_secondary)
                 .whitespace_normal().child(body)))
             .child(div().h(px(14.0)))
             .child(div().w_full().flex().gap(px(12.0)).when(stacked, |d| d.flex_col()).children(buttons));
         let size = window.viewport_size();
-        div().w(size.width).h(size.height).occlude().bg(gpui::rgba(0x00000066)).flex().items_center().justify_center().child(card).into_any_element()
+        div().w(size.width).h(size.height).relative().child(adw::scrim("alert-backdrop")
+            .child(adw::alert("alert-dialog").w(px(372.0)).max_w_full().child(card))).into_any_element()
     }
 }
 

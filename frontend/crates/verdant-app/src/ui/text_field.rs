@@ -807,11 +807,13 @@ impl Render for Field {
         let a11y_text_node = Rc::new(Cell::new(None));
         let entity = cx.entity();
         let entity_paint = entity.clone();
-        let font_size = px(15.0);
+        let font_size = window.rem_size() * (14.0 / 16.0);
         let style = window.text_style();
         let font = style.font();
 
-        div()
+        let boxed = !self.options.inline;
+        let box_id = SharedString::from(format!("ui-text-box-{}", cx.entity_id()));
+        let input = div()
             .id(SharedString::from(format!("ui-text-{}", cx.entity_id())))
             .role(Role::TextInput)
             .aria_label(self.label.clone())
@@ -861,16 +863,8 @@ impl Render for Field {
             .overflow_hidden()
             .text_color(th.text)
             .text_size(font_size)
-            .px(px(6.0))
-            .py(px(4.0))
-            .when(self.options.inline, |v| v.h_full())
-            .when(!self.options.inline, |v| {
-                v.h(px(36.0)).flex_none().rounded(px(6.0)).bg(th.control).border_1().border_color(if focused {
-                    th.accent
-                } else {
-                    th.shade
-                })
-            })
+            .h_full()
+            .py(px(6.0))
             .on_mouse_down(
                 gpui::MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
@@ -960,7 +954,8 @@ impl Render for Field {
                     },
                 )
                 .size_full(),
-            )
+            );
+        if boxed { super::adw::field(box_id, focused).w_full().child(input).into_any_element() } else { input.into_any_element() }
     }
 }
 
