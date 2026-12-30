@@ -7,6 +7,8 @@
 # Optional: UNSIGNED=1 skips keytool/apksigner and outputs $out/verdant-android-unsigned.apk.
 # Optional: ONNXRUNTIME_ANDROID_SO (or ANDROID_ONNXRUNTIME_SO / ONNXRUNTIME_SO) pointing to
 # arm64-v8a libonnxruntime.so to package neural synthesis support inside the APK.
+# Optional: ANDROID_RELEASE_DOC pointing to share/doc/verdant of a Linux package of the same commit.
+# Its source archive, licences and ONNX Runtime notices go into the APK. A release needs them.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -72,13 +74,19 @@ if [ -n "$onnx_so" ]; then
     cp "$onnx_so" "$out/stage/lib/arm64-v8a/libonnxruntime.so"
 fi
 
+if [ -n "${ANDROID_RELEASE_DOC:-}" ]; then
+    mkdir -p "$out/stage/assets/doc/onnxruntime"
+    cp "$ANDROID_RELEASE_DOC"/{verdant-source.tar.gz,LICENSE,NOTICE.md} "$out/stage/assets/doc/"
+    cp "$ANDROID_RELEASE_DOC"/onnxruntime/{LICENSE,ThirdPartyNotices.txt} "$out/stage/assets/doc/onnxruntime/"
+fi
+
 javac -source 1.8 -target 1.8 -classpath "$ANDROID_JAR" -d "$out/classes" "$verdant_activity_java"
 "$ANDROID_BUILD_TOOLS/d8" --min-api "$api" --lib "$ANDROID_JAR" --output "$out/dex" $(find "$out/classes" -name '*.class')
 
 "$ANDROID_BUILD_TOOLS/aapt2" link -o "$out/unaligned.apk" \
     --manifest "$manifest" -I "$ANDROID_JAR"
 cp "$out/dex/classes.dex" "$out/stage/classes.dex"
-(cd "$out/stage" && zip -q -0 "$out/unaligned.apk" classes.dex && zip -q -0 -r "$out/unaligned.apk" lib)
+(cd "$out/stage" && zip -q -0 "$out/unaligned.apk" classes.dex && zip -q -0 -r -D "$out/unaligned.apk" lib $([ -d assets ] && echo assets))
 
 # 16 KiB page alignment keeps uncompressed native libraries loadable on Android 15+.
 "$ANDROID_BUILD_TOOLS/zipalign" -f -P 16 4 "$out/unaligned.apk" "$out/aligned.apk"

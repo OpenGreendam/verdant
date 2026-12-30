@@ -362,3 +362,35 @@ fn android_java_sources_are_admitted_only_beside_their_crate() {
         }
     }
 }
+
+#[test]
+fn an_android_package_holds_only_its_named_members_and_the_pinned_runtime() {
+    let mut elf = vec![0u8; 64];
+    elf[..7].copy_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1]);
+    elf[16] = 3;
+    elf[18] = 183;
+    let package = |extra: &[(&'static str, &'static [u8])]| {
+        let source = {
+            let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            gzip.write_all(&tar(&[("notes.txt", b"synthetic")])).unwrap();
+            gzip.finish().unwrap()
+        };
+        let mut entries: Vec<(&str, &[u8])> = ["AndroidManifest.xml", "resources.arsc", "classes.dex",
+            "assets/doc/LICENSE", "assets/doc/NOTICE.md", "assets/doc/onnxruntime/LICENSE", "assets/doc/onnxruntime/ThirdPartyNotices.txt"]
+            .map(|path| (path, b"synthetic".as_slice())).to_vec();
+        entries.extend([("assets/doc/verdant-source.tar.gz", source.as_slice()), ("lib/arm64-v8a/libverdant_app.so", elf.as_slice()), ("lib/arm64-v8a/libonnxruntime.so", elf.as_slice())]);
+        entries.extend_from_slice(extra);
+        zip(&entries)
+    };
+    let refusal = |name: &str, bytes: Vec<u8>| {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join(name), bytes).unwrap();
+        format!("{:#}", audit(root.path()).unwrap_err())
+    };
+    let name = "verdant-0.1.0-android-aarch64.apk";
+    // Everything is in its place, and the runtime is still not the official one.
+    assert!(refusal(name, package(&[])).contains("not pinned"));
+    assert!(refusal(name, package(&[("lib/arm64-v8a/libextra.so", b"\x7fELF")])).contains("unapproved release artifact"));
+    assert!(refusal(name, zip(&[("classes.dex", b"synthetic")])).contains("omits"));
+    assert!(refusal("other.apk", package(&[])).contains("filename differs"));
+}
