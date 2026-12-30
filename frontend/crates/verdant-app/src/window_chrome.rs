@@ -7,7 +7,7 @@
 //!   (so snap layouts and system drag still work).
 //! - Linux: client-side decorations are requested. When the compositor grants
 //!   them, Verdant draws the buttons the window manager supports and frames the
-//!   window like a libadwaita one: 12 px rounded corners, a 1 px border and a
+//!   window like a libadwaita one: 15 px rounded corners, a 1 px border and a
 //!   soft shadow in a transparent margin that also holds the resize zones.
 //!   Maximised, fullscreen and tiled edges are square and unpadded. Otherwise
 //!   the system title bar stays.
@@ -32,8 +32,9 @@ pub const TRAFFIC_LIGHT_PADDING: f32 = 78.0;
 /// Width of the edge band, inside the window content, that resizes a
 /// client-decorated window (in addition to the shadow margin).
 const RESIZE_BAND: f32 = 5.0;
-/// libadwaita's window corner radius.
-pub const CORNER_RADIUS: f32 = 12.0;
+/// libadwaita's window corner radius. It is concentric with the 9 px corners of
+/// the controls that sit 6 px inside it.
+pub const CORNER_RADIUS: f32 = 15.0;
 /// Transparent margin around a floating client-decorated window for its shadow.
 const SHADOW_MARGIN: f32 = 12.0;
 
@@ -226,7 +227,7 @@ pub fn caption_buttons(chrome: ChromeState, height: f32, th: crate::theme::Theme
     Some(row.into_any_element())
 }
 
-fn resize_edge(pos: Point<Pixels>, size: gpui::Size<Pixels>, tiling: Tiling, margin: f32) -> Option<ResizeEdge> {
+pub(crate) fn resize_edge(pos: Point<Pixels>, size: gpui::Size<Pixels>, tiling: Tiling, margin: f32) -> Option<ResizeEdge> {
     let band = px(margin + RESIZE_BAND);
     let corner = px(margin + CORNER_RADIUS.max(RESIZE_BAND * 3.0));
     let (left, right) = (pos.x < band && !tiling.left, pos.x > size.width - band && !tiling.right);
@@ -262,6 +263,20 @@ pub fn corner_radii(chrome: ChromeState) -> gpui::Corners<Pixels> {
         bottom_left: radius(tiling.bottom, tiling.left),
         bottom_right: radius(tiling.bottom, tiling.right),
     }
+}
+
+/// The transparent margin on each side of the window content.
+pub(crate) fn content_inset(chrome: ChromeState) -> gpui::Edges<Pixels> {
+    let floating = chrome.style == ChromeStyle::LinuxClient && !chrome.maximized && !chrome.fullscreen;
+    let side = |tiled: bool| px(if floating && !tiled { SHADOW_MARGIN } else { 0.0 });
+    let tiling = chrome.tiling;
+    gpui::Edges { top: side(tiling.top), right: side(tiling.right), bottom: side(tiling.bottom), left: side(tiling.left) }
+}
+
+/// The window position of the content's top left corner.
+pub(crate) fn content_origin(chrome: ChromeState) -> Point<Pixels> {
+    let inset = content_inset(chrome);
+    point(inset.left, inset.top)
 }
 
 /// Frames the editor's root element for the current chrome.

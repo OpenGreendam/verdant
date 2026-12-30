@@ -2,11 +2,12 @@
 //! The dialog holds an immutable target/revision; a changed document cannot
 //! redirect an old value entry to a different insert at the same slot.
 
+use crate::windows::{InnerFrame, InnerOptions};
 use super::*;
 use crate::ui::overlay::{OverlayProps, overlay};
 use crate::ui::text_field::{Event as TextEvent, Field, Options as TextOptions};
 use crate::ui::UiAuthority;
-use gpui::{App, Bounds, Render, WindowBounds, WindowOptions, size};
+use gpui::{App, Render};
 
 pub(super) fn parse_value(text: &str, desc: &ParamDesc) -> Result<f64, String> {
     let text = text.trim().to_lowercase();
@@ -46,18 +47,12 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
     let base = editor.read(cx).revision();
     let generation = editor.read(cx).document_generation;
     let owner = editor.downgrade();
-    let bounds = Bounds::centered(None, size(px(440.0), px(224.0)), cx);
-    crate::windows::open_for(
+    let key = format!("value/{generation}/{}/{}", target.key.0, desc.id);
+    crate::windows::embed(
         editor.downgrade(),
-        "数值输入",
+        InnerOptions::new(key, desc.name.clone(), 440., 220.),
         cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("verdant".into()),
-            ..Default::default()
-        },
-        move |window, cx| {
-            window.set_window_title(&format!("{} — Verdant", desc.name));
+        move |frame, window, cx| {
             cx.new(|cx| {
                 let th = owner
                     .upgrade()
@@ -79,7 +74,7 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
                 );
                 cx.subscribe_in(&text, window, |view: &mut ValueEntry, _, event, window, cx| match event {
                     TextEvent::Submit { .. } => view.apply(window, cx),
-                    TextEvent::Cancel => window.remove_window(),
+                    TextEvent::Cancel => view.frame.close(window, cx),
                     TextEvent::Changed { .. } => {
                         view.error.clear();
                         cx.notify();
@@ -92,6 +87,7 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
                 })
                 .detach();
                 ValueEntry {
+                    frame,
                     editor: owner,
                     target,
                     desc,
@@ -106,6 +102,7 @@ pub(super) fn open(editor: &Entity<Editor>, target: Target, desc: ParamDesc, cx:
 }
 
 struct ValueEntry {
+    frame: InnerFrame,
     editor: gpui::WeakEntity<Editor>,
     target: Target,
     desc: ParamDesc,
@@ -149,7 +146,7 @@ impl ValueEntry {
             }
         });
         match result {
-            Ok(Ok(())) => window.remove_window(),
+            Ok(Ok(())) => self.frame.close(window, cx),
             Ok(Err(error)) => {
                 self.error = error;
                 cx.notify();
@@ -170,14 +167,14 @@ impl ValueEntry {
         div()
             .id("device-value-entry")
             .size_full()
-            .p(px(18.0))
-            .bg(th.surface)
+            .px(px(12.0))
+            .pt(px(3.0))
+            .pb(px(12.0))
             .text_color(th.text)
             .flex()
             .flex_col()
             .gap(px(10.0))
             .key_context("LyricEditor")
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(self.desc.name.clone()))
             .child(self.text.clone())
             .child(
                 div()

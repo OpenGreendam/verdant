@@ -210,9 +210,9 @@ const VSQX_SINGER: &str = "BNGW7FG7E5TRSNC3 | KAITO_V3_English | 1 | 0";
 struct VsqxExportHarness(gpui::Entity<Editor>);
 
 impl Render for VsqxExportHarness {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let prompt = self.0.update(cx, |ed, cx| crate::lyric_view::prompt_overlay(ed, &cx.entity(), cx));
-        div().size_full().children(prompt)
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (inner, prompt) = self.0.update(cx, |ed, cx| (ed.inner_window_layer(window, cx), crate::lyric_view::prompt_overlay(ed, &cx.entity(), cx)));
+        div().size_full().children(inner).children(prompt)
     }
 }
 
@@ -243,11 +243,11 @@ fn submit_vsqx_options(
         export_score_dialog(ed, verdant_exchange::Format::Vsqx, window, cx);
     })).unwrap();
     cx.run_until_parked();
-    let dialog = cx.update(|cx| cx.windows().into_iter().find_map(|w| w.downcast::<ScoreExportDialog>())).expect("VSQX options window");
-    dialog.update(cx, |_, window, _| window.activate_window()).unwrap();
-    frames(dialog, cx);
+    let dialogs = |cx: &mut gpui::TestAppContext| window.update(cx, |harness, _, cx| harness.0.read(cx).inner_windows.views::<ScoreExportDialog>().len()).unwrap();
+    assert_eq!(dialogs(cx), 1, "VSQX options window");
+    frames(window, cx);
     let activate = |label: &str, cx: &mut gpui::TestAppContext| {
-        cx.update_window(dialog.into(), |_, window, cx| {
+        cx.update_window(window.into(), |_, window, cx| {
             let bounds = crate::ui::controls::test_action_bounds_containing(window, label, cx)
                 .unwrap_or_else(|| panic!("compiled VSQX option {label}"));
             let pos = bounds.center();
@@ -261,16 +261,15 @@ fn submit_vsqx_options(
     };
     if !preserve {
         activate("保留来源扩展", cx);
-        frames(dialog, cx);
+        frames(window, cx);
     }
     if let Some(track) = track {
         activate(&track, cx);
-        frames(dialog, cx);
+        frames(window, cx);
     }
     activate("选择保存位置", cx);
     cx.run_until_parked();
-    assert!(dialog.update(cx, |_, _, _| ()).is_err(), "accepted options close the form");
-    window.update(cx, |_, window, _| window.activate_window()).unwrap();
+    assert_eq!(dialogs(cx), 0, "accepted options close the form");
     frames(window, cx);
 }
 

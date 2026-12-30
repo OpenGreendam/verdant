@@ -689,7 +689,7 @@ fn native_modal_dialog_layer(ed: &Editor, entity: &Entity<Editor>, handle: Overl
                         .flex_col()
                         // The two answers sit in the title bar, as in a GNOME action dialog.
                         .child(
-                            div().flex_none().h(px(48.0)).px(px(8.0)).flex().items_center().gap(px(8.0))
+                            div().flex_none().h(px(crate::windows::HEADER)).px(px(6.0)).flex().items_center().gap(px(8.0))
                                 .child(div().w(px(88.0)).flex().child(crate::ui::adw::button("modal-cancel", "取消").tooltip("Esc")
                                     .on_click(move |_, w, cx| cancel.choose(0, &cancel_auth, w, cx))))
                                 .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(FontWeight::BOLD).child(title))

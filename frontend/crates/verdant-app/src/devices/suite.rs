@@ -89,13 +89,12 @@ fn copy_comparison(ed: &mut Editor, target: &Target, cx: &mut Context<Editor>) {
 fn command_allowed(
     ed: &Editor,
     target: &Target,
-    scope: DeviceScope,
     project: &str,
     generation: u64,
 ) -> bool {
     ed.project().project_id == project
         && ed.document_generation == generation
-        && scope.allows(&target.track, ed)
+        && ed.shows_device_owner(&target.track)
         && device_input_available(ed)
         && target.basis(ed).is_some()
 }
@@ -104,7 +103,6 @@ fn execute_suite_action(
     ed: &mut Editor,
     target: &Target,
     action: &SuiteCommand,
-    scope: DeviceScope,
     project: &str,
     generation: u64,
     window: &mut Window,
@@ -134,7 +132,7 @@ fn execute_suite_action(
                 // a changed document/selection retires this task.
                 let allowed = cx.windows().contains(&source_window) && {
                     let ed = editor.read(cx);
-                    command_allowed(ed, &target, scope, &project, generation)
+                    command_allowed(ed, &target, &project, generation)
                         && may_begin_device_input(ed)
                 };
                 if allowed {
@@ -205,13 +203,12 @@ pub(crate) fn run_command(
         slot,
         key,
     };
-    let scope = DeviceScope::for_window(window);
     let project = ed.project().project_id.clone();
     let generation = ed.document_generation;
-    if !command_allowed(ed, &target, scope, &project, generation) || !may_begin_device_input(ed) {
+    if !command_allowed(ed, &target, &project, generation) || !may_begin_device_input(ed) {
         return;
     }
-    execute_suite_action(ed, &target, &action, scope, &project, generation, window, cx);
+    execute_suite_action(ed, &target, &action, &project, generation, window, cx);
 }
 
 pub(super) fn command(
@@ -226,8 +223,7 @@ pub(super) fn command(
     let active_target = target.clone();
     let active_project = project.clone();
     let activate = semantic_command(editor.clone(), editor.clone(), move |ed, _, window, cx| {
-        let scope = DeviceScope::for_window(window);
-        if !command_allowed(ed, &active_target, scope, &active_project, generation)
+        if !command_allowed(ed, &active_target, &active_project, generation)
             || !may_begin_device_input(ed)
         {
             return;
@@ -236,7 +232,6 @@ pub(super) fn command(
             ed,
             &active_target,
             &action,
-            scope,
             &active_project,
             generation,
             window,
@@ -248,7 +243,6 @@ pub(super) fn command(
             command_allowed(
                 editor.read(cx),
                 &target,
-                DeviceScope::for_window(window),
                 &project,
                 generation,
             )

@@ -53,7 +53,6 @@ mod ui;
 mod ui_controls;
 mod view;
 mod window_chrome;
-#[cfg(not(target_os = "android"))]
 mod windows;
 mod voice_presets;
 

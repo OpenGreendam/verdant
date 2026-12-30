@@ -1,19 +1,18 @@
 //! Declarative keyboard shortcut table & discoverable platform-aware cheat sheet.
 //! All application shortcuts directly emit [`crate::commands::AppCommand`].
 
-use std::cell::RefCell;
-
 use gpui::{
-    Action, App, AppContext, Bounds, Context, IntoElement, KeyBinding,
-    KeyBindingContextPredicate, Render, Role, SharedString, Window, WindowBounds, WindowHandle, WindowOptions,
-    div, prelude::*, px, size, svg,
+    Action, App, AppContext, Context, IntoElement, KeyBinding,
+    KeyBindingContextPredicate, Render, Role, SharedString, WeakEntity, Window,
+    div, prelude::*, px, svg,
 };
 use verdant_domain::editing::Interpolation;
 use verdant_exchange::Format;
 
 use crate::commands::AppCommand;
 use crate::editor::integrations::IntegrationAction;
-use crate::editor::{Bottom, Tool};
+use crate::editor::{Bottom, Editor, Tool};
+use crate::windows::InnerOptions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scope {
@@ -33,7 +32,7 @@ impl Scope {
     fn predicate(self) -> &'static str {
         match self {
             Self::App => "Verdant",
-            Self::Document => "Verdant && !LyricEditor && !TextPrompt",
+            Self::Document => "Verdant && !LyricEditor && !TextPrompt && !InnerWindow",
             Self::Workspace => "(Arrange || PianoRoll || Mixer || NoteTable) && !LyricEditor && !TextPrompt",
             Self::Arrange => "Arrange && !LyricEditor && !TextPrompt",
             Self::Roll => "PianoRoll && !LyricEditor && !TextPrompt",
@@ -394,43 +393,14 @@ fn display_keys(keys: &str, mac: bool) -> String {
     output
 }
 
-thread_local! {
-    static OPEN: RefCell<Option<WindowHandle<Shortcuts>>> = const { RefCell::new(None) };
-}
-
 pub struct Shortcuts {
-    font: gpui::SharedString,
     rows: Vec<ShortcutRow>,
 }
 
-pub fn open(cx: &mut App) {
-    if let Some(h) = OPEN.with(|o| *o.borrow()) {
-        if h.update(cx, |_, window, _| window.activate_window()).is_ok() {
-            return;
-        }
-    }
-    let font: gpui::SharedString = crate::theme::system_ui_font(&cx.text_system().all_font_names()).into();
-    let bounds = Bounds::centered(None, size(px(760.0), px(700.0)), cx);
-    crate::windows::open(
-        cx,
-        WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            app_id: Some("verdant".into()),
-            ..Default::default()
-        },
-        |window, cx| {
-            window.set_window_title("键盘快捷键 — Verdant");
-            cx.new(|_| Shortcuts {
-                font,
-                rows: cheat_sheet(cfg!(target_os = "macos")),
-            })
-        },
-        |result, _| {
-            if let Ok(h) = result {
-                OPEN.with(|o| *o.borrow_mut() = Some(h));
-            }
-        },
-    );
+pub fn open(editor: WeakEntity<Editor>, cx: &mut App) {
+    crate::windows::embed(editor, InnerOptions::new("shortcuts", "键盘快捷键", 760.0, 700.0), cx, |_, _, cx| {
+        cx.new(|_| Shortcuts { rows: cheat_sheet(cfg!(target_os = "macos")) })
+    });
 }
 
 impl Render for Shortcuts {
@@ -438,14 +408,12 @@ impl Render for Shortcuts {
         let th = crate::ui::adw::theme();
         crate::ui::scroll::viewport("shortcuts", "键盘快捷键", crate::ui::scroll::ScrollAxis::Vertical)
             .size_full()
-            .bg(th.surface)
             .text_color(th.text)
-            .font(crate::theme::ui_font(self.font.clone()))
             .flex()
             .flex_col()
             .pb(px(20.0))
             .child(
-                div().mx(px(12.0)).mt(px(16.0)).text_sm().text_color(th.text_secondary)
+                div().mx(px(12.0)).mt(px(4.0)).text_sm().text_color(th.text_secondary)
                     .child("箭头表示依次按键：先松开前一组，再按下一键。单字母只在工作区生效；输入法组词时由文本框接管。"),
             )
             .children(self.rows.chunk_by(|a, b| a.shortcut.group == b.shortcut.group).map(|group| {

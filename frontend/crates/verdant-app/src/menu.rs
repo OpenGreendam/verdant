@@ -701,6 +701,20 @@ impl Editor {
         self.show_menu(anchor, items, window, cx);
     }
 
+    /// What the piano roll shows besides the notes.
+    pub(crate) fn roll_view_items(&self) -> Vec<MenuItem> {
+        let scale = !self.integrations.scale_intervals.is_empty();
+        vec![
+            MenuItem::boolean_command("音素", AppCommand::TogglePhonemeLane, self.layout.show_phoneme_lane),
+            MenuItem::boolean_command("速度线", AppCommand::ToggleTempoLane, self.layout.show_tempo_lane),
+            MenuItem::boolean_command("其他轨道的音符", AppCommand::ToggleOtherTracks, self.integrations.other_tracks),
+            MenuItem::boolean_command("渲染音高（F0）", AppCommand::ToggleF0Overlay, self.show_f0),
+            MenuItem::action("音阶高亮…", AppCommand::OpenScaleDialog).with_hint(if scale { crate::dialogs::NOTE_ROOT_NAMES[usize::from(self.integrations.scale_root % 12)] } else { "" }),
+            MenuItem::separator(),
+            MenuItem::action("缩放到全部音符", AppCommand::FitView),
+        ]
+    }
+
     pub(crate) fn view_transport_menu_items(&self) -> Vec<MenuItem> {
         use crate::editor::integrations::IntegrationAction as I;
         let tick = self.session.snap.snap(self.tempo().tick_at(self.playhead_seconds())).max(0);

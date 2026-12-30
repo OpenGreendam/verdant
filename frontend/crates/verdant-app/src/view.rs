@@ -16,7 +16,8 @@ use crate::automation_lane::{AUTO_LANE_H, automation_curve_canvas, automation_he
 use crate::commands::{
     AppCommand, CommandArg as Arg, NumericId as Num, SelectId,
 };
-use crate::dialogs::{NOTE_ROOT_NAMES, audio_clip_inspector_section, modal_dialog_layer};
+use crate::dialogs::{audio_clip_inspector_section, modal_dialog_layer};
+use crate::menu::MenuItem;
 use crate::disclosures::i18n::{self, Surface};
 use crate::editor::{Bottom, Editor, LaneTool, Tool, WorkerStatus};
 use crate::phoneme_lane::{PHONEME_LANE_H, timeline_phoneme_lane};
@@ -1086,7 +1087,7 @@ impl Editor {
                 .justify_between()
                 .text_xs()
                 .child(div().text_color(th.text_secondary).child(format!("当前步：{cur_pos} / {total_steps}")))
-                .child(crate::ui::adw::button("open-history-win", "独立窗口…").on_click(cx.listener(|ed, _, w, cx| ed.show_history_panel(w, cx)))),
+                .child(crate::ui::adw::button("open-history-win", "在窗口中打开…").on_click(cx.listener(|ed, _, w, cx| ed.show_history_panel(w, cx)))),
         );
         let start_pos = (total_steps + 1).saturating_sub(10);
         for pos in (start_pos..=total_steps).rev() {
@@ -1170,12 +1171,8 @@ impl Editor {
 
     fn editor_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let th = self.theme;
-        let scale_active = !self.integrations.scale_intervals.is_empty();
-        let scale_label = if scale_active {
-            format!("音阶 · {}", NOTE_ROOT_NAMES[(self.integrations.scale_root % 12) as usize])
-        } else {
-            "音阶高亮".into()
-        };
+        let ppq = self.project().ppq.max(1);
+        let grid = crate::ui_controls::format_musical_ticks(self.session.snap.grid_ticks, ppq, true);
 
         scroll::viewport("editor-header-scroll", "钢琴卷帘工具栏", "horizontal")
             .h(px(40.0))
@@ -1209,21 +1206,21 @@ impl Editor {
                             }
                         })
                 })))
-            .child(numeric_pill(self, Num::SnapGridTicks, Arg::None, "snap", true, cx).flex_none())
-            .child(numeric_pill(self, Num::DefaultNoteTicks, Arg::None, "new-note-length", true, cx).flex_none())
-            .children([
-                (AppCommand::TogglePhonemeLane, "mic-vocal", "音素条".into(), "roll-phoneme-toggle", self.layout.show_phoneme_lane),
-                (AppCommand::ToggleTempoLane, "gauge", "速度线".into(), "roll-tempo-toggle", self.layout.show_tempo_lane),
-                (AppCommand::OpenScaleDialog, "sliders-horizontal", scale_label.to_string(), "roll-scale-btn", scale_active),
-                (AppCommand::ToggleOtherTracks, "layers", "多轨重影".into(), "roll-ghost-notes", self.integrations.other_tracks),
-            ].map(|(command, glyph, label, id, on)| if self.width_class < WidthClass::Medium {
-                command_icon(self, command, glyph, label, id, Some(on), cx)
-            } else {
-                crate::ui_controls::flat_icon_command_button(self, command, glyph, label, id, Some(on), cx)
-            }))
             .child(div().flex_1())
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::FitView, "maximize-2", "适合音符", "fit-notes", None, cx))
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleF0Overlay, "activity", "F0 对照", "show-f0", Some(self.show_f0), cx))
+            // What is set once and left alone lives in two menus.
+            .child(crate::ui::adw::button("roll-grid", format!("网格 {grid}")).compact().flat().drops()
+                .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                    let items = vec![
+                        MenuItem::submenu("网格", crate::ui_controls::grid_preset_items(ed, Num::SnapGridTicks)),
+                        MenuItem::submenu("新音符长度", crate::ui_controls::grid_preset_items(ed, Num::DefaultNoteTicks)),
+                    ];
+                    ed.show_menu(event.position(), items, window, cx);
+                })))
+            .child(crate::ui::adw::button("roll-view", "显示").compact().flat().drops()
+                .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                    let items = ed.roll_view_items();
+                    ed.show_menu(event.position(), items, window, cx);
+                })))
     }
 
     fn lane_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1264,56 +1261,34 @@ impl Editor {
                 .on_click(cx.listener(move|ed,_,window,cx|select_parameter_lane(ed,param,window,cx))));
         }
         tabs = tabs.child(group);
-        tabs.child(div().flex_1()).child(
-            crate::ui_controls::flat_icon_command_button(self, AppCommand::ToggleThreeLanes, "plus", "添加泳道", "add-lane", None, cx))
-    }
-
-    fn curve_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let th = self.theme;
-        scroll::viewport("curve-toolbar-scroll", "曲线工具栏", "horizontal")
-            .h(px(40.0))
-            .w_full()
-            .min_w_0()
-            .flex_none()
-            .flex()
-            .items_center()
-            .whitespace_nowrap()
-            .gap(px(5.0))
-            .px(px(8.0))
-            .bg(th.surface)
-            .border_b_1()
-            .border_color(th.shade)
-            // Lane tools: one toggle group.
-            .child(crate::ui::adw::linked().id("lane-tool-group")
+        tabs.child(div().flex_1())
+            .when(self.param == Param::Pit, |d| {
+                d.child(generated_select_button(self, SelectId::PitchRangeCents, Arg::None, "pitch-range-select", cx).compact().flat().w(px(104.0)))
+            })
+            .child(crate::ui::adw::linked().id("lane-tool-group").role(Role::RadioGroup).aria_label("曲线工具")
                 .children([
                     (LaneTool::Pencil, "pencil", "自由绘制", "curve-Pencil"),
                     (LaneTool::Line, "spline", "直线", "curve-Line"),
                     (LaneTool::Eraser, "eraser", "擦除", "curve-Eraser"),
                     (LaneTool::Select, "mouse-pointer-2", "框选点", "curve-Select"),
-                ].into_iter().map(|(tool, ic, label, key)| {
-                    let on = self.lane_tool == tool;
-                    crate::ui_controls::icon_command_button(self, AppCommand::SetLaneTool(tool), ic, label, key, Some(on), cx)
+                ].into_iter().map(|(tool, icon_name, label, key)| {
+                    command_icon(self, AppCommand::SetLaneTool(tool), icon_name, label, key, Some(self.lane_tool == tool), cx)
                         .variant(Variant::Segment)
+                        .role(Role::RadioButton)
                 })))
-            .child(crate::ui_controls::flat_icon_command_button(self, AppCommand::OpenTransformPoints, "sliders-horizontal", "点集变换…", "transform-points", None, cx))
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::CopyCurve, "复制曲线", "copy-curve", None, cx))
-            .child(crate::ui_controls::flat_command_button(self, AppCommand::PasteCurve, "粘贴曲线", "paste-curve", None, cx))
-            .when(self.param == Param::Pit, |d| {
-                d.child(
-                    generated_select_button(self, SelectId::PitchRangeCents, Arg::None, "pitch-range-select", cx)
-                        .compact()
-                        .flat()
-                        .w(px(104.0)),
-                )
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .truncate()
-                    .text_xs()
-                    .text_color(th.text_secondary)
-                    .child(support_text(params::support(self.param, self.route(), self.scheduler.capabilities.as_ref()))),
-            )
+            .child(crate::ui::adw::icon_button("lane-menu", "menu", "曲线与泳道").compact()
+                .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                    let items = vec![
+                        MenuItem::action("复制曲线", AppCommand::CopyCurve),
+                        MenuItem::action("粘贴曲线", AppCommand::PasteCurve),
+                        MenuItem::action("变换点集…", AppCommand::OpenTransformPoints),
+                        MenuItem::separator(),
+                        MenuItem::action("添加泳道", AppCommand::ToggleThreeLanes),
+                        MenuItem::separator(),
+                        MenuItem::disabled(support_text(params::support(ed.param, ed.route(), ed.scheduler.capabilities.as_ref()))),
+                    ];
+                    ed.show_menu(event.position(), items, window, cx);
+                })))
     }
 
     pub fn show_bottom(&mut self, bottom: Bottom, window: &mut Window, cx: &mut Context<Self>) {
@@ -1620,7 +1595,6 @@ impl Editor {
                     // Resizable Splitter between Roll and Parameter Lanes
                     .child(splitter_bar(entity.clone(), SplitterKind::LaneHeight, th))
                     .child(self.lane_tabs(cx))
-                    .child(self.curve_toolbar(cx))
                     .child(scroll::viewport("parameter-lanes-scroll", "参数泳道", "vertical")
                         .reveal_item(self.integrations.active_panel, format!("{}:{}:{:?}:{:?}",
                             self.project().project_id, self.document_generation, self.integrations.lanes, self.param))
@@ -1823,6 +1797,7 @@ impl Render for Editor {
         let th = self.theme;
         let entity = cx.entity();
         let static_content = self.static_shell(window, cx);
+        let inner_windows = self.inner_window_layer(window, cx);
         let modal = modal_dialog_layer(self, &entity, cx);
         let text_prompt = crate::lyric_view::prompt_overlay(self, &entity, cx);
         let menu = self.interaction.menu().filter(|menu| menu.window == window.window_handle())
@@ -1839,6 +1814,7 @@ impl Render for Editor {
             .on_action(cx.listener(Editor::on_app_command))
             .child(self.playback.driver.clone())
             .child(static_content)
+            .children(inner_windows)
             .children(modal)
             .children(menu)
             .children(text_prompt);

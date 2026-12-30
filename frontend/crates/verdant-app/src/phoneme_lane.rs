@@ -234,11 +234,11 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                                     mix(th.roll_black, track_color, if is_selected { 0.28 } else { 0.16 })
                                 };
                                 window.paint_quad(quad(
-                                    b(sx0, 3.0, sw, h - 6.0, o),
-                                    px(2.0),
+                                    b(sx0, 3.0, (sw - 1.0).max(1.0), h - 6.0, o),
+                                    px(3.0),
                                     fill_col,
-                                    px(1.0),
-                                    if is_selected { th.accent } else { with_alpha(track_color, 0.55) },
+                                    px(0.0),
+                                    fill_col,
                                     BorderStyle::Solid,
                                 ));
                                 let lbl = short_phoneme_label(raw_lbl);
@@ -264,13 +264,12 @@ fn native_timeline_phonemes(editor: Entity<Editor>, input: crate::ui::gesture_su
                                         th.error
                                     } else if drag_here.is_some() || (panel_hovered && budget.editable && (mouse_local_x - bx).abs() <= 6.0) {
                                         th.warning
-                                    } else if budget.editable {
-                                        th.accent
                                     } else {
-                                        th.text_tertiary
+                                        with_alpha(track_color, if budget.editable { 0.8 } else { 0.4 })
                                     };
-                                    window.paint_quad(fill(b(bx - 1.0, 2.0, 2.0, h - 4.0, o), handle_col));
-                                    if budget.editable {
+                                    window.paint_quad(fill(b(bx - 1.0, 3.0, 1.0, h - 6.0, o), handle_col));
+                                    // The grip shows where the pointer can take it.
+                                    if budget.editable && panel_hovered {
                                         window.paint_quad(fill(b(bx - 3.0, 2.0, 6.0, 4.0, o), handle_col));
                                     }
                                 }

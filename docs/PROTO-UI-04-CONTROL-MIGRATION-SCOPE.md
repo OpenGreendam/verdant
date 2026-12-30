@@ -1,7 +1,7 @@
 # Proto-UI 0.4 控件迁移范围（`verdant-app/src/ui/` 的 12 个控件模块）
 
 状态：范围评估（2026-12-09）。
-> 2026-12-30 更新：`compiler.pin.json` 升至 Proto-UI `d7cd4c07`（上游 PR #3645 的提交，含动态角色与 `participates`；合并后改钉合并提交），GPUI 升至官方 `0.3.0`，Rust 升至 1.100.0。support crate 是上游 `packages/compiler/support/gpui/src` 的逐字副本；12 个生成物重新编译后逐字节不变。
+> 2026-12-30 更新：`compiler.pin.json` 升至 Proto-UI `6adb0b43`（上游 PR #3645 的合并提交，含动态角色与 `participates`），GPUI 升至官方 `0.3.0`，Rust 升至 1.100.0。support crate 是上游 `packages/compiler/support/gpui/src` 的逐字副本；12 个生成物重新编译后逐字节不变。
 >
 > 2026-12-26 更新：`compiler.pin.json` 已升至 Proto-UI `65ecc10b`，`proto-ui-gpui-support` 同步到该版本（新增 focus / press / pointer / key / accessibility lowering），12 个生成物已重新编译；`runtime-status` 已重新由生成组件挂载。下文 §3–§4 的 `98184f2` 矩阵保留为历史基线。
 

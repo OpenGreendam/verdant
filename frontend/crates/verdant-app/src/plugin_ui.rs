@@ -9,11 +9,10 @@
 //! after its chain and a timeline for the current document/build are acknowledged.
 //! Device changes never enter this path; host startup stays on the worker.
 
+use crate::windows::{InnerFrame, InnerOptions};
 use super::*;
 use verdant_audio::engine::{ChainInput, MASTER_BUS};
 use verdant_plugins::{InsertHandle, InsertSlot, InsertSpec, InsertStatus, ParamDesc, PluginClient, PluginClientOpts};
-#[cfg(not(target_os = "android"))]
-use gpui::{Bounds, WindowBounds, WindowOptions, size};
 #[cfg(not(target_os = "android"))]
 use gpui::Render;
 use gpui::{IntoElement, SharedString, canvas, div, fill, prelude::*, px};
@@ -43,6 +42,7 @@ impl From<InsertOwner> for DeviceTarget {
 
 #[cfg(not(target_os = "android"))]
 struct PluginBrowserWindow {
+    frame: InnerFrame,
     editor: gpui::WeakEntity<Editor>,
     generation: u64,
     client: Arc<PluginClient>,
@@ -157,17 +157,14 @@ impl Editor {
             let Some(client) = self.plugins.clone() else { self.notice("插件宿主不可用"); cx.notify(); return; };
             let editor = cx.entity().downgrade();
             let generation = self.document_generation;
-            let bounds = Bounds::centered(None, size(px(720.), px(580.)), cx);
-            crate::windows::open_for(editor.clone(), "插件浏览器", cx, WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default()
-            }, move |window, cx| {
-                window.set_window_title("插入效果浏览器 — Verdant");
+            crate::windows::embed(editor.clone(), InnerOptions::new(format!("plugin-browser/{generation}/{track}/{slot}"),
+                format!("插入效果 · 槽位 {}", slot + 1), 720., 580.), cx, move |frame, window, cx| {
                 cx.new(|cx| {
                     let search = TextField::with_options("按名称、厂商或标识搜索插件", "", crate::ui::adw::theme(),
                         TextOptions { auto_focus: true, search_navigation: true, ..Default::default() }, window, cx);
                     cx.subscribe_in(&search, window, |view: &mut PluginBrowserWindow, _, event, window, cx| {
                         match event {
-                            TextEvent::Cancel => window.remove_window(),
+                            TextEvent::Cancel => view.frame.close(window, cx),
                             TextEvent::Navigation { key, value, shift, command } => {
                                 let field = view.search.read(cx);
                                 if field.value() != value || field.is_composing() || !field.focus.is_focused(window) || view.browser.query != *value { return; }
@@ -179,7 +176,7 @@ impl Editor {
                             _ => cx.notify(),
                         }
                     }).detach();
-                    PluginBrowserWindow { editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
+                    PluginBrowserWindow { frame, editor, generation, browser: verdant_plugins::insert::PluginBrowser::new(client.catalog()),
                         client, track, slot, search, scanning: false, selected:0, collection:None, message: String::new() }
                 })
             });
@@ -253,7 +250,7 @@ impl PluginBrowserWindow {
         let Some(entry)=self.browser.entries().get(index).copied().cloned() else {return};
         let (track,slot,generation)=(self.track.clone(),self.slot,self.generation);
         match self.editor.update(cx,|ed,cx|ed.document_generation==generation && ed.add_insert_at(&track,slot,entry.format.tag(),&entry.id,cx)) {
-            Ok(true)=>window.remove_window(),
+            Ok(true)=>self.frame.close(window,cx),
             Ok(false)=>{self.message="暂时无法插入；请检查主窗口提示后重试".into();cx.notify();},
             Err(_)=>{self.message="工程窗口已关闭".into();cx.notify();},
         }
@@ -311,7 +308,7 @@ impl PluginBrowserWindow {
         let sink:crate::ui::collection::Sink=std::rc::Rc::new(move|event,window,cx|{let _=view.update(cx,|view,cx|{
             if view.search.read(cx).value() != view.browser.query || view.catalog_authority() != event_auth { return; }
             match event {
-                CollectionEvent::Close => window.remove_window(),
+                CollectionEvent::Close => view.frame.close(window, cx),
                 CollectionEvent::Command { key, .. } => match key.as_ref() {
                     "focus-filter" => view.search.update(cx, |field, cx| { window.focus(&field.focus, cx); }),
                     "reveal" => {
@@ -340,13 +337,12 @@ impl PluginBrowserWindow {
             ..Default::default()
         }, draw, sink)
             .scroll_engine(crate::ui::scroll::Engine::Native(viewport));
-        div().id("plugin-browser").size_full().p(px(18.)).bg(th.surface).text_color(th.text)
+        div().id("plugin-browser").size_full().px(px(12.)).pt(px(3.)).pb(px(12.)).text_color(th.text)
             .font(crate::theme::window_font(cx))
             .flex().flex_col().gap(px(10.)).key_context("LyricEditor")
-            .child(div().flex().items_center().gap(px(10.)).child(div().flex_1().text_lg().child(format!("插入效果 · 槽位 {}",self.slot+1)))
+            .child(self.search.clone()).child(div().flex().items_center().gap(px(10.)).child(formats).child(div().flex_1())
                 .child(browser_button("rescan",if self.scanning{"扫描中…"}else{"重新扫描"},false).disabled(self.scanning)
                     .on_click(cx.listener(|view,_,_,cx|view.rescan(cx)))))
-            .child(self.search.clone()).child(formats)
             .child(div().text_xs().text_color(th.text_secondary).child(format!("{count} 个插件 · 名称 / 厂商 / 格式")))
             .child(div().flex_1().min_h_0().child(collection)).child(div().text_xs().text_color(th.warning).child(self.message.clone())).into_any_element()
     }
@@ -355,9 +351,9 @@ impl PluginBrowserWindow {
 impl Render for PluginBrowserWindow {
     fn render(&mut self,_:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
         use crate::ui::overlay::{OverlayProps, overlay};
-        let view=cx.entity();
+        let view=cx.entity();let frame=self.frame.clone();
         let draw:crate::ui::overlay::Draw=std::rc::Rc::new(move|_,_,window,cx|view.update(cx,|view,cx|view.native_content(window,cx)));
-        let response:crate::ui::overlay::Response=std::rc::Rc::new(|_,window,_|window.remove_window());
+        let response:crate::ui::overlay::Response=std::rc::Rc::new(move|_,window,cx|frame.close(window,cx));
         overlay(OverlayProps {
             id: "plugin-browser-dialog".into(),
             label: "插入效果浏览器".into(),

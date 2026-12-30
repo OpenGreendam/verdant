@@ -1,7 +1,8 @@
 //! Spectrum capture, cross-instance matching and editable EQ sketches.
+use crate::windows::{InnerFrame, InnerOptions};
 use super::*;
 use super::workflow::text_field::TextField;
-use gpui::{App, AppContext, Bounds, Render, WeakEntity, WindowBounds, WindowOptions, size};
+use gpui::{App, AppContext, Render, WeakEntity};
 
 pub(super) fn tools(ed: &Editor, editor: &Entity<Editor>, target: Target, effect: &str, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let _th = ed.theme;
@@ -95,13 +96,13 @@ fn open_sketch(editor: Entity<Editor>, target: Target, cx: &mut App) {
     let th = editor.read(cx).theme; let generation = editor.read(cx).document_generation;
     let weak = editor.downgrade();
     let font = crate::theme::plugin_ui_font(editor.read(cx).ui_font.clone());
-    let bounds = Bounds::centered(None, size(px(800.), px(480.)), cx);
-    crate::windows::open_for(editor.downgrade(), "EQ 绘制", cx, WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), app_id: Some("verdant".into()), ..Default::default() }, move |window, cx| {
-        window.set_window_title("绘制 EQ — Verdant");
-        cx.new(|_| Sketch { editor: weak, target, generation, points: [None; 128], stroke: None, last: None, fitted: None, busy: false, th, font, message: String::new() })
+    let key = format!("eq-sketch/{generation}/{}", target.key.0);
+    crate::windows::embed(editor.downgrade(), InnerOptions::new(key, "绘制目标频响", 800., 480.), cx, move |frame, _, cx| {
+        cx.new(|_| Sketch { frame, editor: weak, target, generation, points: [None; 128], stroke: None, last: None, fitted: None, busy: false, th, font, message: String::new() })
     });
 }
 struct Sketch {
+    frame: InnerFrame,
     editor: WeakEntity<Editor>, target: Target, generation: u64, points: [Option<f64>; 128],
     stroke: Option<([Option<f64>;128],Option<(EqParams,f64)>)>, last: Option<(usize, f64)>, fitted: Option<(EqParams, f64)>, busy: bool, th: Theme, font: gpui::Font, message: String,
 }
@@ -166,14 +167,14 @@ impl Render for Sketch {
                     let _=cancel.update(cx,|view,cx|{if let Some((before,fitted))=view.stroke.take(){view.points=before;view.fitted=fitted;view.last=None;cx.notify();}});
                 }).into_any_element()
         }).unwrap_or_else(||div().into_any_element());
-        div().size_full().font(self.font.clone()).bg(th.surface).text_color(th.text).p(px(18.)).flex().flex_col().gap(px(12.))
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child("绘制目标频响"))
+        let frame=self.frame.clone();
+        div().size_full().font(self.font.clone()).text_color(th.text).px(px(12.)).pt(px(3.)).pb(px(12.)).flex().flex_col().gap(px(12.))
             .child(div().text_sm().text_color(th.text_secondary).child("拖动绘制目标。后台联合拟合最多 24 个峰值／架式频段；应用后可撤销，细线显示拟合结果。"))
             .child(div().w_full().flex_1().child(drawing))
             .child(div().text_xs().text_color(th.text_secondary).child(self.message.clone()))
             .child(div().flex().justify_end().gap(px(8.))
                 .child(crate::ui::adw::button("sketch-clear", "清除").on_click(cx.listener(|v,_,_,cx|{v.points=[None;128];v.fitted=None;cx.notify();})))
-                .child(crate::ui::adw::button("sketch-cancel", "取消").on_click(|_,w,_|w.remove_window()))
+                .child(crate::ui::adw::button("sketch-cancel", "取消").on_click(move|_,w,cx|frame.close(w,cx)))
                 .child(crate::ui::adw::button("sketch-apply", if self.busy {"正在拟合…"} else {"应用拟合"}).compact().suggested().disabled(self.busy).on_click(cx.listener(|v,_,_,cx|v.apply(cx)))))
     }
 }
@@ -224,21 +225,21 @@ fn matching_spectrum(frequencies: &[f32], levels: &[f32]) -> Result<Vec<(f64, f6
 fn open_references(editor: Entity<Editor>, target: Target, cx: &mut App) {
     let th=editor.read(cx).theme; let generation=editor.read(cx).document_generation;let weak=editor.downgrade();let observed=editor.clone();
     let font=crate::theme::plugin_ui_font(editor.read(cx).ui_font.clone());
-    let bounds=Bounds::centered(None,size(px(820.),px(650.)),cx);
-    crate::windows::open_for(editor.downgrade(),"参考频谱",cx,WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),window_min_size:Some(size(px(640.),px(480.))),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
-        window.set_window_title("参考频谱与匹配 — Verdant");
+    let key=format!("eq-reference/{generation}/{}",target.key.0);
+    crate::windows::embed(editor.downgrade(),InnerOptions::new(key,"参考频谱与匹配",820.,650.).min(640.,480.),cx,move|frame,window,cx|{
         cx.new(|cx|{
             cx.observe(&observed,|_,_,cx|cx.notify()).detach();
             let minimum=TextField::new("最低匹配频率，Hz","20",th,window,cx);
             let maximum=TextField::new("最高匹配频率，Hz","20000",th,window,cx);
             let amount=TextField::new("匹配强度，百分比","100",th,window,cx);
             let bands=TextField::new("最多频段，1 到 24","24",th,window,cx);
-            ReferenceWindow{editor:weak,target,generation,th,font,minimum,maximum,amount,bands,
+            ReferenceWindow{frame,editor:weak,target,generation,th,font,minimum,maximum,amount,bands,
                 smoothing:1,remove_level:true,busy:false,message:String::new()}
         })
     });
 }
 struct ReferenceWindow {
+    frame:InnerFrame,
     editor:WeakEntity<Editor>,target:Target,generation:u64,th:Theme,font:gpui::Font,
     minimum:Entity<TextField>,maximum:Entity<TextField>,amount:Entity<TextField>,bands:Entity<TextField>,
     smoothing:usize,remove_level:bool,busy:bool,message:String,
@@ -255,8 +256,8 @@ impl ReferenceWindow {
 }
 impl Render for ReferenceWindow {
  fn render(&mut self,window:&mut Window,cx:&mut Context<Self>)->impl IntoElement{
-  let Some(editor)=self.editor.upgrade()else{window.remove_window();return div().into_any_element()};
-  let ed=editor.read(cx);if ed.document_generation!=self.generation{window.remove_window();return div().into_any_element()}
+  let Some(editor)=self.editor.upgrade()else{return div().into_any_element()};
+  let ed=editor.read(cx);if ed.document_generation!=self.generation{self.frame.close(window,cx);return div().into_any_element()}
   let th=self.th;let mut rows=crate::ui::scroll::viewport("references", "参考音源频谱", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0().flex().flex_col().gap(px(8.));
   let mut owners:Vec<_>=ed.project().tracks.iter().map(|t|(DeviceTarget::Track(t.id.clone()),t.name.clone())).collect();owners.push((DeviceTarget::Master,"主总线".into()));
   for(owner,bus)in owners{
@@ -327,8 +328,7 @@ impl Render for ReferenceWindow {
          let mut state=workflow::read_workspace(ed,&target);state.reference=None;
          workflow::write_workspace(ed,&target,&state);cx.notify();
        });view.message="已清除参考频谱叠加".into();cx.notify();
-     })))
-     .child(crate::ui::adw::button("reference-close", "关闭").on_click(|_,w,_|w.remove_window()))).into_any_element()
+     })))).into_any_element()
  }
 }
 #[cfg(test)] mod tests{

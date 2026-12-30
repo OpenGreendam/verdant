@@ -614,7 +614,9 @@ pub struct Editor {
     pub device_param_state: HashMap<verdant_plugins::InsertKey, String>,
     /// Curve/handle animations of device editors after parameter changes.
     pub device_anim: HashMap<verdant_plugins::InsertKey, crate::devices::DeviceAnim>,
-    pub(crate) native_plugin_windows: HashMap<String, gpui::WindowHandle<crate::plugin_editor::NativePluginWindow>>,
+    /// The system window this editor is drawn in.
+    pub(crate) host_window: gpui::AnyWindowHandle,
+    pub(crate) inner_windows: crate::windows::InnerWindows,
     pub param: Param,
     /// PIT lane vertical range, ± cents (VOCALOID PBS-like zoom).
     pub pit_range_cents: f64,
@@ -857,7 +859,8 @@ impl Editor {
             device_band: 2,
             device_param_state: HashMap::new(),
             device_anim: HashMap::new(),
-            native_plugin_windows: HashMap::new(),
+            host_window: window.window_handle(),
+            inner_windows: Default::default(),
             param: Param::Pit,
             pit_range_cents: 200.0,
             meters: Vec::new(),
@@ -1493,10 +1496,7 @@ impl Editor {
         }
         self.interaction = ActiveInteraction::None;
         self.device_anim.clear();
-        let windows: Vec<_> = self.native_plugin_windows.drain().map(|(_, handle)| handle).collect();
-        cx.defer(move |cx| {
-            for handle in windows { let _ = handle.update(cx, |_, window, _| window.remove_window()); }
-        });
+        self.close_inner_windows(window, cx);
         let track = self.persistence.project().tracks.first().map(|t| t.id.clone()).unwrap_or_else(TrackId::generate);
         self.cancel_edits(verdant_session::CancelReason::ProjectChanged, window, cx);
         self.stop_insert_transport();
@@ -1917,8 +1917,8 @@ impl Editor {
                 }
             }
             C::ShowHistory => self.show_history_panel(window, cx),
-            C::ShowShortcuts => crate::shortcuts::open(cx),
-            C::ShowDisclosures => crate::disclosures::open(cx),
+            C::ShowShortcuts => crate::shortcuts::open(cx.weak_entity(), cx),
+            C::ShowDisclosures => crate::disclosures::open(cx.weak_entity(), cx),
             C::Quit => {
                 if self.shutdown(cx) {
                     cx.quit();

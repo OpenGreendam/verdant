@@ -23,7 +23,7 @@ impl Render for Harness {
 }
 
 fn fixture(key: &'static str, cx: &mut TestAppContext) -> gpui::WindowHandle<Harness> {
-    cx.open_window(size(px(300.), px(160.)), |window, cx| {
+    cx.open_window(gpui::size(px(300.), px(160.)), |window, cx| {
         let editor = cx.new(|cx| {
             let mut project = verdant_domain::Project::new_empty();
             let mut spec = InsertSpec::new("fixture-missing", "rcip-bypass", "RCIP insert", "");
@@ -193,7 +193,7 @@ impl Render for TrackHarness {
 }
 
 fn track_fixture(cx: &mut TestAppContext) -> gpui::WindowHandle<TrackHarness> {
-    cx.open_window(size(px(720.), px(400.)), |window, cx| {
+    cx.open_window(gpui::size(px(720.), px(400.)), |window, cx| {
         let editor = cx.new(|cx| {
             let mut project = verdant_domain::Project::new_empty();
             let mut spec = InsertSpec::new("fixture-missing", "rcip-device-power", "RCIP device", "");

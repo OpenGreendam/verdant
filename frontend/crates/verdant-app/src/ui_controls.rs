@@ -313,18 +313,6 @@ pub fn selectable_command_button(
     bind_command_action(ed, cmd, adw::button(key, label).compact(), active, cx)
 }
 
-/// The same without a fill at rest, for header bars and tool bars.
-pub fn flat_command_button(
-    ed: &Editor,
-    cmd: AppCommand,
-    label: impl Into<SharedString>,
-    key: impl Into<gpui::ElementId>,
-    active: Option<bool>,
-    cx: &mut Context<Editor>,
-) -> Button {
-    selectable_command_button(ed, cmd, label, key, active, cx).flat()
-}
-
 pub fn icon_command_button(
     ed: &Editor,
     cmd: AppCommand,
@@ -601,6 +589,12 @@ pub fn show_grid_preset_menu(
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) {
+    let items = grid_preset_items(ed, id);
+    ed.show_menu(anchor, items, window, cx);
+}
+
+/// The note lengths a grid or a new note can take.
+pub(crate) fn grid_preset_items(ed: &Editor, id: Num) -> Vec<MenuItem> {
     let ppq = ed.project().ppq.max(1);
     let current = ed.numeric_value(id, Arg::None).round() as i64;
     let is_snap = id == Num::SnapGridTicks;
@@ -639,7 +633,7 @@ pub fn show_grid_preset_menu(
             );
         }
     }
-    ed.show_menu(anchor, items, window, cx);
+    items
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

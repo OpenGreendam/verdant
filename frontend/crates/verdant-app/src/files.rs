@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 #[cfg(any(not(target_os = "android"), test))]
-use gpui::{AppContext, IntoElement, Render, WindowBounds, WindowOptions, div, prelude::*};
+use gpui::{AppContext, IntoElement, Render, div, prelude::*};
 use gpui::{App, Bounds, Context, Point, Size, Window, px};
 use crate::editor::Editor;
 
@@ -510,10 +510,9 @@ pub fn export_score_with(ed:&mut Editor,format:verdant_exchange::Format,track:Op
     {
         let tracks=project.tracks.iter().map(|t|t.name.clone()).collect();
         let (send,receive)=async_channel::bounded(1);
-        let bounds=Bounds::centered(None,gpui::size(px(580.),px(620.)),cx);
-        crate::windows::open_for(cx.weak_entity(),"导出选项",cx,WindowOptions{window_bounds:Some(WindowBounds::Windowed(bounds)),app_id:Some("verdant".into()),..Default::default()},move|window,cx|{
-            window.set_window_title(&format!("{} 导出选项 — Verdant",score_format_name(format)));
-            cx.new(|cx|ScoreExportDialog::new(format,options,tracks,send,window,cx))
+        let inner=crate::windows::InnerOptions{own_header:true,..crate::windows::InnerOptions::new("score-export",format!("导出 {}",score_format_name(format)),580.,560.)};
+        crate::windows::embed(cx.weak_entity(),inner,cx,move|frame,window,cx|{
+            cx.new(|cx|ScoreExportDialog{frame,..ScoreExportDialog::new(format,options,tracks,send,window,cx)})
         });
         cx.spawn_in(window,async move|this,cx|{
             if let Ok(options)=receive.recv().await{
@@ -681,6 +680,7 @@ enum ScoreOptionControl{Utf8,Cp932,Ppq,Preserve,Track(Option<usize>),Cancel,Expo
 
 #[cfg(any(not(target_os = "android"), test))]
 struct ScoreExportDialog {
+    frame: crate::windows::InnerFrame,
     overlay: Option<(crate::ui::overlay::OverlayHandle, crate::ui::UiAuthority)>,
     options_generation: u64,
     completed: bool,
@@ -722,7 +722,7 @@ impl ScoreExportDialog {
                 _ => {},
             }
         }).detach();
-        Self { overlay: None, options_generation: 0, completed: false, format, options, tracks, ppq, controls, send, error:None }
+        Self { frame: Default::default(), overlay: None, options_generation: 0, completed: false, format, options, tracks, ppq, controls, send, error:None }
     }
 
     fn authority(&self, cx: &Context<Self>) -> crate::ui::UiAuthority {
@@ -730,13 +730,13 @@ impl ScoreExportDialog {
             .with_scope("score-export")
     }
 
-    fn complete(&mut self, window: &mut Window) {
+    fn complete(&mut self, window: &mut Window, cx: &mut gpui::App) {
         // GPUI marks a window removed before it detaches its native owners.
         // Retire this form synchronously so the rest of a response batch cannot
         // export after cancellation or send a second successful export.
         self.completed = true;
         self.options_generation += 1;
-        window.remove_window();
+        self.frame.close(window, cx);
     }
 
     fn accept_selection(&mut self, index: usize, selected: bool, basis: &crate::ui::UiAuthority, cx: &mut Context<Self>) {
@@ -782,9 +782,9 @@ impl ScoreExportDialog {
                 if self.options.track == track { return; }
                 self.options.track = track; self.options_generation += 1;
             },
-            Cancel => { self.complete(window); return; },
+            Cancel => { self.complete(window, cx); return; },
             Export => match resolve_score_options(self.format, self.options.clone(), self.ppq.read(cx).value()) {
-                Ok(options) => { if self.send.try_send(options).is_ok() { self.complete(window); return; } self.error = Some("原工程窗口已关闭，请重新导出".into()); },
+                Ok(options) => { if self.send.try_send(options).is_ok() { self.complete(window, cx); return; } self.error = Some("原工程窗口已关闭，请重新导出".into()); },
                 Err(error) => self.error = Some(error),
             },
         }
@@ -835,9 +835,9 @@ impl ScoreExportDialog {
     /// The two answers sit in the title bar, as in the editor's own dialogs.
     fn title_bar(&self, handle:&crate::ui::overlay::OverlayHandle, authority:&crate::ui::UiAuthority, cx:&Context<Self>) -> gpui::Div {
         use ScoreOptionControl::*;
-        div().flex_none().h(px(48.)).px(px(8.)).flex().items_center().gap(px(8.))
+        div().flex_none().h(px(crate::windows::HEADER)).px(px(6.)).flex().items_center().gap(px(8.))
             .child(div().w(px(132.)).flex().child(self.control(Cancel, "取消".into(), false, handle, authority, cx).tooltip("Esc")))
-            .child(div().flex_1().min_w_0().text_center().truncate().text_sm().font_weight(gpui::FontWeight::BOLD)
+            .child(self.frame.drag_handle(div()).flex_1().min_w_0().h_full().flex().items_center().justify_center().text_sm().font_weight(gpui::FontWeight::BOLD)
                 .child(format!("导出 {}", score_format_name(self.format))))
             .child(div().w(px(132.)).flex().justify_end().child(self.control(Export, "选择保存位置…".into(), false, handle, authority, cx).tooltip("Enter")))
     }
@@ -904,7 +904,7 @@ impl Render for ScoreExportDialog {
                     .child(form).into_any_element()
             });
             let th = crate::ui::adw::theme();
-            div().size_full().flex().flex_col().bg(th.surface).text_color(th.text).font(crate::theme::window_font(cx)).child(bar)
+            div().size_full().flex().flex_col().text_color(th.text).font(crate::theme::window_font(cx)).child(bar)
                 .child(div().flex_1().min_h_0().child(crate::ui::scroll::region("score-export-scroll", "导出设置", content).tab_stop(false)))
                 .into_any_element()
         });

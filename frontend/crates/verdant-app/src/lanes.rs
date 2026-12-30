@@ -736,9 +736,9 @@ fn paint_lane(editor:&Entity<Editor>,bounds:Bounds<Pixels>,param:Param,window: &
             }
         }
     });
-    let scale = match param { Param::Pit => format!("±{range:.0}¢ · 自由绘制不吸附 · 右键选择平滑或控制点"), Param::Dyn => "+6 / −24 dB".into(), Param::Vibrato => "0–200¢".into(), Param::Portamento => "按音符起点生效 · 0 提前 · 64 中央 · 127 延后".into(), _ => format!("0–127 · 默认 {:.0}", param.default_value()) };
-    let scale_width = if matches!(param, Param::Pit | Param::Portamento) { 420.0 } else { 100.0 };
-    text.push((scale, gpui::point(o.x + px((w - scale_width).max(6.0) as f32), o.y + px(3.0)), 10.0, th.text_tertiary));
+    if param == Param::Portamento {
+        text.push(("按音符起点生效 · 0 提前 · 64 中央 · 127 延后".into(), gpui::point(o.x + px((w - 300.0).max(6.0) as f32), o.y + px(3.0)), 10.0, th.text_tertiary));
+    }
 }
 
 fn down(input:&gesture_surface::Input,ed:&mut Editor,param:Param,slot:usize,pointer: PointerId, x: f64, y: f64, height: f64, modifiers: gpui::Modifiers, _window: &mut Window, cx: &mut Context<Editor>) -> bool {

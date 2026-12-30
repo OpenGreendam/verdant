@@ -57,17 +57,11 @@ impl DeviceTarget {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DeviceScope { SelectedTrack, NativeWindow }
-
-impl DeviceScope {
-    pub(crate) fn for_window(window: &Window) -> Self {
-        if window.root::<crate::plugin_editor::NativePluginWindow>().flatten().is_some() { Self::NativeWindow }
-        else { Self::SelectedTrack }
-    }
-
-    pub(crate) fn allows(self, owner: &DeviceTarget, editor: &Editor) -> bool {
-        self == Self::NativeWindow || matches!(owner, DeviceTarget::Track(track) if *track == editor.session.track)
+impl Editor {
+    /// Controls of a device take input while its track is selected or an
+    /// inner window shows it.
+    pub(crate) fn shows_device_owner(&self, owner: &DeviceTarget) -> bool {
+        matches!(owner, DeviceTarget::Track(track) if *track == self.session.track) || self.inner_windows.shows(owner)
     }
 }
 
@@ -87,7 +81,6 @@ pub struct DeviceDrag {
     phase: GesturePhase,
     surface: crate::host_pointer::SurfaceToken,
     basis: DeviceBasis,
-    scope: DeviceScope,
     source: Rc<crate::ui::graph_point::GraphContact>,
     preview: Vec<(String, f64)>,
 }
@@ -266,7 +259,7 @@ fn knob(editor: Entity<Editor>, target: Target, desc: ParamDesc, label: &str, th
     div().id(SharedString::from(format!("knob-{}-{}", target.slot, desc.id)))
         .on_drop(move |source: &modulation::SourceDrag, window, cx| {
             drop_editor.update(cx, |ed, cx| {
-                if DeviceScope::for_window(window).allows(&drop_target.track, ed) {
+                if ed.shows_device_owner(&drop_target.track) {
                     modulation::drop_source(ed, &drop_target, &drop_id, source, window, cx);
                 }
             });
@@ -518,7 +511,7 @@ fn toggle(ed: &Editor, track: &DeviceTarget, slot: usize, params: &[ParamDesc], 
     let command = boolean_parameter_command(ed, target, id_owned, on, cx);
     let auth = UiAuthority::for_editor(ed).with_scope(format!("{track:?}:{slot}:{id}"));
     semantic_click(crate::ui::adw::bare(SharedString::from(format!("toggle-{slot}-{id}")), label.to_string()).authority(auth).role(Role::Switch).selected(on)
-        .child(label.to_string()).child(crate::ui::adw::switch(on)), command)
+        .child(div().text_sm().child(label.to_string())).child(crate::ui::adw::switch(on)), command)
         .into_any_element()
 }
 
@@ -527,29 +520,29 @@ fn boolean_parameter_command(ed: &Editor, target: Option<Target>, id: String, ac
     let basis = target.as_ref().and_then(|target| target.basis(ed));
     let guard_target = target.clone();
     let guard_id = id.clone();
-    let allowed = Rc::new(move |ed: &Editor, window: &Window| {
+    let allowed = Rc::new(move |ed: &Editor| {
         let (Some(target), Some(basis)) = (&guard_target, &basis) else { return false; };
-        device_input_available(ed) && DeviceScope::for_window(window).allows(&target.track, ed)
+        device_input_available(ed) && ed.shows_device_owner(&target.track)
             && param(&basis.params, &guard_id).is_some_and(|desc| desc.value.is_finite() && (desc.value >= 0.5) == accepted)
             && target.basis(ed).as_ref() == Some(basis)
     });
     let before_cancel = allowed.clone();
-    let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, window, cx| {
+    let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, _, cx| {
         let (Some(target), Some(event)) = (&target, event) else { return; };
-        if !allowed(ed, window) || !may_begin_device_input(ed) || event.selected() == accepted { return; }
+        if !allowed(ed) || !may_begin_device_input(ed) || event.selected() == accepted { return; }
         write_if_current(ed, target, vec![(id.clone(), if event.selected() { 1.0 } else { 0.0 })], cx);
     });
     Rc::new(move |event, window, cx| {
         if event.is_none_or(|event| event.selected() == accepted) { return; }
-        let current = editor.upgrade().is_some_and(|editor| before_cancel(editor.read(cx), window));
+        let current = editor.upgrade().is_some_and(|editor| before_cancel(editor.read(cx)));
         if current { activate(event, window, cx); }
     })
 }
 
 fn parameter_command(target: Option<Target>, values: Vec<(String, f64)>, cx: &Context<Editor>) -> SemanticCommand {
-    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
+    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
         let Some(target) = &target else { return };
-        if may_begin_device_input(ed) && DeviceScope::for_window(window).allows(&target.track, ed) {
+        if may_begin_device_input(ed) && ed.shows_device_owner(&target.track) {
             write_if_current(ed, target, values.clone(), cx);
         }
     })
@@ -733,8 +726,8 @@ fn eq_editor(ed: &Editor, editor: &Entity<Editor>, track: &DeviceTarget, slot: u
     }));
     if let Some(next) = eq.bands.iter().position(|band| !band.on) {
         let add_target = target();
-        let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
-            if !may_begin_device_input(ed) || !DeviceScope::for_window(window).allows(&add_target.track, ed)
+        let command = semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
+            if !may_begin_device_input(ed) || !ed.shows_device_owner(&add_target.track)
                 || !ed.device_target_matches(&add_target.track, add_target.slot, add_target.key) { return; }
             select_band(ed, key, next);
             write_if_current(ed, &add_target, vec![(dsp::eq_param_id(next, "on"), 1.)], cx);
@@ -1223,6 +1216,7 @@ enum ChainAction {
     Bypass { slot: usize, expected_key: Option<InsertKey> },
     Menu { slot: usize, expected_key: Option<InsertKey> },
     AddBuiltin(&'static str),
+    Add(usize),
     Browse(usize),
 }
 
@@ -1236,20 +1230,20 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
     let revision = ed.revision();
     let owner = DeviceTarget::Track(track.clone());
     let guard_track = track.clone();
-    let allowed = Rc::new(move |ed: &Editor, window: &Window| {
+    let allowed = Rc::new(move |ed: &Editor| {
         ed.project().project_id == project && ed.document_generation == generation && ed.revision() == revision
-            && ed.project().track(&guard_track).is_some() && DeviceScope::for_window(window).allows(&owner, ed)
+            && ed.project().track(&guard_track).is_some() && ed.shows_device_owner(&owner)
             && device_input_available(ed) && !ed.inserts_loading
             && match action {
                 ChainAction::Bypass { slot, expected_key } | ChainAction::Menu { slot, expected_key } =>
                     ed.live_insert(&guard_track, slot).map(|handle| handle.key()) == expected_key,
-                ChainAction::AddBuiltin(_) | ChainAction::Browse(_) => true,
+                ChainAction::AddBuiltin(_) | ChainAction::Add(_) | ChainAction::Browse(_) => true,
             }
     });
     let before_cancel = allowed.clone();
     let bypass_track = track.clone();
     let activate = semantic_command(editor.clone(), editor.clone(), move |ed, event, window, cx| {
-        if !allowed(ed, window) || !may_begin_device_input(ed) { return; }
+        if !allowed(ed) || !may_begin_device_input(ed) { return; }
         match action {
             ChainAction::Bypass { slot, expected_key } => {
                 if let Some(event) = event {
@@ -1265,7 +1259,7 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
                 let specs = ed.insert_specs(&track);
                 let Some(spec) = specs.get(slot) else { return };
                 let items = vec![
-                    I::action("打开原生插件窗口", AppCommand::OpenInsertEditor { track: track.clone(), slot, expected_key })
+                    I::action("打开插件界面", AppCommand::OpenInsertEditor { track: track.clone(), slot, expected_key })
                         .enabled(ed.live_insert(&track, slot).is_some_and(|h| h.has_editor() || h.spec().format == "builtin")),
                     I::action(if spec.bypass { "启用" } else { "旁通" }, AppCommand::BypassInsert { track: track.clone(), slot, expected_key }),
                     I::separator(),
@@ -1274,13 +1268,24 @@ fn chain_command(ed: &Editor, track: TrackId, action: ChainAction, cx: &Context<
                 ed.show_menu(event.map(|event| event.position()).unwrap_or_else(|| window.mouse_position()), items, window, cx);
             }
             ChainAction::AddBuiltin(id) => ed.add_insert(&track, "builtin", id, cx),
+            ChainAction::Add(slot) => {
+                use crate::menu::MenuItem as I;
+                let mut items = Vec::new();
+                for (title, effects) in EFFECT_GROUPS {
+                    items.push(I::header(title));
+                    items.extend(effects.iter().map(|&(id, _, purpose)| I::action(dsp::short_label(id).unwrap_or(id),
+                        AppCommand::AddInsert { track: track.clone(), format: "builtin".into(), id: id.into() }).with_hint(purpose)));
+                }
+                items.extend([I::separator(), I::action("浏览插件…", AppCommand::PluginAdd { track: track.clone(), slot })]);
+                ed.show_menu(event.map(|event| event.position()).unwrap_or_else(|| window.mouse_position()), items, window, cx);
+            }
             ChainAction::Browse(slot) => ed.open_plugin_browser(track.clone(), slot, cx),
         }
     });
     Rc::new(move |event, window, cx| {
         let current = editor.upgrade().is_some_and(|editor| {
             let ed = editor.read(cx);
-            if !before_cancel(ed, window) { return false; }
+            if !before_cancel(ed) { return false; }
             if let (ChainAction::Bypass { slot, .. }, Some(event)) = (action, event) {
                 let bypass = !event.selected();
                 // An idempotent source proposal must not cancel a held preview.
@@ -1326,20 +1331,56 @@ fn device_card(ed: &Editor, editor: &Entity<Editor>, track: &TrackId, slot: usiz
         .into_any_element()
 }
 
-fn add_card(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor>) -> gpui::AnyElement {
+/// The effects by what they do to the sound: id, icon and what one is for.
+const EFFECT_GROUPS: [(&str, &[(&str, &str, &str)]); 3] = [
+    ("动态", &[
+        (dsp::COMPRESSOR_ID, "fx-compressor", "收窄响度起伏"),
+        (dsp::MULTIBAND_ID, "fx-multiband", "分频段压缩"),
+        (dsp::LIMITER_ID, "fx-limiter", "守住峰值上限"),
+        (dsp::GATE_ID, "fx-gate", "静音底噪"),
+        (dsp::DEESSER_ID, "fx-deesser", "压住刺耳齿音"),
+    ]),
+    ("音色", &[
+        (dsp::EQ_ID, "fx-eq", "按频率增减"),
+        (dsp::SATURATION_ID, "fx-saturation", "增添谐波与厚度"),
+        (dsp::FILTER_ID, "fx-filter", "随节奏扫频"),
+        (dsp::SIMPLON_ID, "fx-dual", "高通与低通并用"),
+        (dsp::MICRO_ID, "fx-micro", "一个旋钮的滤波"),
+    ]),
+    ("空间", &[
+        (dsp::REVERB_ID, "fx-reverb", "放进一个房间"),
+        (dsp::DELAY_ID, "fx-delay", "节奏化的回声"),
+    ]),
+];
+
+/// What an empty chain shows: every effect, one press away.
+fn effect_picker(ed: &Editor, track: &TrackId, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
-    let pill = |id: SharedString, label: &str| crate::ui::adw::button(id, label.to_string()).compact().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}")));
-    let effects = dsp::EFFECT_IDS.iter().map(|&id| {
-        semantic_click(pill(SharedString::from(format!("device-add-{id}")), dsp::short_label(id).unwrap_or(id)),
-            chain_command(ed, track.clone(), ChainAction::AddBuiltin(id), cx))
-    });
-    div().id("device-add").flex_none().w(gpui::rems(220.0/16.)).flex().flex_col().gap(gpui::rems(8.0/16.)).p(gpui::rems(14.0/16.)).rounded(gpui::rems(12.0/16.))
-        .border_1().border_color(th.shade)
-        .child(div().text_sm().font_weight(FontWeight::BOLD).child("添加效果器"))
-        .child(div().flex().flex_wrap().gap(gpui::rems(6.0/16.)).children(effects))
-        .child(semantic_click(pill("device-add-browse".into(), "浏览插件…"),
-            chain_command(ed, track.clone(), ChainAction::Browse(slot), cx)))
+    let authority = UiAuthority::for_editor(ed).with_scope(format!("{track}:0"));
+    let row = |id: SharedString, icon: &'static str, name: &str, purpose: &'static str| {
+        crate::ui::adw::button(id, name.to_string()).icon(icon).row().authority(authority.clone())
+            .child(div().flex_1().min_w_0().truncate().text_right().text_xs().text_color(th.text_secondary).child(purpose))
+    };
+    let mut groups: Vec<_> = EFFECT_GROUPS.iter().map(|(title, effects)| {
+        effects.iter().fold(crate::view::section(title, th), |group, &(id, icon, purpose)| {
+            group.flush_child(semantic_click(row(SharedString::from(format!("device-add-{id}")), icon, dsp::short_label(id).unwrap_or(id), purpose),
+                chain_command(ed, track.clone(), ChainAction::AddBuiltin(id), cx)))
+        })
+    }).collect();
+    let hosted = crate::view::section("插件", th).flush_child(semantic_click(row("device-add-browse".into(), "plus", "浏览插件…", "VST3 · CLAP · AU"),
+        chain_command(ed, track.clone(), ChainAction::Browse(0), cx)));
+    let last = groups.pop();
+    let column = || div().flex_1().min_w(px(280.)).max_w(px(400.)).flex().flex_col().gap(px(18.));
+    div().id("device-add").role(Role::Group).aria_label("添加效果器").w_full().flex().flex_wrap().items_start().gap_y(px(18.))
+        .children(groups.into_iter().map(|group| column().child(group)))
+        .child(column().children(last).child(hosted))
         .into_any_element()
+}
+
+/// The end of a chain: one control that offers the next effect.
+fn add_button(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor>) -> gpui::AnyElement {
+    semantic_click(crate::ui::adw::button("device-add", "添加效果器").icon("plus").drops().authority(UiAuthority::for_editor(ed).with_scope(format!("{track}:{slot}"))),
+        chain_command(ed, track.clone(), ChainAction::Add(slot), cx)).into_any_element()
 }
 
 /// The device view for the selected track.
@@ -1366,14 +1407,15 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     let empty = cards.is_empty();
     div().id("device-view").role(Role::Group).aria_label(format!("{name} 的效果器链"))
         .track_focus(&ed.focus_devices)
-        .size_full().flex().flex_col().bg(th.view).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
+        .size_full().flex().flex_col().bg(th.surface).rounded_bl(crate::window_chrome::corner_radii(ed.window_chrome).bottom_left)
         .child(div().h(gpui::rems(40.0/16.)).flex_none().px(gpui::rems(16.0/16.)).flex().items_center().gap(gpui::rems(8.0/16.))
             .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
             .child(div().text_sm().font_weight(FontWeight::BOLD).child(name))
-            .child(div().text_sm().text_color(th.text_secondary).child(if empty { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") })))
+            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(th.text_secondary).child(if count == 0 { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") }))
+            .when(!empty, |d| d.child(add_button(ed, &track, count, cx))))
         .child(viewport("device-chain", "效果器链", "both").flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
             .children(cards)
-            .child(add_card(ed, &track, count, cx)))
+            .when(empty, |d| d.child(effect_picker(ed, &track, cx))))
         .into_any_element()
 }
 

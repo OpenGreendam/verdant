@@ -1,4 +1,5 @@
 //! Review foreign preset mappings before adding them to the user library.
+use crate::windows::{InnerFrame, InnerOptions};
 use super::*;
 
 pub(super) struct Imported {
@@ -32,25 +33,21 @@ pub(super) fn inspect(path: &Path, device: &str, params: &[ParamDesc]) -> Result
     }
 }
 
-pub(super) fn open(library: WeakEntity<Library>, items: Vec<Imported>, th: Theme, cx: &mut App) {
-    let bounds = Bounds::centered(None, size(px(800.), px(650.)), cx);
-    crate::windows::open(cx, WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)), window_min_size: Some(size(px(460.), px(360.))),
-        app_id: Some("verdant".into()), ..Default::default()
-    }, move |window, cx| {
-        window.set_window_title("预设参数映射 — Verdant");
-        cx.new(|_| Preview { library, items, th })
-    }, |result, _| { if let Err(error) = result { eprintln!("verdant: preset import preview did not open: {error}"); } });
+pub(super) fn open(editor: WeakEntity<Editor>, library: WeakEntity<Library>, items: Vec<Imported>, th: Theme, cx: &mut App) {
+    let key = format!("preset-import/{:?}", library.entity_id());
+    crate::windows::embed(editor, InnerOptions::new(key, "检查预设参数映射", 800., 650.).min(460., 360.), cx, move |frame, _, cx| {
+        cx.new(|_| Preview { frame, library, items, th })
+    });
 }
 
-struct Preview { library: WeakEntity<Library>, items: Vec<Imported>, th: Theme }
+struct Preview { frame: InnerFrame, library: WeakEntity<Library>, items: Vec<Imported>, th: Theme }
 impl Preview {
     fn body(&mut self, overlay: &crate::ui::overlay::OverlayHandle, authority: &crate::ui::UiAuthority, cx: &mut Context<Self>) -> gpui::AnyElement {
         let th = self.th;
         let mut rows = crate::ui::scroll::viewport("preset-import-report", "预设参数映射报告", crate::ui::scroll::ScrollAxis::Vertical).flex_1().min_h_0()
             .flex().flex_col().gap(px(12.));
         for (index, item) in self.items.iter().enumerate() {
-            let mut card = div().id(SharedString::from(format!("import-report-{index}"))).p(px(12.)).rounded(px(10.)).bg(th.card).flex().flex_col().gap(px(8.))
+            let mut card = div().id(SharedString::from(format!("import-report-{index}"))).p(px(12.)).rounded(px(12.)).bg(th.card).flex().flex_col().gap(px(8.))
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(item.name.clone()));
             if let Some(report) = &item.report {
                 card = card.child(div().text_xs().text_color(th.text_secondary)
@@ -89,10 +86,9 @@ impl Preview {
                 .authority(authority.clone().with_scope("accept"))
                 .on_click(move |_, window, cx| accept.choose(1, &accept_auth, window, cx)));
         }
-        div().size_full().p(px(18.)).bg(th.surface).text_color(th.text)
+        div().size_full().px(px(12.)).pt(px(3.)).pb(px(12.)).text_color(th.text)
             .font(crate::theme::window_font(cx))
             .flex().flex_col().gap(px(12.))
-            .child(div().text_lg().font_weight(FontWeight::BOLD).child("检查预设参数映射"))
             .child(div().text_sm().text_color(th.text_secondary)
                 .child("仅转换已验证的字段。未映射参数在载入时使用 Verdant 默认值，声音可能不同。导入后保存在预设库，选择“载入”才会修改当前插件。"))
             .child(rows).child(actions).into_any_element()
@@ -126,7 +122,7 @@ impl Render for Preview {
                         let presets = view.items.iter().filter_map(|item| item.preset.clone()).collect();
                         let _ = view.library.update(cx, |library, cx| library.import_presets(presets, cx));
                     }
-                    window.remove_window();
+                    view.frame.close(window, cx);
                 });
             }),
         )
@@ -137,7 +133,7 @@ impl Render for Preview {
 mod native_preview_tests {
     use super::*;
     use gpui::{TestAppContext, Render};
-    struct Harness { _editor: Entity<Editor>, _library: Entity<Library>, preview: Entity<Preview> }
+    struct Harness { editor: Entity<Editor>, _library: Entity<Library>, preview: Entity<Preview> }
     impl Render for Harness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.preview.clone()
@@ -145,7 +141,7 @@ mod native_preview_tests {
     }
     #[gpui::test]
     fn native_import_preview_uses_overlay_cancel_policy_and_closes_on_escape(cx: &mut TestAppContext) {
-        let window = cx.open_window(size(px(800.), px(650.)), |window, cx| {
+        let window = cx.open_window(gpui::size(px(800.), px(650.)), |window, cx| {
             let editor = cx.new(|cx| Editor::for_native_test(crate::native_test_support::instrument_project(), window, cx));
             let track = editor.read(cx).session.track.clone();
             let generation = editor.read(cx).document_generation;
@@ -158,16 +154,23 @@ mod native_preview_tests {
             let library = cx.new(|cx| Library::create(weak, target, generation, dsp::SYNTH_ID.into(), params, Vec::new(), th, font, window, cx));
             let library_weak = library.downgrade();
             let preview = cx.new(|_| Preview {
+                frame: InnerFrame::default(),
                 library: library_weak,
                 th,
                 items: (0..30).map(|index| Imported { preset: None, report: None, name: format!("Mapping {index}"), parameters: Vec::new() }).collect(),
             });
-            Harness { _editor: editor, _library: library, preview }
+            let shown = preview.clone();
+            crate::windows::embed(editor.downgrade(), InnerOptions::new("preview", "映射", 800., 650.), cx, move |frame, _, cx| {
+                shown.update(cx, |preview, _| preview.frame = frame);
+                shown
+            });
+            Harness { editor, _library: library, preview }
         });
         window.update(cx, |_, window, _| window.activate_window()).unwrap();
         crate::native_test_support::frames(window, cx);
+        window.update(cx, |host, _, cx| assert_eq!(host.editor.read(cx).inner_windows.placed().len(), 1)).unwrap();
         cx.simulate_keystrokes(window.into(), "escape");
         cx.run_until_parked();
-        assert!(cx.update_window(window.into(), |_, _, _| ()).is_err(), "overlay Escape closes the preview window");
+        window.update(cx, |host, _, cx| assert!(host.editor.read(cx).inner_windows.placed().is_empty(), "overlay Escape closes the preview window")).unwrap();
     }
 }

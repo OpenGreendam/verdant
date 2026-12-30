@@ -20,7 +20,6 @@ use crate::ui::UiAuthority;
 struct PointTarget {
     editor: WeakEntity<Editor>,
     target: Target,
-    scope: DeviceScope,
     point: Handle,
     basis: Option<DeviceBasis>,
     plot: Rc<Cell<Plot>>,
@@ -53,7 +52,7 @@ impl PointTarget {
             return false;
         }
         self.surface.is_live()
-            && self.scope.allows(&self.target.track, ed)
+            && ed.shows_device_owner(&self.target.track)
             && self.basis.is_some()
             && self.target.basis(ed) == self.basis
             && device_input_available(ed)
@@ -64,7 +63,6 @@ impl PointTarget {
         drag.key == self.target.key
             && drag.track == self.target.track
             && drag.slot == self.target.slot
-            && drag.scope == self.scope
             && drag.control == self.point.control
             && drag.surface.same(&self.surface)
             && Some(&drag.basis) == self.basis.as_ref()
@@ -85,7 +83,6 @@ impl PointTarget {
             phase: GesturePhase::Armed,
             surface: self.surface.clone(),
             basis,
-            scope: self.scope,
             preview: Vec::new(),
             source,
         });
@@ -127,8 +124,7 @@ struct Point {
 }
 
 impl RenderOnce for Point {
-    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.target.scope = DeviceScope::for_window(window);
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let editor = self.target.editor.upgrade();
         if let Some(editor) = editor.as_ref() {
             self.target.basis = self.target.target.basis(editor.read(cx));
@@ -438,7 +434,6 @@ impl RenderOnce for Frame {
                 let target = PointTarget {
                     editor: self.editor.downgrade(),
                     target: self.target.clone(),
-                    scope: DeviceScope::for_window(window),
                     point: handle.clone(),
                     basis: None,
                     plot: plot.clone(),
@@ -575,8 +570,9 @@ fn paint_surface(
                         b(x - r, y - r, r * 2.0, r * 2.0, plot.o),
                         px(r as f32),
                         h.color,
-                        px(0.0),
-                        h.color,
+                        // A white handle needs an outline on a light graph.
+                        px(if h.color == gpui::rgb(0xffffff) { 2.0 } else { 0.0 }),
+                        th.accent,
                         gpui::BorderStyle::Solid,
                     ));
                 }
@@ -631,7 +627,7 @@ fn paint_surface(
                 let available = {
                     let ed = editor.read(cx);
                     surface.is_live()
-                        && DeviceScope::for_window(window).allows(&target.track, ed)
+                        && ed.shows_device_owner(&target.track)
                         && may_begin_device_input(ed)
                         && target.basis(ed).as_ref() == Some(basis)
                 };
@@ -648,7 +644,7 @@ fn paint_surface(
                 );
                 editor.update(cx, |ed, cx| {
                     if !surface.is_live()
-                        || !DeviceScope::for_window(window).allows(&target.track, ed)
+                        || !ed.shows_device_owner(&target.track)
                         || !may_begin_device_input(ed)
                         || target.basis(ed).as_ref() != Some(basis)
                     {

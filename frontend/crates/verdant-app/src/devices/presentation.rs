@@ -9,8 +9,8 @@ pub(super) fn page(ed: &Editor, target: &Target) -> u8 {
 }
 
 fn page_command(target: Target, index: u8, cx: &Context<Editor>) -> SemanticCommand {
-    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
-        if !DeviceScope::for_window(window).allows(&target.track, ed)
+    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
+        if !ed.shows_device_owner(&target.track)
             || !ed.device_target_matches(&target.track, target.slot, target.key)
         {
             return;
@@ -23,8 +23,8 @@ fn page_command(target: Target, index: u8, cx: &Context<Editor>) -> SemanticComm
 }
 
 pub(super) fn section_command(target: Target, label: String, cx: &Context<Editor>) -> SemanticCommand {
-    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, window, cx| {
-        if !DeviceScope::for_window(window).allows(&target.track, ed)
+    semantic_command(cx.weak_entity(), cx.weak_entity(), move |ed, _, _, cx| {
+        if !ed.shows_device_owner(&target.track)
             || !ed.device_target_matches(&target.track, target.slot, target.key)
         {
             return;

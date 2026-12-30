@@ -446,7 +446,7 @@ fn strip(
                                 if spec_bypass { "启用插件" } else { "旁通插件" },
                                 AppCommand::BypassInsert { track: menu_track.clone(), slot, expected_key },
                             ),
-                            MenuItem::action("打开原生插件窗口", AppCommand::OpenInsertEditor { track: menu_track.clone(), slot, expected_key })
+                            MenuItem::action("打开插件界面", AppCommand::OpenInsertEditor { track: menu_track.clone(), slot, expected_key })
                                 .enabled(native),
                             MenuItem::separator(),
                             MenuItem::action("移除插件", AppCommand::RemoveInsert { track: menu_track.clone(), slot, expected_key }),
@@ -588,7 +588,7 @@ fn parameter_panel(ed: &Editor, cx: &mut Context<Editor>) -> Option<gpui::AnyEle
         );
     if let Some(handle) = ed.live_insert(track, *slot) {
         if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(selectable_command_button(ed, AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) }, "打开原生插件窗口", "native-editor", None, cx));
+            panel = panel.child(selectable_command_button(ed, AppCommand::OpenInsertEditor { track: track.clone(), slot: *slot, expected_key: Some(handle.key()) }, "打开插件界面", "native-editor", None, cx));
         }
         let running = matches!(handle.status(), InsertStatus::Running);
         let busy = ed.inserts_loading || ed.plugin_busy.contains(&handle.key()) || !running;
@@ -676,7 +676,7 @@ fn master_parameter_panel(ed: &Editor, slot: usize, cx: &mut Context<Editor>) ->
         );
     if let Some(handle) = ed.live_master_insert(slot) {
         if (cfg!(not(target_os = "android")) && handle.has_editor()) || (spec.format == "builtin" && verdant_plugins::builtin_dsp::has_native_editor(&spec.id)) {
-            panel = panel.child(route_button("master-native-editor", "打开原生插件窗口", false).authority(mixer_authority(ed)).on_click(cx.listener(
+            panel = panel.child(route_button("master-native-editor", "打开插件界面", false).authority(mixer_authority(ed)).on_click(cx.listener(
                 move |ed, _: &Activation, _, cx| {
                     ed.open_master_insert_editor(slot, cx);
                     cx.stop_propagation();

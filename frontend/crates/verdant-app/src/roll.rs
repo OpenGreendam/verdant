@@ -528,14 +528,15 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
             } else if selected {
                 if th.dark { crate::theme::white() } else { crate::theme::black() }
             } else {
-                mix(color, crate::theme::black(), 0.35)
+                body
             };
             let editing = ed.interaction.lyric().is_some_and(|l| l.note_id == n.id);
             window.paint_quad(quad(
-                b(r.x, r.y + 1.0, r.w.max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
-                px(3.0),
+                // A gap, not an outline, parts a note from the next one.
+                b(r.x, r.y + 1.0, (r.w - 1.0).max(verdant_session::viewport::MIN_NOTE_BODY_PX), r.h - 2.0, o),
+                px(4.0),
                 body,
-                px(if selected || error { 1.5 } else { 1.0 }),
+                px(if selected || error { 1.5 } else { 0.0 }),
                 edge,
                 BorderStyle::Solid,
             ));
@@ -556,14 +557,15 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 let mut label = if n.lyric.is_empty() { "·".to_string() } else { n.lyric.clone() };
                 let mut width = label_width(&label, fs);
                 let reading = verdant_domain::pronunciation_display(&n.pronunciation);
-                if !reading.is_empty() && reading != n.lyric {
+                // The phoneme lane already spells the note out.
+                if !ed.layout.show_phoneme_lane && !reading.is_empty() && reading != n.lyric {
                     let full = format!("{label} {reading}");
                     let full_width = label_width(&full, fs);
                     // A reading that would run into the next note is left out.
                     if full_width <= room { (label, width) = (full, full_width); }
                 }
                 if width <= room + 2.0 {
-                    lyrics.insert(&n.id, (r.x + inset - 3.0, r.x + inset + width + 3.0));
+                    lyrics.insert(&n.id, (r.x, r.x + inset + width + 3.0));
                     texts.push((label, gpui::point(o.x + px((r.x + inset) as f32), o.y + px(ty as f32)), fs, if n.is_muted() { th.text_secondary } else { th.on_note(body) }));
                 }
             }
@@ -581,7 +583,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
         }
 
         // Same automatic / authored contour as the phrase control track.
-        let line_color = if th.dark { with_alpha(crate::theme::white(), 0.85) } else { with_alpha(crate::theme::black(), 0.75) };
+        // It takes the hue of the track, so it reads as part of the notes.
+        let line_color = if th.dark { mix(color, crate::theme::white(), 0.6) } else { mix(color, crate::theme::black(), 0.5) };
         let mut model_contour = Vec::new();
         let mut behind_lyrics = Vec::new();
         let mut append_contour = |n: &Note, prev: Option<&Note>, next: Option<&Note>| {
