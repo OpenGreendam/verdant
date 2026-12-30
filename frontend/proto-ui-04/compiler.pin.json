@@ -2,7 +2,7 @@
   "format": "verdant-proto-ui-04-compiler-pin/1",
   "upstream": {
     "repository": "https://github.com/Proto-UI/Proto-UI",
-    "revision": "428fa417f99d5f6ecef43d72b4939204628a121c"
+    "revision": "be13b698491d889df898451bd6d0b4e74d20c7c1"
   },
   "toolchain": {
     "node": "24.22.3",
