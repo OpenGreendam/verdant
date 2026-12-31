@@ -297,6 +297,35 @@ fn singing_reserve_gain_qualification_is_offset_and_note_length_independent() {
     }
 }
 
+fn gains_only(gains: [f64; 5]) -> Vec<f64> {
+    let mut spectral = vec![0.; 5*3*41];
+    for (state,gain) in gains.into_iter().enumerate() { spectral[state*3*41+40] = gain; }
+    spectral
+}
+
+#[test]
+fn a_sung_vowel_holds_until_its_release_and_a_hum_is_sustained() {
+    // Selected records of en:iy and en:ng; speech lets the vowel fade for 41 frames.
+    let allocate = |total,means:&[f64],key,phone,gains| allocate_singing_state_durations(
+        total,means,&[1.;5],Some(key),Some(phone),&gains_only(gains),"singing",0.005).unwrap();
+    let (vowel,evidence) = allocate(100,&[4.,23.,10.,5.,26.],"en:iy",192,[5.40,6.28,6.12,4.43,0.84]);
+    let body = evidence["sustain_state_index_0based"].as_u64().unwrap() as usize;
+    assert_eq!(vowel.iter().sum::<usize>(),100);
+    assert_eq!(vowel[3]+vowel[4],12,"{vowel:?}");
+    assert!(vowel[body] >= 50,"{vowel:?}");
+
+    let (loud_end,_) = allocate(400,&[4.,23.,10.,5.,26.],"zh:ai",8,[5.40,6.28,6.12,5.9,5.5]);
+    assert_eq!(loud_end[3..],[5,26],"a late state that is still loud keeps its frames");
+
+    let nasal = ([13.,5.,4.,4.,5.],[3.25,2.22,2.38,1.48,1.79]);
+    let (hum,evidence) = allocate(100,&nasal.0,"en:ng",219,nasal.1);
+    assert_eq!(evidence["sustain_state_index_0based"],0);
+    assert!(hum[0] >= 82,"{hum:?}");
+    let (consonant,evidence) = allocate(12,&nasal.0,"en:ng",219,nasal.1);
+    assert_eq!(evidence["applied"],false);
+    assert_eq!(consonant,allocate_state_durations(12,&nasal.0,&[1.;5]).unwrap());
+}
+
 #[test]
 fn singing_reserve_gain_guard_retains_the_nasal_body_regression() {
     let means = [5.647368,14.87368,14.08421,12.46316,4.789474];

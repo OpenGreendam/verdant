@@ -62,7 +62,7 @@ pub fn describe(config:&Config)->Result<Value>{
         verdant_synthesis::voice::native_voice::score_clock::supports(package));
     let mut result=json!({
         "physical_score_clock":if physical_clock {json!("score-clock-v1")} else {Value::Null},
-        "engine":"Verdant Rust synthesis worker","protocol":PROTOCOL,"native_version":env!("CARGO_PKG_VERSION"),"worker_version":env!("CARGO_PKG_VERSION"),
+        "engine":"Verdant Rust synthesis worker","protocol":PROTOCOL,"native_version":format!("{}+acoustic.{}",env!("CARGO_PKG_VERSION"),verdant_synthesis::ACOUSTIC_REVISION),"worker_version":env!("CARGO_PKG_VERSION"),
         "routes":routes,"max_active_jobs":crate::max_active_jobs(),"max_phrase_seconds":30.,"max_request_bytes":MAX_REQUEST_BYTES,
         "timing_roundoff_tolerance_seconds":1e-12,"audio_device_required_for_render":false,"wine_required":false,
         "dependency_mode":"native_rust","production_python_required":false,

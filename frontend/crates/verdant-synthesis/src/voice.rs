@@ -9,7 +9,7 @@ pub mod native_voice;
 mod renderer;
 pub use renderer::{CANDIDATE_ID, STRATEGY, validate_package, controller_conditions, render};
 pub(crate) use renderer::manifest;
-pub use conditions::{conditions_from_plan, conditions_for_package, native_reference_from_plan,
+pub use conditions::{conditions_from_plan, conditions_for_package, controller_conditions_for_package, native_reference_from_plan,
     neighbor_encoding_from_contracts, RESOLVED_NEIGHBOR_ENCODING};
 const CORE: usize = 64;
 const CONTROLS: [(&str, usize); 3] = [("harmonic_logits",129),("noise_log_gains",65),("log_amplitude",1)];

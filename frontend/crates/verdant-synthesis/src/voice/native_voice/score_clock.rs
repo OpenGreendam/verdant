@@ -453,7 +453,7 @@ pub fn render_score(package:&VoicePackage,score:&Value,provided_control:Option<&
         && reference.metadata["time_map_authored_seconds"]==plan.metadata["time_map_authored_seconds"],
         "reference changed the original acoustic time map");
     let target=super::super::conditions_for_package(&plan,package)?;
-    let reference_conditions=super::super::conditions_for_package(&reference,package)?;
+    let reference_conditions=super::super::controller_conditions_for_package(&reference,package)?;
     let reference_f0=super::super::native_reference_from_plan(&reference)?;
     let semantic=super::features(&target,&plan)?;
     let (controller,_)=super::super::controller_conditions(&target,&reference_f0,Some(&reference_conditions))?;

@@ -375,7 +375,7 @@ fn render_voice(
             reference_plan.duration_frames == plan.duration_frames && maps(&reference_plan)? == mapping,
             "native reference changed the original authored/output time map"
         );
-        let reference_conditions = verdant_synthesis::voice::conditions_for_package(&reference_plan, &package)?;
+        let reference_conditions = verdant_synthesis::voice::controller_conditions_for_package(&reference_plan, &package)?;
         let reference_f0 = verdant_synthesis::voice::native_reference_from_plan(&reference_plan)?;
         if trace {
             let (_, adapter_report) = voice::controller_conditions(&conditions, &reference_f0, Some(&reference_conditions))?;

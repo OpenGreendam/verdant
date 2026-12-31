@@ -55,6 +55,64 @@ pub fn conditions_for_package(plan: &NativePlan, package: &crate::model::VoicePa
     conditions_from_plan(plan)
 }
 
+/// The same conditions for the controller, on the clock that it was trained with.
+///
+/// The controller learned from speech, where a phone ends soon after its body. It reads how long
+/// a phone and its states last and how much of them has passed, and lets a long note die away in
+/// its second half. A state that a note has stretched past its model duration therefore counts
+/// with that duration, while the frame clock, the states and the target conditions stay as they are.
+pub fn controller_conditions_for_package(plan: &NativePlan, package: &crate::model::VoicePackage) -> Result<Arrays> {
+    let mut arrays = conditions_for_package(plan, package)?;
+    let prosody = &mut arrays.get_mut("prosody").context("controller conditions lack prosody")?.values;
+    for report in plan.metadata["segments"].as_array().context("Verdant ONNX plan missing segment provenance")? {
+        let clock = SourceClock::new(report)?;
+        let means = report["state_duration_mean_interpretation"].as_array().context("Verdant ONNX model durations missing")?;
+        ensure!(means.len() == 5, "Verdant ONNX requires five model state durations");
+        let means = means.iter().map(|mean| mean.as_f64().context("Verdant ONNX model duration must be a number"))
+            .collect::<Result<Vec<_>>>()?;
+        for local in 0..clock.frames {
+            let row = (clock.first + local) * 8 + 2;
+            prosody[row..row + 4].copy_from_slice(&clock.spoken(&means, clock.offset + local));
+        }
+    }
+    for value in prosody { *value = *value as f32 as f64; }
+    super::validate_conditions(&arrays)?;
+    Ok(arrays)
+}
+
+/// Where the frames of a planned segment lie in the five states of its source phone.
+struct SourceClock { first: usize, frames: usize, offset: usize, total: usize, counts: Vec<usize>, starts: [usize; 5] }
+
+impl SourceClock {
+    fn new(report: &Value) -> Result<Self> {
+        let first=integer(&report["first_frame"],"segment start")?;let frames=integer(&report["frame_count"],"segment length")?;
+        // A continuation is one acoustic phone, not a fresh phone or state
+        // clock. Per-note ownership remains in frame_segment_index.
+        let total=report.get("acoustic_source_frame_count").map(|v|integer(v,"source frame count")).transpose()?.unwrap_or(frames);
+        let offset=report.get("acoustic_source_frame_offset").map(|v|integer(v,"source frame offset")).transpose()?.unwrap_or(0);
+        let counts=report.pointer("/state_duration_allocation/source_counts").unwrap_or(&report["state_frames"]).as_array().context("Verdant ONNX state allocation missing")?;
+        ensure!(counts.len()==5,"Verdant ONNX requires original five-state allocation");
+        let counts=counts.iter().map(|v|integer(v,"state length")).collect::<Result<Vec<_>>>()?;
+        ensure!(counts.iter().sum::<usize>()==total&&offset+frames<=total,"Verdant ONNX source-phone state budget differs");
+        let mut starts=[0usize;5];for s in 1..5{starts[s]=starts[s-1]+counts[s-1];}
+        Ok(Self{first,frames,offset,total,counts,starts})
+    }
+
+    /// What prosody columns 2..=5 say of a frame where no state lasts longer than its model mean.
+    /// A stretched state comes in and goes out at the pace of speech and rests in its middle.
+    fn spoken(&self, means: &[f64], offset: usize) -> [f64; 4] {
+        let lasts = |state: usize| (self.counts[state] as f64).min(means[state].max(1.));
+        let total = (0..5).map(lasts).sum::<f64>();
+        let state = (0..5).rfind(|&state| self.counts[state] > 0 && self.starts[state] <= offset).unwrap_or(0);
+        let length = lasts(state);
+        let since = (offset - self.starts[state]) as f64 + 0.5;
+        let left = self.counts[state] as f64 - since;
+        let passed = since.min(length / 2.).max(length - left);
+        [((0..state).map(lasts).sum::<f64>() + passed) / total, passed / length,
+            (total * 0.005 / 0.3).ln(), (length * 0.005 / 0.06).ln()]
+    }
+}
+
 /// Retain the same native planning run's raw MLPG pitch for an explicitly
 /// admitted reference-controller strategy. This is opt-in: historical
 /// conditions and their archive keys remain unchanged. The consuming model
@@ -129,15 +187,7 @@ pub fn conditions_from_plan(plan:&NativePlan)->Result<Arrays>{
         let language=report.pointer("/request/phoneme/source_language").and_then(Value::as_str)
             .or_else(||report.pointer("/native_identity/native_language").and_then(Value::as_str));
         let language=match language{Some("zh")=>1.,Some("en")=>2.,Some("ja")=>3.,_=>0.};
-        // A continuation is one acoustic phone, not a fresh phone or state
-        // clock. Per-note ownership remains in frame_segment_index.
-        let source_frames=report.get("acoustic_source_frame_count").map(|v|integer(v,"source frame count")).transpose()?.unwrap_or(count);
-        let source_offset=report.get("acoustic_source_frame_offset").map(|v|integer(v,"source frame offset")).transpose()?.unwrap_or(0);
-        let counts=report.pointer("/state_duration_allocation/source_counts").unwrap_or(&report["state_frames"]).as_array().context("Verdant ONNX state allocation missing")?;
-        ensure!(counts.len()==5,"Verdant ONNX requires original five-state allocation");
-        let counts=counts.iter().map(|v|integer(v,"state length")).collect::<Result<Vec<_>>>()?;
-        ensure!(counts.iter().sum::<usize>()==source_frames&&source_offset+count<=source_frames,"Verdant ONNX source-phone state budget differs");
-        let mut starts=[0usize;5];for s in 1..5{starts[s]=starts[s-1]+counts[s-1];}
+        let SourceClock{total:source_frames,offset:source_offset,counts,starts,..}=SourceClock::new(report)?;
         for local in 0..count{
             let frame=first+local;ensure!(active[frame]==1.&&!assigned[frame]&&segment_ids[frame]==index as f64,"Verdant ONNX segment ownership/clock mismatch");assigned[frame]=true;
             let state=states[frame];ensure!(state.fract()==0.&&(0. ..=4.).contains(&state),"Verdant ONNX state outside five-state ABI");let state=state as usize;
@@ -181,6 +231,31 @@ mod tests {
                 controls:crate::AcousticControlTrack { f0_hz:vec![220.,110.,0.,0.],
                     voiced:vec![true,true,false,false], phonetic_classes:vec![], phone_identity:vec![],
                     segment_identity:vec![], continuity_identity:vec![], period_seconds:0.005, origin_seconds:0.005 } }] }
+    }
+
+    #[test]
+    fn a_long_note_rests_in_its_body_on_the_clock_of_the_controller() -> Result<()> {
+        let clock = |counts: [usize; 5]| {
+            let frames = counts.iter().sum::<usize>();
+            SourceClock::new(&json!({"first_frame":0,"frame_count":frames,"state_frames":counts}))
+        };
+        let means = [2., 3., 20., 5., 3.];
+        let long = clock([2, 3, 187, 5, 3])?;
+        let at = |offset| long.spoken(&means, offset);
+        let body = [15. / 33., 0.5, (33. * 0.005 / 0.3_f64).ln(), (20. * 0.005 / 0.06_f64).ln()];
+        assert_eq!([at(15), at(100), at(180)], [body; 3]);
+        // It comes in and goes out frame by frame, as a phone that was not stretched.
+        let spoken = clock([2, 3, 20, 5, 3])?;
+        for offset in 0..15 {
+            assert_eq!(at(offset), spoken.spoken(&means, offset), "{offset}");
+            for (long, spoken) in at(199 - offset).iter().zip(spoken.spoken(&means, 32 - offset)) {
+                assert!((long - spoken).abs() < 1e-12, "{offset}");
+            }
+        }
+        // A short note keeps its own clock.
+        let short = clock([1, 2, 7, 1, 1])?.spoken(&means, 4);
+        assert_eq!(short[..2], [4.5 / 12., 1.5 / 7.]);
+        Ok(())
     }
 
     #[test]

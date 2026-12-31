@@ -78,6 +78,28 @@ fn reserve_sustain_frames(counts: &mut [usize], chosen: usize, minimum: usize,
     Ok(transfer)
 }
 
+/// The share of a phone that may fade after its body, in 5 ms frames. Speech lets a vowel die away
+/// for as long as 200 ms before a pause; a sung note holds until its end.
+const RELEASE_FRAMES: usize = 12;
+/// A state fades when its static log gain lies this far below that of the body, about 9 dB.
+const RELEASE_LOG_GAIN: f64 = 1.0;
+
+/// Gives the body what the fading states after it take beyond [`RELEASE_FRAMES`]. A late state that
+/// is still loud, such as the end of a diphthong, keeps its frames.
+fn limit_release(counts: &mut [usize], chosen: usize, gains: &[f64]) -> usize {
+    let fades = |state: usize| gains[state] < gains[chosen] - RELEASE_LOG_GAIN;
+    let mut given = 0;
+    while (chosen+1..counts.len()).filter(|&state| fades(state)).map(|state| counts[state]).sum::<usize>() > RELEASE_FRAMES {
+        // The quietest state goes first, down to one frame each.
+        let Some(state) = (chosen+1..counts.len()).filter(|&state| fades(state) && counts[state] > 1)
+            .min_by(|&a,&b| gains[a].total_cmp(&gains[b])) else { break };
+        counts[state] -= 1;
+        counts[chosen] += 1;
+        given += 1;
+    }
+    given
+}
+
 pub(super) fn allocation_metadata() -> Value {
     json!({"algorithm":"constrained_gaussian_maximum_likelihood_integer_state_duration_allocation",
         "objective":"minimize sum((d_i - mean_i)**2 / (2*variance_i)) subject to integer d_i >= 1 and sum(d_i) == requested total frames",
@@ -106,6 +128,9 @@ pub(super) fn is_nucleus(phone_id: i64) -> bool {
     (3..=42).contains(&phone_id) || (174..=200).contains(&phone_id)
 }
 
+/// A nasal can carry a note of its own, as the Japanese moraic nasal does.
+fn is_nasal(key: &str) -> bool { matches!(key,"zh:m"|"zh:n"|"en:m"|"en:n"|"en:ng"|"en:nx") }
+
 pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: &[f64],
     native_key: Option<&str>, phone_id: Option<i64>, spectral_means: &[f64],
     mode: &str, frame_seconds: f64) -> Result<(Vec<usize>, Value)>
@@ -124,7 +149,7 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
         evidence["reason"] = json!("Unchanged Gaussian maximum-likelihood allocation");
         return Ok((model_counts,evidence));
     }
-    let Some(key) = native_key.filter(|_| phone_id.is_some_and(is_nucleus)) else {
+    let Some(key) = native_key.filter(|key| phone_id.is_some_and(is_nucleus) || is_nasal(key)) else {
         evidence["reason"] = json!("Only identified native vowel/rime nuclei are eligible; consonant and unknown-phone timing remains model allocation");
         return Ok((model_counts,evidence));
     };
@@ -147,9 +172,18 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
         *energy = pairwise_sum(&squares) / 24.0;
         ensure!(energy.is_finite(), "temporal-delta LSF energy must remain finite");
     }
-    let chosen = *eligible.iter().min_by(|&&a,&&b| {
+    let static_gain_means: Vec<f64> = (0..5).map(|state|spectral_means[state*3*41+40]).collect();
+    let nasal = is_nasal(key);
+    if nasal && total <= reference_frames {
+        evidence["reason"] = json!("A nasal within its model duration is a consonant and keeps the model allocation");
+        return Ok((model_counts,evidence));
+    }
+    // The states of a nasal differ little in spectrum but much in level: a hum holds its loudest.
+    let chosen = if nasal {
+        (0..5).max_by(|&a,&b| static_gain_means[a].total_cmp(&static_gain_means[b]).then(b.cmp(&a))).expect("five states")
+    } else { *eligible.iter().min_by(|&&a,&&b| {
         ranking[a].total_cmp(&ranking[b]).then_with(|| a.abs_diff(2).cmp(&b.abs_diff(2))).then(a.cmp(&b))
-    }).context("no admissible sustain state")?;
+    }).context("no admissible sustain state")? };
     let surplus = total.saturating_sub(reference_frames);
     let mut counts = if surplus > 0 { reference.clone() } else { model_counts.clone() };
     counts[chosen] += surplus;
@@ -159,7 +193,6 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     // this phone's reference-duration-weighted mean. The reference, not the
     // requested note length, fixes eligibility across the short/long boundary.
     // This is a relative source-scalar proxy, not a measured PCM energy floor.
-    let static_gain_means: Vec<f64> = (0..5).map(|state|spectral_means[state*3*41+40]).collect();
     let mut reference_gain_sum = BigRational::from_integer(BigInt::from(0));
     for (&count,&gain) in reference.iter().zip(&static_gain_means) {
         reference_gain_sum += BigRational::from_float(gain).context("nonfinite static log gain")?
@@ -181,12 +214,13 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
     let transferred = if reserve_gain_eligible {
         reserve_sustain_frames(&mut counts,chosen,minimum_sustain,means,variances)?
     } else { 0 };
+    let released = limit_release(&mut counts,chosen,&static_gain_means);
     ensure!(counts.iter().sum::<usize>() == total && counts.iter().all(|&n| n >= 1),
         "articulation changed the requested frame budget");
     let protected: Vec<usize> = (0..5).filter(|&state| state != chosen).collect();
     for &state in &protected { ensure!(counts[state] <= before_reserve[state], "articulation stretched a protected transition state"); }
     let object = evidence.as_object_mut().context("invalid articulation evidence")?;
-    for (name,value) in json!({"applied":surplus > 0 || transferred > 0,
+    for (name,value) in json!({"applied":surplus > 0 || transferred > 0 || released > 0,
         "reason":if transferred > 0 {"Reserve a singing body in the selected interior state while retaining every model state and the source-phone clock"}
             else if !reserve_gain_eligible && before_reserve[chosen] < minimum_sustain {"Selected steady state has below-reference static log gain; preserve the legacy allocation without the additional reserve"}
             else if surplus > 0 {"Preserve model-sized transitions; allocate long-note surplus to an interior sustain state"}
@@ -197,7 +231,8 @@ pub fn allocate_singing_state_durations(total: usize, means: &[f64], variances: 
         "mean_squared_temporal_delta_lsf_radians":ranking,
         "ranking_measurement_scope":"selected HMM delta means before MLPG/LSF correction; not measured generated-trajectory velocity or a certified vowel-boundary alignment",
         "protected_state_indices_0based":protected,"extra_sustain_frames":surplus,
-        "protected_counts_unchanged":transferred == 0,
+        "protected_counts_unchanged":transferred == 0 && released == 0,
+        "release_limit":{"frames":RELEASE_FRAMES,"log_gain_below_body":RELEASE_LOG_GAIN,"transferred_frames":released},
         "singing_body_reserve":{"policy":"interior-sustain-majority-v2",
             "minimum_sustain_frames":minimum_sustain,"counts_before_reserve":before_reserve,
             "transferred_frames":transferred,"other_states_only_shortened":true,
