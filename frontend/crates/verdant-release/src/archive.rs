@@ -67,7 +67,7 @@ fn native(prefix: &[u8]) -> bool {
 #[derive(Debug)]
 enum Proof {
     Source { selection_sha256: String, source_commit: String, files: usize },
-    Package { name: String, windows: bool },
+    Package { name: String, extension: &'static str },
     Other,
 }
 struct Observed { entry: Entry, json: Option<Vec<u8>>, native: Option<Vec<u8>>, nested: Option<Proof> }
@@ -252,11 +252,15 @@ impl Audit<'_> {
             ensure!(source_manifests.len() == 1, "ambiguous selected-source proof: {location}");
             return self.source(inventory, &source_manifests[0]);
         }
+        if let Some(name) = location.strip_suffix(android::EXTENSION) {
+            ensure!(depth == 0, "nested Android package: {location}");
+            return self.android(inventory, name);
+        }
         for observed in inventory.files.values() {
             ensure!(!policy::forbidden_name(&observed.entry.path, true) && observed.native.is_none(),
                 "unapproved release artifact: {location}:{}", observed.entry.path);
-            if let Some(Proof::Package { name, windows }) = &observed.nested {
-                let expected = format!("{name}{}", if *windows { ".zip" } else { ".tar.gz" });
+            if let Some(Proof::Package { name, extension }) = &observed.nested {
+                let expected = format!("{name}{extension}");
                 let (prefix, filename) = observed.entry.path.rsplit_once('/').unwrap_or(("", &observed.entry.path));
                 ensure!(filename == expected, "native archive filename differs from its package identity");
                 let checksum = format!("{}{name}.sha256", if prefix.is_empty() { String::new() } else { format!("{prefix}/") });
@@ -378,7 +382,35 @@ impl Audit<'_> {
                 "unapproved native/model artifact in package: {}", observed.entry.path);
         }
         self.budget.0.borrow_mut().packages += 1;
-        Ok(Proof::Package { name: manifest.name, windows: target.windows() })
+        Ok(Proof::Package { name: manifest.name, extension: if target.windows() { ".zip" } else { ".tar.gz" } })
+    }
+
+    /// An APK has no RELEASE-ASSETS.json. Its members are few and fixed, so each one is named here.
+    fn android(&self, inventory: Inventory, name: &str) -> Result<Proof> {
+        let version = name.strip_prefix("verdant-").and_then(|name| name.strip_suffix("-android-aarch64")).unwrap_or_default();
+        ensure!(semver::Version::parse(version).is_ok(), "Android package filename differs from its identity: {name}");
+        ensure!(!self.require_voice, "formal/bundled release requires an explicitly authorized complete voice: {name}");
+        for path in android::MEMBERS {
+            let observed = inventory.files.get(*path).with_context(|| format!("Android package omits {path}"))?;
+            let library = path.starts_with("lib/");
+            ensure!(library == observed.native.is_some(), "Android member has an unexpected kind: {path}");
+            if library {
+                Target::LinuxArm64.admit_reader(&mut Cursor::new(observed.native.as_deref().unwrap_or_default()), true)?;
+            }
+        }
+        for path in inventory.files.keys() {
+            ensure!(android::MEMBERS.contains(&path.as_str()) || android::signature(path), "unapproved release artifact: {name}:{path}");
+        }
+        let documents = Target::LinuxArm64.runtime().files.into_iter().filter(|file| !file.library)
+            .map(|file| (format!("assets/doc/onnxruntime/{}", file.name), file.sha256));
+        for (path, sha256) in documents.chain([(android::RUNTIME.to_owned(), android::RUNTIME_SHA256)]) {
+            ensure!(inventory.files.get(&path).is_some_and(|observed| observed.entry.sha256 == sha256),
+                "runtime library/license bytes are not pinned: {path}");
+        }
+        ensure!(matches!(inventory.files[android::SOURCE].nested, Some(Proof::Source { .. })),
+            "nested source offer lacks complete selected-source verification");
+        self.budget.0.borrow_mut().packages += 1;
+        Ok(Proof::Package { name: name.into(), extension: android::EXTENSION })
     }
 
     fn skills(&self, manifest: &Manifest, target: Target, inventory: &Inventory) -> Result<()> {
@@ -447,6 +479,25 @@ impl Audit<'_> {
             ensure!(target.entry.sha256 == sha256 && target.nested.is_some(), "release checksum mismatch or non-archive target");
         }
         Ok(())
+    }
+}
+
+/// What `frontend/scripts/build-android-apk.sh` puts into an APK for release.
+mod android {
+    pub(super) const EXTENSION: &str = ".apk";
+    pub(super) const SOURCE: &str = "assets/doc/verdant-source.tar.gz";
+    pub(super) const RUNTIME: &str = "lib/arm64-v8a/libonnxruntime.so";
+    /// The library in com.microsoft.onnxruntime:onnxruntime-android:1.23.2 on Maven Central, whose
+    /// AAR has the SHA-256 82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827.
+    pub(super) const RUNTIME_SHA256: &str = "e40f09d07dc53726b8bfbf48a7907673b8f86718a057655a62790a39874a7302";
+    pub(super) const MEMBERS: &[&str] = &[
+        "AndroidManifest.xml", "resources.arsc", "classes.dex", "lib/arm64-v8a/libverdant_app.so", RUNTIME, SOURCE,
+        "assets/doc/LICENSE", "assets/doc/NOTICE.md", "assets/doc/onnxruntime/LICENSE", "assets/doc/onnxruntime/ThirdPartyNotices.txt",
+    ];
+
+    pub(super) fn signature(path: &str) -> bool {
+        path.strip_prefix("META-INF/").is_some_and(|name| !name.contains('/')
+            && (name == "MANIFEST.MF" || name.ends_with(".SF") || name.ends_with(".RSA")))
     }
 }
 

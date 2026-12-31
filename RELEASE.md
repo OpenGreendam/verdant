@@ -93,6 +93,19 @@ gh workflow run frontend.yml --ref COMMITTED_RELEASE_BRANCH -f bundle_voice=true
 
 离线准备可运行 `sh tools/prepare-release-voice.sh /path/to/new-output /path/to/rc8-linux-archive.tar.gz`，使用同一套完整性检查；输出中的 `voice/` 可作为 `--voice-bundle`。`release-guard` 对正式发行和候选发行都提供已固定的外部策略，正式发行另外强制 `--require-voice`。
 
+### Android
+
+APK 单独构建，再与桌面包一起发行。先从同一提交的 Linux 包解出 `share/doc/verdant`，把其中的对应源码、许可和 ONNX Runtime 声明装进 APK；运行库取 Maven Central 的 `onnxruntime-android` 1.23.2。SDK 变量见[构建脚本](frontend/scripts/build-android-apk.sh)。
+
+```sh
+ANDROID_RELEASE_DOC=/path/to/verdant-0.1.0-linux-x86_64/share/doc/verdant \
+ONNXRUNTIME_ANDROID_SO=/path/to/arm64-v8a/libonnxruntime.so \
+DEBUG_KEYSTORE=/path/to/keystore \
+  frontend/scripts/build-android-apk.sh
+```
+
+产物改名为 `verdant-0.1.0-android-aarch64.apk`，附同名 `.sha256`。`check` 逐个核对 APK 成员：运行库和声明必须与固定摘要一致，源码归档必须来自所选提交，多出的文件一律拒绝。APK 不含声库，因此 `--require-voice` 会拒绝它。升级安装要求签名不变，密钥须在仓库外保管。
+
 ## 验收
 
 发布前在每个目标环境检查启动、版本、原生库、安装和回滚，并运行实际工程合成。Windows x64、Linux、Apple Silicon 的收据分别记载。CLI 与 DSH 以同工程、同有效输入核对产物。[平台验收](frontend/docs/PLATFORM-ACCEPTANCE.md) · [CLI／DSH](spec/CLI-DSH.md)
