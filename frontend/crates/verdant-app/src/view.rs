@@ -1738,10 +1738,10 @@ mod prompt_focus_tests {
         }).unwrap();
         let path = window.update(cx, |host, _, cx| host.editor.read(cx).project_path.clone().unwrap()).unwrap();
         let before = file_identity(&path);
-        cx.simulate_keystrokes(window.into(), "ctrl-s");
+        cx.simulate_keystrokes(window.into(), "secondary-s");
         crate::native_test_support::frames(window, cx);
         assert_ne!(before, file_identity(&path),
-            "Ctrl+S after the real prompt round trip atomically replaces the project");
+            "The save shortcut after the real prompt round trip atomically replaces the project");
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["tracks"][0]["name"], "音😺乐");

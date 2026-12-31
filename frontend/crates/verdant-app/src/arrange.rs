@@ -344,7 +344,7 @@ fn native_region_lanes(editor: Entity<Editor>, input: gesture_surface::Input) ->
             e.update(cx, |ed, cx| match event.phase {
                 PointerPhase::Begin | PointerPhase::Context => region_down(&policy,ed,event.x,event.y,
                     if event.phase == PointerPhase::Context { MouseButton::Right } else { MouseButton::Left },
-                    event.clicks,event.modifiers.control,event.modifiers.shift,event.modifiers.alt,event.pointer,event.position,window,cx),
+                    event.clicks,event.modifiers.control||event.modifiers.platform,event.modifiers.shift,event.modifiers.alt,event.pointer,event.position,window,cx),
                 PointerPhase::Sample => {
                     if let Some(intent) = policy.motion(ed,event.x,event.y,event.modifiers) {
                         region_moved(ed,event.pointer,event.x,event.y,!intent.snap,cx);
