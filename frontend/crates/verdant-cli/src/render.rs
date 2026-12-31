@@ -28,6 +28,9 @@ struct WorkerOptions {
 
 impl WorkerOptions {
     fn config(&self, workspace: &Path) -> Result<WorkerConfig, CliError> {
+        if let Some(path) = self.voice_package.as_deref().filter(|path| !path.is_dir()) {
+            return Err(CliError::new("VOICE_NOT_ADMITTED", format!("voice_package does not exist: {}", path.display())));
+        }
         let program = self.worker.clone().or_else(|| env::var_os("VERDANT_WORKER_BINARY").map(PathBuf::from))
             .or_else(|| {
                 let binary = if cfg!(windows) { "verdant-worker.exe" } else { "verdant-worker" };
@@ -37,9 +40,6 @@ impl WorkerOptions {
             }).ok_or_else(|| CliError::new("UNSUPPORTED_CAPABILITY", "verdant-worker is missing; pass --worker"))?;
         let program = program.canonicalize().map_err(|e| CliError::new("UNSUPPORTED_CAPABILITY", format!("{}: {e}", program.display())))?;
         if !program.is_file() { return Err(invalid("worker executable must be a regular file")); }
-        if let Some(path) = self.voice_package.as_deref().filter(|path| !path.is_dir()) {
-            return Err(CliError::new("VOICE_NOT_ADMITTED", format!("voice_package does not exist: {}", path.display())));
-        }
         let registry = self.voice_registry.clone().or_else(|| env::var_os("VERDANT_VOICE_REGISTRY").map(PathBuf::from))
             .unwrap_or_else(|| platform::state_dir().join("voices.json"));
         let mut extra = Vec::new();
