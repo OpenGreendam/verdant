@@ -37,6 +37,14 @@ impl WorkerOptions {
             }).ok_or_else(|| CliError::new("UNSUPPORTED_CAPABILITY", "verdant-worker is missing; pass --worker"))?;
         let program = program.canonicalize().map_err(|e| CliError::new("UNSUPPORTED_CAPABILITY", format!("{}: {e}", program.display())))?;
         if !program.is_file() { return Err(invalid("worker executable must be a regular file")); }
+        for (name, path, found) in [
+            ("voice_package", &self.voice_package, Path::is_dir as fn(&Path) -> bool),
+            ("voice_registry", &self.voice_registry, Path::is_file),
+        ] {
+            if let Some(path) = path.as_deref().filter(|path| !found(path)) {
+                return Err(CliError::new("VOICE_NOT_ADMITTED", format!("{name} does not exist: {}", path.display())));
+            }
+        }
         let registry = self.voice_registry.clone().or_else(|| env::var_os("VERDANT_VOICE_REGISTRY").map(PathBuf::from))
             .unwrap_or_else(|| platform::state_dir().join("voices.json"));
         let mut extra = Vec::new();
@@ -281,6 +289,7 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
         let mut result = json!({"schema":"verdant-render/1","job_id":context.id,"project_id":project.project_id,
             "revision":project.revision,"project_sha256":project_digest,"input_sha256":pin,"frames":rendered.frames,
             "score_zero_frame":rendered.score_zero_frame,
+            "bus_peak":rendered.bus_peak,"overload_db":rendered.overload_db(),
             "fingerprint":context.fingerprint,"request_digest":context.request_digest,
             "sample_rate":settings.options.sample_rate,"processing_sample_rate":settings.options.sample_rate,"audio":settings.options,"range_ticks":range_ticks,"seed":seed,
             "worker_sha256":worker_sha,"voices":worker.voices,"media":media_pins,"effects":effects,"phrases":phrase_pins,

@@ -100,6 +100,23 @@ fn forged_original_registry_cannot_select_other_routes_or_advertise_wrong_bytes(
 }
 
 #[test]
+fn explicit_package_must_be_installed() -> Result<()> {
+    let f = Fixture::new()?;
+    let present = f.root.join("unregistered");
+    fs::create_dir_all(&present)?;
+    for (directory, reason) in [(f.root.join("absent"), "is missing"), (present, "is not installed")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_verdant-worker"))
+            .arg("--workspace").arg(f.root.join("render")).arg("--project-root").arg(&f.root)
+            .arg("--voice-registry").arg(f.root.join("voices.json")).arg("--voice-package").arg(&directory)
+            .env("VERDANT_DATA_DIR", &f.root).stdin(Stdio::null()).output()?;
+        let error = String::from_utf8_lossy(&output.stderr);
+        ensure!(!output.status.success() && error.contains(reason), "{}: {error}", directory.display());
+        ensure!(!String::from_utf8_lossy(&output.stdout).contains("\"ready\""), "worker started with another voice");
+    }
+    Ok(())
+}
+
+#[test]
 fn first_launch_lists_empty_registry_and_requires_a_voice_package()->Result<()>{
     let f=Fixture::new()?;let mut worker=Worker::start(&f)?;
     worker.send(json!({"request_id":"caps","op":"capabilities"}))?;let caps=worker.next()?;

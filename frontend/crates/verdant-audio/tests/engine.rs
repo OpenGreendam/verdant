@@ -141,6 +141,19 @@ fn tracks_mix_with_fader_balance_mute_solo_and_meters() {
 }
 
 #[test]
+fn master_meter_reads_the_overload_that_the_limiter_hides() {
+    let (mut ctl, mut rt) = channel(48_000, 4096);
+    let clip = |track| Clip { start: 0, samples: vec![0.7; 1000].into(), gain: 1.0, track };
+    ctl.set_timeline(Timeline::new(48_000, vec![clip(0), clip(1)]));
+    ctl.play();
+    let mut out = vec![0.0; 64 * 2];
+    rt.process(&mut out, 2);
+    assert!(out.iter().all(|sample| *sample <= 1.0));
+    let (_, master) = ctl.take_meters(2);
+    assert!((master.0 - 1.4).abs() < 1e-5, "{}", master.0);
+}
+
+#[test]
 fn timeline_replacement_preserves_insert_gain_pan_mute_and_solo() {
     for (settings, other_solo, expected_left, expected_right) in [
         (ChannelSettings { gain: 1.0, pan: 0.0, mute: true, solo: false }, false, 0.0, 0.0),

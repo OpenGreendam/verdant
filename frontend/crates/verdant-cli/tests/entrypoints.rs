@@ -285,3 +285,12 @@ fn gui_preserves_arguments_cwd_unicode_and_never_inherits_agent_output_pipes() {
         probe.finished();
     }
 }
+
+#[test]
+fn a_missing_voice_is_an_error_and_not_replaced() {
+    let temp = tempfile::tempdir().unwrap();
+    let output = Command::new(cli()).args(["voice", "verify", "--json", "--voice-package"]).arg(temp.path().join("absent"))
+        .env("VERDANT_STATE_DIR", temp.path().join("state")).output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.code() == Some(3) && text.contains("VOICE_NOT_ADMITTED"), "{text}");
+}

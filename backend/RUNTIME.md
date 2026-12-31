@@ -63,7 +63,7 @@ Windows 缺少 `LOCALAPPDATA` 时用用户目录的 `AppData/Local`。无法解�
 
 `admit_voice` 包含 `reference`、`display_name` 和 `assets`。版本化来源使用 `voice_package`，另需 `source_evidence` 的原始 `token`、`model` 及用户显式 `rights_attested`；内容匹配不替代用户声明。版本化包的原始来源路径不成为准入后收据的运行依赖。
 
-完整验证与原子保存后才返回 `voice_admitted`。同路径、同角色和同字节的重复准入可复用；搬移同一引用仍须保持角色、摘要及来源收据一致。资产变更使用新引用，失败保留原注册表。仅传 `--voice-package` 不生成来源收据。渲染前后校验所选资产的身份，缺失或变化均失败。
+完整验证与原子保存后才返回 `voice_admitted`。同路径、同角色和同字节的重复准入可复用；搬移同一引用仍须保持角色、摘要及来源收据一致。资产变更使用新引用，失败保留原注册表。`--voice-package` 只接受随包声库或注册表中已准入的目录，并以它为默认歌手；目录缺失或未安装时 worker 拒绝启动，不改用其他声库。渲染前后校验所选资产的身份，缺失或变化均失败。
 
 `--set-default-voice REF` 明确选择已准入来源；`--upgrade-default-voice REF` 只更新空默认或安装器管理的默认。显式选择结束自动升级，包括选择不变时；旧注册表无管理标记时视为用户选择。二者都不修改工程轨道。安装与精确回滚见[声库手册](../docs/verdant-voice.md)。
 

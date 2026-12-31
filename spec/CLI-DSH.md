@@ -40,6 +40,10 @@ Verdant CLI 在无显示、声卡和 MIDI 设备的环境中编辑、检查和�
 完整 `render`/`export.audio` 包含预滚，结果的 `score_zero_frame` 表示谱面零点在 WAV 中的帧偏移。
 显式选区输出从选区起点开始；其有符号 `score_zero_frame` 可为负，依旧不改变谱面时钟。
 
+`voice_package` 与 `voice_registry` 指向的路径不存在时返回 `VOICE_NOT_ADMITTED`（退出 3），不改用自带声库。
+
+`bus_peak` 是总线在安全限幅前的最高采样值；超过 1 时 `overload_db` 给出超出满刻度的分贝数，写出的音频已被限幅。未过载时 `overload_db` 为 `null`。
+
 ## 输入和输出
 
 路径既可为命令参数，也可随 JSON 提供。`--params FILE` 读取参数对象。`--json` 输出一个结构化结果；`--events` 输出逐行 JSON，末行是终态。音频保存到指定文件。
