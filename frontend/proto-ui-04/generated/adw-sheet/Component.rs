@@ -190,6 +190,15 @@ mod __pui_generated {
                 window,
                 cx,
             );
+            let __pui_present = p::view_presence::view_presence(
+                cx.weak_entity(),
+                self.props.open,
+                p::view_presence::Until::Rest(__pui_motion.moving()),
+                p::view_presence::Interrupt::Reverse,
+                None,
+                window,
+                cx,
+            );
             let mut node = g::div();
             let __pui_cse_0 = self.props.kind.as_str();
             p::style_rules(
@@ -237,7 +246,7 @@ mod __pui_generated {
             if let Some(a) = &self.style_projection {
                 a(&self.projection(), node.style());
             }
-            if self.props.open || __pui_motion.moving() {
+            if __pui_present {
                 node = node.children(self.content.as_ref().map(|content| content(window, cx)));
             }
             __pui_motion.place(node)

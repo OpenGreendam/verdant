@@ -11,12 +11,16 @@
 //!   part it drew is known, in the old order and inside its old bounds. Otherwise the next frame
 //!   draws all parts, and until then the old order stands.
 //! - Each window has its own places. Windows follow in the order in which they first drew a part.
-use crate::accessible_parts::Drawn;
+use crate::{
+    SegmentFailure, ValueCompletion, ValueReply, accessible_parts::Drawn,
+    action_values::value_reply, control_label::ControlLabelRef,
+};
 use gpui::{accesskit as ak, *};
 use std::{
+    any::TypeId,
     cell::{Cell, OnceCell, RefCell},
     collections::{HashMap, HashSet},
-    mem,
+    fmt, mem,
     panic::Location,
     rc::Rc,
 };
@@ -45,6 +49,8 @@ pub struct Tree {
     traces: Rc<RefCell<HashMap<WindowId, Trace>>>,
     held: Rc<Cell<usize>>,
     drawn: Drawn,
+    /// One label association per label role and target role.
+    labels: Rc<RefCell<HashMap<(TypeId, &'static str), ControlLabelRef>>>,
 }
 
 /// Subscribers hear of a change when no part below the root holds it.
@@ -64,6 +70,15 @@ pub fn hold<P: 'static>(parts: &Entity<Parts<P>>, app: &App) -> Hold {
 }
 
 impl Tree {
+    /// The association of the label role `P` with the role `target`.
+    pub(crate) fn label_pair<P: 'static>(&self, target: &'static str) -> ControlLabelRef {
+        let mut labels = self.labels.borrow_mut();
+        labels
+            .entry((TypeId::of::<P>(), target))
+            .or_default()
+            .clone()
+    }
+
     pub(crate) fn drawn(&self) -> Drawn {
         self.drawn.clone()
     }
@@ -150,6 +165,8 @@ fn places(steps: &[Step], joined: impl Fn(EntityId) -> bool) -> Vec<(EntityId, B
 struct Member {
     bounds: Bounds<Pixels>,
     mounts: Rc<Cell<usize>>,
+    /// The place of the part among the focus handles, when somebody watches the focus.
+    area: Option<FocusHandle>,
 }
 
 struct Shown {
@@ -181,6 +198,47 @@ pub fn index_of_id<P>(parts: &[Snapshot<P>], id: &str) -> f64 {
         .map_or(-1., |index| index as f64)
 }
 
+/// The index `delta` away from `from` among `len` parts. None: one of the two is not whole.
+pub fn step(len: usize, from: f64, delta: f64, wrap: bool) -> Option<f64> {
+    if from.fract() != 0. || delta.fract() != 0. {
+        return None;
+    }
+    let (len, next) = (len as f64, from + delta);
+    Some(match () {
+        _ if len == 0. => -1.,
+        _ if from < 0. || from >= len => {
+            if delta >= 0. {
+                0.
+            } else {
+                len - 1.
+            }
+        }
+        _ if wrap => next.rem_euclid(len),
+        _ => next.clamp(0., len - 1.),
+    })
+}
+
+/// The first part from `from` on, around the end, whose label begins with `query`; -1: none does.
+/// None: `from` is not whole.
+pub fn match_prefix<P>(
+    parts: &[Snapshot<P>],
+    label: impl Fn(&Snapshot<P>) -> &str,
+    query: &str,
+    from: f64,
+) -> Option<f64> {
+    if from.fract() != 0. {
+        return None;
+    }
+    let query = crate::fold_text(query);
+    if parts.is_empty() || query.is_empty() {
+        return Some(-1.);
+    }
+    let start = from.rem_euclid(parts.len() as f64) as usize;
+    let mut around = (start..parts.len()).chain(0..start);
+    let found = around.find(|index| crate::fold_text(label(&parts[*index])).starts_with(&query));
+    Some(found.map_or(-1., |index| index as f64))
+}
+
 pub struct Parts<P> {
     tree: Tree,
     states: HashMap<EntityId, Snapshot<P>>,
@@ -190,6 +248,7 @@ pub struct Parts<P> {
     announced: Vec<EntityId>,
     list: OnceCell<Rc<[Snapshot<P>]>>,
     settling: bool,
+    watches_focus: bool,
 }
 
 impl<P: Clone + 'static> EventEmitter<PartsChanged> for Parts<P> {}
@@ -205,6 +264,7 @@ impl<P: Clone + PartialEq + 'static> Parts<P> {
             announced: Vec::new(),
             list: OnceCell::new(),
             settling: false,
+            watches_focus: false,
         }
     }
 
@@ -218,14 +278,54 @@ impl<P: Clone + PartialEq + 'static> Parts<P> {
         self.list.get_or_init(|| list().collect()).clone()
     }
 
-    /// The one part below this root that has a drawn place in `window`, with its bounds.
-    pub fn only_surface(&self, window: WindowId) -> Option<(EntityId, Bounds<Pixels>)> {
+    /// The first and the last part below this root with a drawn place in `window`, with their
+    /// bounds. Both are the same where there is one.
+    pub fn end_surfaces(&self, window: WindowId) -> Option<[(EntityId, Bounds<Pixels>); 2]> {
         let shown = self.windows.iter().find(|shown| shown.window == window)?;
-        if shown.members.len() != 1 {
-            return None;
-        }
-        let (&owner, member) = shown.members.iter().next()?;
-        Some((owner, member.bounds))
+        let place = |part: &(&EntityId, &Member)| self.places.get(part.0).copied();
+        let end = |part: (&EntityId, &Member)| (*part.0, part.1.bounds);
+        let first = shown.members.iter().min_by_key(place)?;
+        let last = shown.members.iter().max_by_key(place)?;
+        Some([end(first), end(last)])
+    }
+
+    fn first(&self, window: WindowId) -> Option<(EntityId, &Member)> {
+        let shown = self.windows.iter().find(|shown| shown.window == window)?;
+        let place =
+            |part: &(&EntityId, &Member)| self.places.get(part.0).map_or(usize::MAX, |at| *at);
+        let (first, member) = shown.members.iter().min_by_key(place)?;
+        Some((*first, member))
+    }
+
+    /// Where the first part is in `window`: in the frame that is being drawn, as soon as it has its
+    /// place there, and otherwise where the last frame drew it.
+    pub fn first_surface(&self, window: WindowId) -> Option<Bounds<Pixels>> {
+        self.first_drawn(window).map(|(_, bounds)| bounds)
+    }
+
+    /// As `first_surface`, with the part itself.
+    pub(crate) fn first_drawn(&self, window: WindowId) -> Option<(EntityId, Bounds<Pixels>)> {
+        let (first, member) = self.first(window)?;
+        let traces = self.tree.traces.borrow();
+        let steps = traces.get(&window).map_or(&[][..], |trace| &trace.steps);
+        let drawn = steps.iter().rev().find_map(|step| match step {
+            Step::Drawn(part, bounds) if *part == first => Some(*bounds),
+            _ => None,
+        });
+        Some((first, drawn.unwrap_or(member.bounds)))
+    }
+
+    /// The parts tell from the next frame on whether the focus is in them. Returns whether they
+    /// did not before.
+    pub(crate) fn watch_focus(&mut self) -> bool {
+        !mem::replace(&mut self.watches_focus, true)
+    }
+
+    /// Whether the focus is in the first part.
+    pub(crate) fn first_has_focus(&self, window: &Window, app: &App) -> bool {
+        let first = self.first(window.window_handle().window_id());
+        let area = first.and_then(|(_, member)| member.area.as_ref());
+        area.is_some_and(|area| area.contains_focused(window, app))
     }
 
     pub fn index_of(&self, owner: EntityId) -> f64 {
@@ -239,6 +339,11 @@ impl<P: Clone + PartialEq + 'static> Parts<P> {
         } else {
             String::new()
         }
+    }
+
+    /// Whether the part has a drawn place under this root.
+    pub fn holds(&self, owner: EntityId) -> bool {
+        self.states.contains_key(&owner)
     }
 
     /// Whether the last frame of `window` gave every part its place there.
@@ -266,7 +371,7 @@ impl<P: Clone + PartialEq + 'static> Parts<P> {
         bounds: Bounds<Pixels>,
         state: P,
         cx: &mut Context<Self>,
-    ) -> Rc<Cell<usize>> {
+    ) -> (Rc<Cell<usize>>, Option<FocusHandle>) {
         self.tree.record(window, Step::Drawn(owner, bounds));
         self.states.entry(owner).or_insert_with(|| Snapshot {
             id: format!("pui-part-{owner}").into(),
@@ -292,8 +397,12 @@ impl<P: Clone + PartialEq + 'static> Parts<P> {
         let member = shown.members.entry(owner).or_insert_with(|| Member {
             bounds,
             mounts: Rc::default(),
+            area: None,
         });
-        member.mounts.clone()
+        if self.watches_focus && member.area.is_none() {
+            member.area = Some(cx.focus_handle());
+        }
+        (member.mounts.clone(), member.area.clone())
     }
 
     /// Removes the parts that left. Only a drawn frame can change the order of the others.
@@ -448,6 +557,138 @@ pub fn values<P, T>(parts: &[P], value: impl Fn(&P) -> T) -> Vec<T> {
     parts.iter().map(value).collect()
 }
 
+type Receive<C> = Rc<dyn Fn(C, &mut App)>;
+
+/// Where one part takes the commands of other parts. It never keeps the part alive.
+pub struct Target<C> {
+    part: EntityId,
+    receive: Receive<C>,
+}
+
+impl<C: 'static> Target<C> {
+    pub fn new<V: 'static>(cx: &Context<V>, receive: fn(&mut V, C, &mut Context<V>)) -> Self {
+        let view = cx.weak_entity();
+        Self {
+            part: cx.entity_id(),
+            receive: Rc::new(move |command, app| {
+                let _ = view.update(app, |view, cx| receive(view, command, cx));
+            }),
+        }
+    }
+}
+
+impl<C> Clone for Target<C> {
+    fn clone(&self) -> Self {
+        Self {
+            part: self.part,
+            receive: self.receive.clone(),
+        }
+    }
+}
+
+impl<C> PartialEq for Target<C> {
+    fn eq(&self, other: &Self) -> bool {
+        self.part == other.part
+    }
+}
+
+impl<C> fmt::Debug for Target<C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("Target").field(&self.part).finish()
+    }
+}
+
+/// Delivers a command after the effects that the same commit placed before it. GPUI keeps both
+/// in one queue. No view is being updated then, so the target can also be the view that asks.
+/// A view that retired since then asks for nothing more; what it asks while it retires stands.
+pub fn call<V: 'static, C: 'static>(
+    view: &V,
+    cx: &mut Context<V>,
+    target: &Target<C>,
+    command: C,
+    live: fn(&V) -> bool,
+) {
+    let from = live(view).then(|| cx.weak_entity());
+    let receive = target.receive.clone();
+    cx.defer(move |app| {
+        let stands =
+            from.is_none_or(|from| from.read_with(app, |view, _| live(view)).unwrap_or(false));
+        if stands {
+            receive(command, app);
+        }
+    });
+}
+
+/// What a request to another part came to.
+pub enum Answer<T> {
+    Ok(T),
+    /// The part was not there to be asked.
+    Invalid,
+    /// The part left before it could answer.
+    Cancelled,
+}
+
+/// Delivers a request like a command and hands its answer to `answered`, after the effects of the
+/// part that was asked. A view that retired gets no answer. It reports a failure of the other part.
+pub fn request<V: EventEmitter<SegmentFailure>, C: 'static, T: Clone + 'static>(
+    view: &V,
+    cx: &mut Context<V>,
+    target: &Target<C>,
+    command: impl FnOnce(ValueReply<T>) -> C + 'static,
+    live: fn(&V) -> bool,
+    answered: fn(&mut V, Answer<T>, &mut Context<V>),
+) {
+    if !live(view) {
+        return;
+    }
+    let from = cx.weak_entity();
+    let receive = target.receive.clone();
+    let deliver = move |completion, absent, app: &mut App| {
+        let _ = from.update(app, |view, cx| match completion {
+            _ if !live(view) => {}
+            ValueCompletion::Committed(value) => answered(view, Answer::Ok(value), cx),
+            ValueCompletion::Disposed => answered(view, absent, cx),
+            ValueCompletion::Failed(failure) => cx.emit(failure),
+        });
+    };
+    let from = cx.weak_entity();
+    cx.defer(move |app| {
+        if !from.read_with(app, |view, _| live(view)).unwrap_or(false) {
+            return;
+        }
+        let (reply, receipt) = value_reply();
+        receive(command(reply), app);
+        match receipt.outcome() {
+            Some(completion) => app.defer(move |app| deliver(completion, Answer::Invalid, app)),
+            None => {
+                let answer = async move |app: &mut AsyncApp| {
+                    let completion = receipt.await;
+                    app.update(|app| deliver(completion, Answer::Cancelled, app));
+                };
+                app.spawn(answer).detach();
+            }
+        }
+    });
+}
+
+/// Focuses a part in the window that shows it.
+pub fn focus<P: Clone + PartialEq + 'static>(
+    parts: &Entity<Parts<P>>,
+    part: EntityId,
+    handle: &FocusHandle,
+    app: &mut App,
+) {
+    let mut windows = parts.read(app).windows.iter();
+    let shown = windows.find(|shown| shown.members.contains_key(&part));
+    let Some(shown) = shown.map(|shown| shown.window) else {
+        return;
+    };
+    let mut windows = app.windows().into_iter();
+    if let Some(window) = windows.find(|window| window.window_id() == shown) {
+        let _ = window.update(app, |_, window, app| window.focus(handle, app));
+    }
+}
+
 /// Keeps a part joined while GPUI keeps its rendered element.
 struct Lease<P: Clone + PartialEq + 'static> {
     mounts: Rc<Cell<usize>>,
@@ -565,7 +806,11 @@ impl<P: Clone + PartialEq + 'static> Watch for Option<Part<P>> {
         let join = |parts: &mut Parts<P>, cx: &mut Context<Parts<P>>| {
             parts.join(owner, shown, bounds, state, cx)
         };
-        let mounts = part.parts.update(app, join);
+        let (mounts, area) = part.parts.update(app, join);
+        // What is focusable in the part, or the part itself, takes this place too.
+        if let Some(area) = area {
+            window.set_focus_handle(&area, app);
+        }
         window.with_element_state(id.expect("part id"), |lease: Option<Lease<P>>, _| {
             let lease = lease.filter(|lease| Rc::ptr_eq(&lease.mounts, &mounts));
             let lease = lease.unwrap_or_else(|| {

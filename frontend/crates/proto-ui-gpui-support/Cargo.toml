@@ -8,5 +8,9 @@ publish = false
 
 [dependencies]
 gpui = { workspace = true }
+icu_normalizer = "2"
+icu_properties = "2"
 image = { version = "0.25", default-features = false }
 svgtypes = "0.16.1"
+# The clock of the standard library panics in a web page.
+web-time = "1.1"

@@ -155,7 +155,7 @@ mod __pui_generated {
         Action14,
         Action7,
         Action15,
-        Action84(bool, bool),
+        Action83(bool, bool),
     }
 
     impl AdwCaption {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwCaptionCommand::Action14 => self.__pui_action_14(cx),
                 AdwCaptionCommand::Action7 => self.__pui_action_7(cx),
                 AdwCaptionCommand::Action15 => self.__pui_action_15(cx),
-                AdwCaptionCommand::Action84(arg_0, arg_1) => self.__pui_action_84(cx, arg_0, arg_1),
+                AdwCaptionCommand::Action83(arg_0, arg_1) => self.__pui_action_83(cx, arg_0, arg_1),
             }
         }
 
@@ -527,9 +527,7 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_3.write(false);
-            let local_1: AdwCaptionData0 = AdwCaptionData0 {
-                selected: false && !self.props.selected,
-            };
+            let local_1: AdwCaptionData0 = AdwCaptionData0 { selected: false };
             let mut changed = false;
             if let Some(next) = pending_3.finish() {
                 changed |= self.field_3 != next;
@@ -552,7 +550,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_84(
+        fn __pui_action_83(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +590,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwCaptionCommand::Action84(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwCaptionCommand::Action83(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -606,7 +604,11 @@ mod __pui_generated {
             !p5 && f2
         }
 
-        fn __pui_fn_80(p5: bool, f3: bool, p6: bool, f2: bool) -> g::ArcCow<'static, [Str]> {
+        fn __pui_fn_56(p2: &str, p4: bool) -> bool {
+            p2 == "flat" || p2 == "segment" && !p4
+        }
+
+        fn __pui_fn_79(p5: bool, f3: bool, p6: bool, f2: bool) -> g::ArcCow<'static, [Str]> {
             if Self::__pui_fn_4(p5, f3, p6) {
                 return {
                     static T: &[Str] = &[
@@ -738,6 +740,7 @@ mod __pui_generated {
                 node.style(),
             );
             let __pui_cse_2 = self.props.variant.as_str();
+            let __pui_cse_4 = Self::__pui_fn_56(__pui_cse_2, self.props.selected);
             p::style_rules(
                 &[
                     (
@@ -775,12 +778,11 @@ mod __pui_generated {
                         &["bg-raised", "shadow-raised"],
                     ),
                     (
-                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                        __pui_cse_4 && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-flat-hover"],
                     ),
                     (
-                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
+                        __pui_cse_4
                             && Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,
@@ -896,7 +898,7 @@ mod __pui_generated {
             node = node.child({
                 let mut node = g::div();
                 if let Some(r) = &self.scope.resolve_token {
-                    let tokens = Self::__pui_fn_80(
+                    let tokens = Self::__pui_fn_79(
                         self.props.disabled,
                         self.field_3,
                         self.props.popupOpen,
