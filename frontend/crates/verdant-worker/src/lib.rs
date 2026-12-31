@@ -112,8 +112,8 @@ impl Config {
                 runtime::absolute(path)
             })
             .transpose()?;
+        let requested = self.voice_package.take();
         if let Some(bundle) = bundled_voice::discover(self)? {
-            let configured_voice = self.voice_package.is_some();
             let registry = self
                 .voice_registry
                 .as_ref()
@@ -125,11 +125,35 @@ impl Config {
             });
             let bundle = Arc::new(bundle);
             self.bundle = Some(bundle.clone());
-            if !configured_voice && available_default {
+            if requested.is_none() && available_default {
                 *self = bundle.select(self);
             }
         }
+        if let Some(directory) = requested {
+            *self = self.requested_package(&directory)?;
+        }
         Ok(())
+    }
+
+    /// An explicit package is the singer the caller asked for. It has to be an
+    /// admitted one: rendering with another voice instead would be silent.
+    fn requested_package(&self, directory: &Path) -> Result<Self> {
+        ensure!(directory.is_dir(), "voice package directory is missing: {}", directory.display());
+        let directory = directory.canonicalize()?;
+        if let Some(bundle) = self.bundle.as_ref().filter(|bundle| bundle.is_at(&directory)) {
+            return Ok(bundle.select(self));
+        }
+        if let Some(path) = &self.voice_registry {
+            let registry = verdant_backend::voices::VoiceRegistry::load_or_empty(path)?;
+            for reference in registry.references() {
+                let Ok(selection) = registry.selection(&reference) else { continue };
+                let installed = selection.assets.voice_package.and_then(|path| path.canonicalize().ok());
+                if installed.as_ref() == Some(&directory) {
+                    return self.selected(&json!({"route": "verdant-voice", "voice_ref": reference}));
+                }
+            }
+        }
+        anyhow::bail!("voice package is not installed: {}; install it with `verdant voice install` first", directory.display())
     }
 
     pub fn restore_child(&mut self) -> Result<()> {

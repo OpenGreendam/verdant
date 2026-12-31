@@ -184,7 +184,7 @@ impl WorkerClient {
         let stderr_tail = Arc::new(Mutex::new(VecDeque::new()));
 
         let tail = stderr_tail.clone();
-        std::thread::Builder::new().name("ogd-stderr".into()).spawn(move || {
+        let drained = std::thread::Builder::new().name("ogd-stderr".into()).spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 let mut t = tail.lock().unwrap();
                 if t.len() >= 200 {
@@ -195,6 +195,7 @@ impl WorkerClient {
         })?;
 
         let reaper = child.clone();
+        let reported = stderr_tail.clone();
         std::thread::Builder::new().name("ogd-stdout".into()).spawn(move || {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
@@ -236,6 +237,17 @@ impl WorkerClient {
             let status = loop {
                 let status = reaper.lock().unwrap().try_wait();
                 match status {
+                    Ok(Some(status)) if status.code().is_some_and(|code| code != 0) => {
+                        // A worker that gives up says why on stderr. The wait is
+                        // bounded because a descendant may still hold the pipe.
+                        for _ in 0..25 {
+                            if drained.is_finished() { break; }
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        let tail = reported.lock().unwrap();
+                        let reason = tail.iter().rev().find_map(|line| line.strip_prefix("verdant-worker: "));
+                        break reason.map_or_else(|| status.to_string(), |reason| format!("{status}: {reason}"));
+                    }
                     Ok(Some(status)) => break status.to_string(),
                     Err(error) => break error.to_string(),
                     Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),

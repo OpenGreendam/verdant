@@ -28,6 +28,9 @@ struct WorkerOptions {
 
 impl WorkerOptions {
     fn config(&self, workspace: &Path) -> Result<WorkerConfig, CliError> {
+        if let Some(path) = self.voice_package.as_deref().filter(|path| !path.is_dir()) {
+            return Err(CliError::new("VOICE_NOT_ADMITTED", format!("voice_package does not exist: {}", path.display())));
+        }
         let program = self.worker.clone().or_else(|| env::var_os("VERDANT_WORKER_BINARY").map(PathBuf::from))
             .or_else(|| {
                 let binary = if cfg!(windows) { "verdant-worker.exe" } else { "verdant-worker" };
@@ -281,6 +284,7 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
         let mut result = json!({"schema":"verdant-render/1","job_id":context.id,"project_id":project.project_id,
             "revision":project.revision,"project_sha256":project_digest,"input_sha256":pin,"frames":rendered.frames,
             "score_zero_frame":rendered.score_zero_frame,
+            "bus_peak":rendered.bus_peak,"overload_db":rendered.overload_db(),
             "fingerprint":context.fingerprint,"request_digest":context.request_digest,
             "sample_rate":settings.options.sample_rate,"processing_sample_rate":settings.options.sample_rate,"audio":settings.options,"range_ticks":range_ticks,"seed":seed,
             "worker_sha256":worker_sha,"voices":worker.voices,"media":media_pins,"effects":effects,"phrases":phrase_pins,

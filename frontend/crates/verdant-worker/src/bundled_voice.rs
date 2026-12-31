@@ -309,6 +309,10 @@ pub fn load_package(config: &Config) -> Result<verdant_synthesis::model::VoicePa
 impl Bundle {
     pub fn reference(&self) -> &str { &self.provenance.reference }
 
+    pub fn is_at(&self, directory: &Path) -> bool {
+        self.directory.canonicalize().is_ok_and(|own| own == directory)
+    }
+
     fn selection(&self) -> Value {
         json!({"reference":self.provenance.reference,"source_sha256":self.provenance.source_sha256,
             "cache_identity":self.provenance.cache_identity,"historical_identity_confirmed":self.provenance.historical_identity_confirmed,
@@ -381,9 +385,6 @@ pub fn extend_capabilities(config: &Config, result: &mut Value) -> Result<()> {
         "cache_identity":bundle.provenance.cache_identity,"source_sha256":bundle.provenance.source_sha256,
         "historical_identity_confirmed":bundle.provenance.historical_identity_confirmed,
         "voice_package":bundle.provenance.voice_package,"files":files,"bundled_voice_admission":bundle.provenance}));
-    if config.bundled_voice.is_some() && catalog["default_voice"].is_null() {
-        catalog["default_voice"] = bundle.reference().into();
-    }
     Ok(())
 }
 

@@ -123,6 +123,11 @@ pub fn describe(config:&Config)->Result<Value>{
     });
     if let Some(catalog) = catalog { result["voices"] = catalog; }
     crate::bundled_voice::extend_capabilities(config,&mut result)?;
+    // The configured singer is either the bundled default or the package that
+    // the caller named, so it leads the catalog.
+    if let Some(reference)=config.selection.as_ref().and_then(|selection|selection["reference"].as_str()) {
+        if result["voices"]["voices"].get(reference).is_some() { result["voices"]["default_voice"]=reference.into(); }
+    }
     if let Some(provenance)=&config.bundled_voice{
         result["voice_package"]["source_evidence_scope"]="hash-pinned artifact-specific redistribution policy; package integrity and live graph ABI admission; no local original-source attestation".into();
         result["voice_package"]["bundled_voice_admission"]=serde_json::to_value(provenance)?;

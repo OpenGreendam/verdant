@@ -42,6 +42,15 @@ pub struct RenderedAudio {
     /// Full exports retain negative-time consonants before this frame. A
     /// range beginning after score zero reports a negative coordinate.
     pub score_zero_frame: i64,
+    /// Highest sample of the summed bus ahead of the safety limiter, over all
+    /// outputs. Above 1 the limiter shaped the written audio.
+    pub bus_peak: f32,
+}
+impl RenderedAudio {
+    /// Decibels over full scale, when the mix was too loud for its bus.
+    pub fn overload_db(&self) -> Option<f32> {
+        (self.bus_peak > 1.0).then(|| 20.0 * self.bus_peak.log10())
+    }
 }
 
 /// This private processor is constructed and driven exclusively on the export
@@ -92,14 +101,14 @@ pub fn render_outputs(
         tempo.sample_at(start,settings.options.sample_rate).max(0).checked_neg().ok_or("导出工程起点坐标溢出")?
     }else{i64::try_from(prepared.preroll.length).map_err(|_|"导出预滚长度超出范围")?};
     let targets=match settings.options.scope{AudioScope::Mix=>vec![None],AudioScope::ActiveTrack=>vec![Some(settings.active_track.clone())],AudioScope::Stems=>project.tracks.iter().map(|t|Some(t.id.clone())).collect()};
-    let mut outputs=Vec::new();let mut frames=0;
+    let mut outputs=Vec::new();let mut frames=0;let mut bus_peak=0f32;
     for target in targets{
         check_cancelled(cancelled)?;
         let destination=if settings.options.scope==AudioScope::Stems{
             let index=project.tracks.iter().position(|t|Some(&t.id)==target.as_ref()).ok_or("分轨目标不存在")?;
             let stem=path.file_stem().unwrap_or_default().to_string_lossy();let track=&project.tracks[index];let name=track.name.chars().map(|c|if c.is_alphanumeric()||c=='-'||c=='_'{c}else{'_'}).take(80).collect::<String>();path.with_file_name(format!("{stem}-{:02}-{name}.wav",index+1))
         }else{path.to_path_buf()};
-        let(wav,count)=render_one(&destination,project,prepared.timeline.clone(),prepared.preroll.clone(),plugins,settings,target.as_ref(),cancelled)?;frames=frames.max(count);outputs.push(wav);
+        let(wav,count,peak)=render_one(&destination,project,prepared.timeline.clone(),prepared.preroll.clone(),plugins,settings,target.as_ref(),cancelled)?;frames=frames.max(count);bus_peak=bus_peak.max(peak);outputs.push(wav);
     }
     for output in &mut outputs {
         check_cancelled(cancelled)?;
@@ -115,13 +124,13 @@ pub fn render_outputs(
         output.publish(overwrite)?;
         paths.push(destination);
     }
-    Ok(RenderedAudio{frames,paths,score_zero_frame})
+    Ok(RenderedAudio{frames,paths,score_zero_frame,bus_peak})
 }
 fn check_cancelled(cancelled:&dyn Fn()->bool)->Result<(),String>{
     if cancelled(){Err("音频导出已取消".into())}else{Ok(())}
 }
 
-fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,mut preroll:verdant_audio::Timeline,plugins:Option<&PluginClient>,settings:&RenderSettings,target:Option<&TrackId>,cancelled:&dyn Fn()->bool)->Result<(AtomicWav,u64),String>{
+fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,mut preroll:verdant_audio::Timeline,plugins:Option<&PluginClient>,settings:&RenderSettings,target:Option<&TrackId>,cancelled:&dyn Fn()->bool)->Result<(AtomicWav,u64,f32),String>{
     use verdant_audio::engine::ChainInput;
     let engine_rate=timeline.sample_rate;
     let preroll_frames=preroll.length;
@@ -215,17 +224,18 @@ fn render_one(path:&Path,project:&Project,mut timeline:verdant_audio::Timeline,m
     if !control.play_with_preroll(preroll,None){return Err("无法提交离线辅音预滚".into());}
     let mut renderer=verdant_audio::CallbackRenderer::new(rt,engine_rate);renderer.set_device_rate(rate).map_err(|e|e.to_string())?;
     let mut wav=AtomicWav::new(path,output_frames,&settings.options)?;let channels=settings.options.channels as usize;let mut samples=vec![0f32;BLOCK*channels];let mut encoded=vec![0u8;BLOCK*channels*4];
-    let mut position=0;let total=skip.checked_add(output_frames).ok_or("导出时长溢出")?;
+    let mut bus_peak=0f32;let mut position=0;let total=skip.checked_add(output_frames).ok_or("导出时长溢出")?;
     while position<total{
         check_cancelled(cancelled)?;
         let count=(total-position).min(BLOCK as u64)as usize;renderer.process_f32(&mut samples[..count*channels],channels).map_err(|e|e.to_string())?;
+        let(_,(left,right))=control.take_meters(0);if position+count as u64>skip{bus_peak=bus_peak.max(left).max(right);}
         control.maintain();if let Some(error)=errors.lock().unwrap_or_else(|p|p.into_inner()).as_ref(){return Err(error.clone());}if control.shared.automation_fault.load(std::sync::atomic::Ordering::Acquire){return Err("原生插件自动化拒绝处理，未发布 WAV".into());}
         let from=skip.saturating_sub(position).min(count as u64)as usize;if from<count{
             let selected=&samples[from*channels..count*channels];if selected.iter().any(|sample|!sample.is_finite()){return Err("混音输出含非有限 PCM".into());}
             let bytes=encode(selected,settings.options.encoding,&mut encoded);wav.write(&encoded[..bytes])?;
         }position+=count as u64;
     }
-    Ok((wav,output_frames))
+    Ok((wav,output_frames,bus_peak))
 }
 fn encode(samples:&[f32],encoding:WavEncoding,out:&mut[u8])->usize{
     let width=encoding.bytes()as usize;

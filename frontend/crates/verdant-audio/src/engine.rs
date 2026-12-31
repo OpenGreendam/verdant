@@ -1127,11 +1127,13 @@ impl RtState {
         let gain=f32::from_bits(self.shared.master.gain.load(Ordering::Relaxed));let pan=f32::from_bits(self.shared.master.pan.load(Ordering::Relaxed));
         if master_muted{ml.fill(0.);mr.fill(0.);}
         else if let Some(timeline)=&self.current{
-            if freeze_clock{let(gl,gr)=timeline.automation.master.gains_at(pos,gain,pan);for i in 0..frames{ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
-            else{for(i,(gl,gr))in timeline.automation.master.gains(pos,frames,gain,pan).enumerate(){ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
+            if freeze_clock{let(gl,gr)=timeline.automation.master.gains_at(pos,gain,pan);for i in 0..frames{ml[i]*=gl;mr[i]*=gr;}}
+            else{for(i,(gl,gr))in timeline.automation.master.gains(pos,frames,gain,pan).enumerate(){ml[i]*=gl;mr[i]*=gr;}}
         }
-        else{let(gl,gr)=crate::automation_clock::balance_gains(gain,pan);for i in 0..frames{ml[i]=soft_clip(ml[i]*gl);mr[i]=soft_clip(mr[i]*gr);}}
+        else{let(gl,gr)=crate::automation_clock::balance_gains(gain,pan);for i in 0..frames{ml[i]*=gl;mr[i]*=gr;}}
+        // Meter ahead of the safety limiter: behind it a bus never reads over.
         self.shared.master.peak_l.fetch_max(peak(ml).to_bits(),Ordering::Relaxed);self.shared.master.peak_r.fetch_max(peak(mr).to_bits(),Ordering::Relaxed);
+        for sample in ml.iter_mut().chain(mr.iter_mut()){*sample=soft_clip(*sample);}
         for(i,frame)in out.chunks_exact_mut(channels).enumerate(){if channels==1{frame[0]=0.5*(ml[i]+mr[i]);}else{frame[0]=ml[i];frame[1]=mr[i];}}
         if let Some((_,remaining))=&mut self.fading{*remaining-=(*remaining as usize).min(frames)as u32;}self.monitor_offset+=frames;true
     }
