@@ -155,7 +155,7 @@ mod __pui_generated {
         Action14,
         Action7,
         Action15,
-        Action82(bool, bool),
+        Action81(bool, bool),
     }
 
     impl AdwButton {
@@ -428,7 +428,7 @@ mod __pui_generated {
                 AdwButtonCommand::Action14 => self.__pui_action_14(cx),
                 AdwButtonCommand::Action7 => self.__pui_action_7(cx),
                 AdwButtonCommand::Action15 => self.__pui_action_15(cx),
-                AdwButtonCommand::Action82(arg_0, arg_1) => self.__pui_action_82(cx, arg_0, arg_1),
+                AdwButtonCommand::Action81(arg_0, arg_1) => self.__pui_action_81(cx, arg_0, arg_1),
             }
         }
 
@@ -527,9 +527,7 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_3.write(false);
-            let local_1: AdwButtonData0 = AdwButtonData0 {
-                selected: false && !self.props.selected,
-            };
+            let local_1: AdwButtonData0 = AdwButtonData0 { selected: false };
             let mut changed = false;
             if let Some(next) = pending_3.finish() {
                 changed |= self.field_3 != next;
@@ -552,7 +550,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_82(
+        fn __pui_action_81(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -592,7 +590,7 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwButtonCommand::Action82(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwButtonCommand::Action81(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
@@ -604,6 +602,10 @@ mod __pui_generated {
 
         fn __pui_fn_5(p5: bool, f2: bool) -> bool {
             !p5 && f2
+        }
+
+        fn __pui_fn_56(p2: &str, p4: bool) -> bool {
+            p2 == "flat" || p2 == "segment" && !p4
         }
     }
 
@@ -698,6 +700,7 @@ mod __pui_generated {
                 node.style(),
             );
             let __pui_cse_2 = self.props.variant.as_str();
+            let __pui_cse_4 = Self::__pui_fn_56(__pui_cse_2, self.props.selected);
             p::style_rules(
                 &[
                     (
@@ -735,12 +738,11 @@ mod __pui_generated {
                         &["bg-raised", "shadow-raised"],
                     ),
                     (
-                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                        __pui_cse_4 && Self::__pui_fn_5(self.props.disabled, self.field_2),
                         &["bg-flat-hover"],
                     ),
                     (
-                        (__pui_cse_2 == "flat" || __pui_cse_2 == "segment" && !self.props.selected)
+                        __pui_cse_4
                             && Self::__pui_fn_4(
                                 self.props.disabled,
                                 self.field_3,

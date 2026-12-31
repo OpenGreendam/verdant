@@ -152,6 +152,7 @@ mod __pui_generated {
                     }),
                     x: self.props.x,
                     y: self.props.y,
+                    at_point: true,
                     anchor_width: self.props.width,
                     anchor_height: self.props.height,
                     side_offset: if Self::__pui_fn_0(self.props.anchor.as_str()) {
@@ -159,6 +160,7 @@ mod __pui_generated {
                     } else {
                         0.0
                     },
+                    over_anchor: false,
                     align_offset: 0.0,
                     avoid_collisions: true,
                     collision_padding: 4.0,
@@ -170,9 +172,10 @@ mod __pui_generated {
                         0.0
                     },
                     height: 10.0,
+                    radius: 0.0,
                     padding: 6.0,
                     surface: __pui_surface,
-                    deferred: false,
+                    layer: None,
                 }),
             )
         }

@@ -3,6 +3,8 @@ pub mod accessible_parts;
 mod action_values;
 pub mod anatomy;
 pub mod control_label;
+pub mod dismissal;
+pub mod edge_panel;
 mod focus;
 pub mod glass;
 pub mod input_boundary;
@@ -16,6 +18,7 @@ mod number_format;
 mod optics;
 pub mod owned_tasks;
 pub mod positioning;
+pub mod presence_path;
 mod preferences;
 mod press;
 pub mod roving;
@@ -29,13 +32,14 @@ pub mod view_axis;
 pub mod view_epoch;
 pub mod view_geometry;
 pub mod view_motion;
+pub mod view_presence;
 pub use action_values::{queue_value, ValueCompletion, ValueOutcome, ValueReceipt, ValueReply};
-pub use focus::FocusEvents;
+pub use focus::{focus_self, FocusEntry, FocusEvents};
 pub use key::portable_key;
 pub use list_support::{
-    list_ancestors, list_append, list_children, list_concat, list_contains, list_copy,
-    list_index_of, list_preorder, list_retain, list_take, list_unique, list_without,
-    list_without_all,
+    list_ancestors, list_append, list_at, list_children, list_concat, list_contains, list_copy,
+    list_index_of, list_preorder, list_retain, list_sum, list_take, list_unique, list_with,
+    list_without, list_without_all, list_without_at,
 };
 pub use number_format::format_number;
 pub use preferences::{reduced_motion, ColorScheme};
@@ -46,7 +50,7 @@ pub use roving::{
     roving_shared_group, roving_tab_stop, RovingConfig, RovingGroup,
 };
 pub use svg::SvgBuilder;
-pub use text_support::{slice_utf16, trim_text};
+pub use text_support::{fold_text, slice_utf16, trim_text};
 pub use transition::{transition, Timing};
 
 use gpui::{accesskit as ak, *};
@@ -505,6 +509,14 @@ pub fn accessible_required<E: Element>(el: E, required: bool) -> impl Element {
             n.clear_required()
         }
     })
+}
+/// Marks the value that the element holds invalid.
+pub fn accessible_invalid<E: Element>(el: E, invalid: bool) -> impl Element {
+    flag(el, invalid, |node| node.set_invalid(ak::Invalid::True))
+}
+/// Marks a dialog that keeps everything outside it out of reach.
+pub fn accessible_modal<E: Element>(el: E, modal: bool) -> impl Element {
+    flag(el, modal, ak::Node::set_modal)
 }
 /// Marks the element's accessibility node busy.
 pub fn accessible_busy<E: Element>(el: E, busy: bool) -> impl Element {

@@ -23,6 +23,8 @@ export default definePrototype({
       y: number;
       distanceX: number;
       distanceY: number;
+      /** Down the window at the release, in px per second. */
+      velocityY: number;
       altKey: boolean;
       ctrlKey: boolean;
       metaKey: boolean;
@@ -39,6 +41,7 @@ export default definePrototype({
         y: sample.y,
         distanceX: sample.distanceX,
         distanceY: sample.distanceY,
+        velocityY: sample.velocityY,
         altKey: sample.altKey,
         ctrlKey: sample.ctrlKey,
         metaKey: sample.metaKey,

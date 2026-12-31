@@ -5,7 +5,6 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
 };
 
 use gpui::{
@@ -105,40 +104,27 @@ impl ParentElement for Sheet {
 struct Hand {
     drag: Cell<f64>,
     held: Cell<bool>,
-    /// The last places of the hand, for its speed.
-    trace: RefCell<Vec<(Instant, f64)>>,
     height: Cell<f64>,
     corners: Cell<Corners<Pixels>>,
     close: RefCell<Option<Close>>,
 }
 
 impl Hand {
-    fn speed(&self, now: Instant) -> f64 {
-        let trace = self.trace.borrow();
-        let recent = |at: Instant| now.saturating_duration_since(at) < Duration::from_millis(80);
-        let (Some(first), Some(last)) = (trace.iter().find(|(at, _)| recent(*at)), trace.last()) else { return 0. };
-        let seconds = last.0.saturating_duration_since(first.0).as_secs_f64();
-        if seconds > 0. { (last.1 - first.1) / seconds } else { 0. }
-    }
-
     /// Says whether the hand has let the sheet go.
-    fn sample(&self, phase: &str, distance: f64, now: Instant) -> bool {
+    fn sample(&self, phase: &str, distance: f64, speed: f64) -> bool {
         let distance = distance.max(0.);
         match phase {
             "start" => {
-                self.trace.borrow_mut().clear();
-                self.trace.borrow_mut().push((now, 0.));
                 self.held.set(true);
                 false
             }
             "move" => {
-                self.trace.borrow_mut().push((now, distance));
                 self.drag.set(distance);
                 false
             }
             _ => {
                 let leaves = phase == "end" && self.held.get()
-                    && (self.drag.get() > self.height.get() * LET_GO || self.speed(now) > FLING);
+                    && (self.drag.get() > self.height.get() * LET_GO || speed > FLING);
                 self.held.set(false);
                 self.drag.set(0.);
                 leaves
@@ -182,7 +168,7 @@ impl SheetState {
         let (moved, held) = (sheet.clone(), hand.clone());
         let samples = window.subscribe(&grip, cx, move |_, signal: &VerdantDragRegionSignal, window, cx| {
             let VerdantDragRegionSignal::sampled(sample) = signal;
-            let leaves = held.sample(&sample.phase, sample.distanceY, Instant::now());
+            let leaves = held.sample(&sample.phase, sample.distanceY, sample.velocityY);
             // The view around it draws again too, and hands the new place on.
             moved.update(cx, |_, cx| cx.notify());
             if leaves {
@@ -260,19 +246,16 @@ mod tests {
 
     #[test]
     fn a_sheet_leaves_after_a_third_of_its_height_or_a_fling() {
-        let start = Instant::now();
-        let at = |ms| start + Duration::from_millis(ms);
         let hand = Hand { height: Cell::new(300.), ..Hand::default() };
-        for (way, took, leaves) in [(120., 900, true), (60., 900, false), (60., 40, true), (-60., 40, false)] {
-            hand.sample("start", 0., start);
-            hand.sample("move", way / 2., at(took / 2));
-            hand.sample("move", way, at(took));
-            assert_eq!(hand.drag.get(), way.max(0.));
-            assert_eq!(hand.sample("end", way, at(took)), leaves, "{way} px in {took} ms");
+        for (way, speed, leaves) in [(120., 0., true), (60., 100., false), (60., 1500., true), (-60., -1500., false)] {
+            hand.sample("start", 0., 0.);
+            hand.sample("move", way, 0.);
+            assert_eq!(hand.drag.get(), f64::max(way, 0.));
+            assert_eq!(hand.sample("end", way, speed), leaves, "{way} px at {speed} px/s");
             assert_eq!((hand.drag.get(), hand.held.get()), (0., false));
         }
-        hand.sample("start", 0., start);
-        hand.sample("move", 200., at(20));
-        assert!(!hand.sample("cancel", 200., at(20)), "what takes the pointer away does not close it");
+        hand.sample("start", 0., 0.);
+        hand.sample("move", 200., 0.);
+        assert!(!hand.sample("cancel", 200., 0.), "what takes the pointer away does not close it");
     }
 }

@@ -81,11 +81,11 @@ mod __pui_generated {
 
     enum AdwRowCommand {
         Sync(Option<ContextScope>, Option<AdwRowProps>),
-        Unmounted6,
+        Unmounted5,
+        Action7,
+        Action5,
         Action8,
-        Action6,
         Action9,
-        Action10,
     }
 
     impl AdwRow {
@@ -106,7 +106,7 @@ mod __pui_generated {
 
         fn __pui_queue_unmounted(&mut self, cx: &mut Cx<Self>) {
             self.cleanup_pending -= 1;
-            self.publication.q.push_back(AdwRowCommand::Unmounted6);
+            self.publication.q.push_back(AdwRowCommand::Unmounted5);
             if !self.publication.publishing {
                 self.__pui_resume(cx);
             }
@@ -274,7 +274,7 @@ mod __pui_generated {
                     changed
                 };
                 if observer_changed_0 {
-                    self.publication.q.push_back(AdwRowCommand::Action6);
+                    self.publication.q.push_back(AdwRowCommand::Action5);
                 }
                 self.__pui_refresh(moved, cx);
                 cx.notify();
@@ -329,15 +329,15 @@ mod __pui_generated {
                     self.__pui_sync(s.as_ref(), p, cx);
                     ActionOutcome::Committed
                 }
-                AdwRowCommand::Unmounted6 => self.__pui_action_6(cx),
+                AdwRowCommand::Unmounted5 => self.__pui_action_5(cx),
+                AdwRowCommand::Action7 => self.__pui_action_7(cx),
+                AdwRowCommand::Action5 => self.__pui_action_5(cx),
                 AdwRowCommand::Action8 => self.__pui_action_8(cx),
-                AdwRowCommand::Action6 => self.__pui_action_6(cx),
                 AdwRowCommand::Action9 => self.__pui_action_9(cx),
-                AdwRowCommand::Action10 => self.__pui_action_10(cx),
             }
         }
 
-        fn __pui_action_8(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_7(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -357,7 +357,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_6(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_5(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -383,7 +383,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_9(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_8(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -403,7 +403,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_10(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_9(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -421,6 +421,10 @@ mod __pui_generated {
                 self.publication.mark(cx, true, Self::__pui_resume);
             }
             ActionOutcome::Committed
+        }
+
+        fn __pui_fn_2(p0: &str) -> bool {
+            p0 == "track" || p0 == "strip"
         }
     }
 
@@ -487,7 +491,7 @@ mod __pui_generated {
                     ),
                     (
                         !self.props.disabled
-                            && !(__pui_cse_0 == "track" || __pui_cse_0 == "strip")
+                            && !Self::__pui_fn_2(__pui_cse_0)
                             && (self.props.current || self.field_0),
                         &["bg-flat-hover"],
                     ),
@@ -504,9 +508,7 @@ mod __pui_generated {
                         &["bg-card-selected"],
                     ),
                     (
-                        !self.props.disabled
-                            && !(__pui_cse_0 == "track" || __pui_cse_0 == "strip")
-                            && self.field_1,
+                        !self.props.disabled && !Self::__pui_fn_2(__pui_cse_0) && self.field_1,
                         &["bg-flat-active"],
                     ),
                     (self.props.disabled, &["text-disabled"]),
@@ -527,7 +529,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action8, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -542,7 +544,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action10, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -563,7 +565,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action8, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action7, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -573,7 +575,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action6, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -591,7 +593,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwRowCommand::Action6, __pui_c)
+                                __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -601,7 +603,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action6, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
                         },
                         |_, _| {},
                     );

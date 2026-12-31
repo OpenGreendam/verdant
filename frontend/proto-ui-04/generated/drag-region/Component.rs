@@ -30,6 +30,7 @@ mod __pui_generated {
         pub pressCount: f64,
         pub reason: String,
         pub shiftKey: bool,
+        pub velocityY: f64,
         pub x: f64,
         pub y: f64,
     }
@@ -43,6 +44,7 @@ mod __pui_generated {
         pub distanceX: f64,
         pub distanceY: f64,
         pub generation: f64,
+        pub layoutProgress: f64,
         pub metaKey: bool,
         pub phase: String,
         pub pointerType: String,
@@ -54,6 +56,8 @@ mod __pui_generated {
         pub shiftKey: bool,
         pub totalX: f64,
         pub totalY: f64,
+        pub velocityX: f64,
+        pub velocityY: f64,
         pub x: f64,
         pub y: f64,
     }
@@ -117,6 +121,7 @@ mod __pui_generated {
                 read_only: false,
                 direction_rtl: false,
                 vertical: None,
+                contact_basis: None,
                 epoch: None,
             });
             Self {
@@ -210,6 +215,7 @@ mod __pui_generated {
                 y: arg_0.y,
                 distanceX: arg_0.distanceX,
                 distanceY: arg_0.distanceY,
+                velocityY: arg_0.velocityY,
                 altKey: arg_0.altKey,
                 ctrlKey: arg_0.ctrlKey,
                 metaKey: arg_0.metaKey,
@@ -228,6 +234,7 @@ mod __pui_generated {
                 read_only: false,
                 direction_rtl: false,
                 vertical: None,
+                contact_basis: None,
                 epoch: None,
             });
         }
@@ -241,6 +248,7 @@ mod __pui_generated {
                 distanceX: sample.distance_x,
                 distanceY: sample.distance_y,
                 generation: sample.generation,
+                layoutProgress: sample.layout_progress,
                 metaKey: sample.meta_key,
                 phase: String::from(sample.phase),
                 pointerType: String::from(sample.pointer_type),
@@ -252,6 +260,8 @@ mod __pui_generated {
                 shiftKey: sample.shift_key,
                 totalX: sample.total_x,
                 totalY: sample.total_y,
+                velocityX: sample.velocity_x,
+                velocityY: sample.velocity_y,
                 x: sample.x,
                 y: sample.y,
             };
@@ -284,6 +294,7 @@ mod __pui_generated {
                 read_only: false,
                 direction_rtl: false,
                 vertical: None,
+                contact_basis: None,
                 epoch: None,
             };
             self.view_axis.publish(__pui_axis_options);
