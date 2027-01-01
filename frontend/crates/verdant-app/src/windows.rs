@@ -252,8 +252,11 @@ impl Editor {
     fn inner_area(&self, window: &Window) -> Bounds<Pixels> {
         let inset = crate::window_chrome::content_inset(self.window_chrome);
         let top = inset.top + px(crate::ui_controls::bar_height(self.touch_ui));
-        let viewport = window.viewport_size();
-        Bounds::from_corners(point(inset.left, top), point(viewport.width - inset.right, viewport.height - inset.bottom))
+        let (viewport, covered) = (window.viewport_size(), window.insets().safe_area);
+        Bounds::from_corners(point(inset.left, top), point(
+            viewport.width - covered.left - covered.right - inset.right,
+            viewport.height - covered.top - covered.bottom - inset.bottom,
+        ))
     }
 
     fn close_inner_window(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {

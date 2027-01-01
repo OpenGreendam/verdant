@@ -366,6 +366,9 @@ impl Platform for AndroidPlatform {
             }
             if let Some(state) = self.window_state() {
                 state.process_ime_commands();
+                if jni_bridge::take_covered_edges_changed() {
+                    state.insets_changed();
+                }
             }
             let open_urls = jni_bridge::drain_open_urls();
             if !open_urls.is_empty() {

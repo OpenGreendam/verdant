@@ -5,7 +5,9 @@ import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Insets;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -16,6 +18,8 @@ import android.util.SparseArray;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -61,7 +65,72 @@ public class VerdantActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         inputView = new VerdantInputView(this);
         addContentView(inputView, new ViewGroup.LayoutParams(1, 1));
+        useWholeScreen();
         dispatchIntentUrl(getIntent());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            // A dialog or another app may have brought it back.
+            hideStatusBar();
+        }
+    }
+
+    /**
+     * Draws to every edge of the screen and tells the editor what covers it. From Android 15 a
+     * window always reaches under the bars, and the content rectangle of NativeActivity does not
+     * tell of them.
+     */
+    private void useWholeScreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams attributes = getWindow().getAttributes();
+            attributes.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            getWindow().setAttributes(attributes);
+            getWindow().setDecorFitsSystemWindows(false);
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+                reportInsets(insets);
+                return view.onApplyWindowInsets(insets);
+            });
+        }
+        hideStatusBar();
+    }
+
+    /** A swipe from the edge shows the bar for a moment. */
+    @SuppressWarnings("deprecation")
+    private void hideStatusBar() {
+        View decor = getWindow().getDecorView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController controller = decor.getWindowInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.statusBars());
+            }
+        } else {
+            decor.setSystemUiVisibility(
+                    decor.getSystemUiVisibility()
+                            | View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+    }
+
+    /** Called by the native side once it can hear of them. */
+    public void requestInsets() {
+        runOnUiThread(() -> getWindow().getDecorView().requestApplyInsets());
+    }
+
+    private static void reportInsets(WindowInsets insets) {
+        Insets bars = insets.getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+        int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+        try {
+            nativeOnInsets(bars.left, bars.top, bars.right, bars.bottom, keyboard);
+        } catch (UnsatisfiedLinkError ignored) {
+            // The native side asks again when it is ready.
+        }
     }
 
     @Override
@@ -486,4 +555,5 @@ public class VerdantActivity extends NativeActivity {
     private static native void nativeOnSafDocumentPicked(long requestId, String[] uris);
     private static native void nativeOnSafDocumentCreated(long requestId, String uri);
     private static native void nativeOnOpenUrl(String url);
+    private static native void nativeOnInsets(int left, int top, int right, int bottom, int keyboard);
 }
