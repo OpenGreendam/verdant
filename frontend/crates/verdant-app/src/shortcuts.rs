@@ -371,6 +371,13 @@ fn cheat_sheet(mac: bool) -> Vec<ShortcutRow> {
         .collect()
 }
 
+/// Keys as a menu shows them. Command and Option stand for Ctrl and Alt on macOS.
+pub(crate) fn platform_keys(keys: &'static str) -> gpui::SharedString {
+    if cfg!(target_os = "macos") { mac_keys(keys).into() } else { keys.into() }
+}
+
+fn mac_keys(keys: &str) -> String { keys.replace("Ctrl+", "⌘+").replace("Alt+", "⌥+") }
+
 fn display_keys(keys: &str, mac: bool) -> String {
     let mut output = String::with_capacity(keys.len() + 16);
     for (index, mut stroke) in keys.split_whitespace().enumerate() {

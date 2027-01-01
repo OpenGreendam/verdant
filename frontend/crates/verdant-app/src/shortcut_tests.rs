@@ -74,6 +74,7 @@ fn shortcut_table_is_conflict_free_dispatchable_and_exactly_rendered() {
     }
     assert_eq!(display_keys("secondary-shift-z", false), "Ctrl+Shift+z");
     assert_eq!(display_keys("secondary-shift-z", true), "⌘+Shift+z");
+    assert_eq!(mac_keys("Ctrl+Alt+E"), "⌘+⌥+E");
     assert_eq!(display_keys("secondary-k p n", false), "Ctrl+k → p → n");
 
     let view = compact(include_str!("view.rs"));
