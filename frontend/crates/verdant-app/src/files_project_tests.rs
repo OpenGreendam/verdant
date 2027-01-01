@@ -533,3 +533,18 @@ fn recovery_prompt_uses_relative_time_and_file_name() {
     assert!(detail.contains("2 分钟前") && detail.contains("5 步编辑"), "{detail}");
     assert!(!detail.contains("/very/long") && !detail.contains("Unix"), "{detail}");
 }
+
+#[test]
+fn a_project_that_does_not_open_stays_beside_a_new_one() {
+    let state = std::env::temp_dir().join(format!("verdant-aside-{}", verdant_domain::NoteId::generate()));
+    std::fs::create_dir_all(&state).unwrap();
+    crate::files::set_untitled_aside(&state).unwrap();
+    let working = crate::files::untitled_working_path(&state);
+    std::fs::create_dir_all(working.parent().unwrap()).unwrap();
+    std::fs::write(&working, b"not a project").unwrap();
+    crate::files::set_untitled_aside(&state).unwrap();
+    assert!(!working.exists());
+    let kept = std::fs::read_dir(&state).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(kept.join("project.verp")).unwrap(), b"not a project");
+    std::fs::remove_dir_all(state).unwrap();
+}

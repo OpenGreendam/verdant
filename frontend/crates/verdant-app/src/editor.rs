@@ -597,6 +597,8 @@ pub struct Editor {
     pub bottom: Bottom,
     /// Current window-width class (updated every render).
     pub width_class: crate::ui_controls::WidthClass,
+    /// A phone that lies on its side. Its views are laid out as in GarageBand.
+    pub on_side: bool,
     /// The widest a panel of the dock may be in this window.
     pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
@@ -849,6 +851,7 @@ impl Editor {
             lane_tool: LaneTool::default(),
             bottom: Bottom::Editor,
             width_class: Default::default(),
+            on_side: false,
             dock_column_max: f32::MAX,
             drawer: None,
             lane_tray: false,
@@ -3030,6 +3033,7 @@ impl Editor {
                 .detach();
             }
             Err(e) => {
+                eprintln!("verdant: the renderer did not start: {e}");
                 self.worker_status = WorkerStatus::SpawnFailed(e.to_string());
                 self.notice(format!("无法启动后端：{e}"));
             }
@@ -3077,6 +3081,7 @@ impl Editor {
                 self.malformed.push(format!("{error}: {line}"));
             }
             WorkerMessage::Exited { status } => {
+                eprintln!("verdant: the renderer stopped: {status}");
                 self.scheduler.on_worker_exit(&status);
                 self.worker = None;
                 self.worker_status = WorkerStatus::Exited(status.clone());

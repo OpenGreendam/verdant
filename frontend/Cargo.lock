@@ -7075,6 +7075,7 @@ dependencies = [
  "verdant-service",
  "verdant-session",
  "verdant-voice",
+ "verdant-worker",
  "windows-sys 0.60.2",
 ]
 

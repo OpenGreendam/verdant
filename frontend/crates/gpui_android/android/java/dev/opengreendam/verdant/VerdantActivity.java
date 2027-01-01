@@ -96,6 +96,17 @@ public class VerdantActivity extends NativeActivity {
         });
     }
 
+    /** Chooses the symbols of the status and navigation bar for what the window paints behind them. */
+    @SuppressWarnings("deprecation")
+    public void setDarkSystemBars(final boolean dark) {
+        runOnUiThread(() -> {
+            View decor = getWindow().getDecorView();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(dark ? flags & ~light : flags | light);
+        });
+    }
+
     /** Requests that the Android soft keyboard be shown with an active InputConnection. */
     public void showSoftKeyboard() {
         runOnUiThread(() -> {

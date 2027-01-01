@@ -200,6 +200,7 @@ jni::bind_java_type! {
     pub(crate) JVerdantActivity => dev.opengreendam.verdant.VerdantActivity,
     methods {
         fn set_keep_screen_on(keep_on: bool),
+        fn set_dark_system_bars(dark: bool),
         fn show_soft_keyboard(),
         fn hide_soft_keyboard(),
         fn update_ime_editor_info(input_type: jint, options: jint),
@@ -449,6 +450,19 @@ pub(crate) fn set_keep_screen_on(app: &AndroidApp, keep_on: bool) {
         }
         Ok(())
     });
+}
+
+/// Chooses the symbols of the status and the navigation bar for what the window paints behind them.
+pub(crate) fn set_dark_system_bars(app: &AndroidApp, dark: bool) {
+    let result = with_activity(app, |env, activity| {
+        if let Some(verdant) = try_verdant_activity(env, activity) {
+            verdant.set_dark_system_bars(env, dark).map_err(|e| clear_exception(env, e))?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::warn!("failed to style the system bars: {error:#}");
+    }
 }
 
 pub(crate) fn show_soft_keyboard(app: &AndroidApp) {

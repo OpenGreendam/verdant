@@ -270,7 +270,7 @@ impl AtomicWav{
         let result=if overwrite{
             std::fs::rename(&self.temporary,&self.destination)
         }else{
-            std::fs::hard_link(&self.temporary,&self.destination)
+            verdant_domain::io::publish_new(&self.temporary,&self.destination)
         };
         result.map_err(|e|format!("{}：{e}",self.destination.display()))
     }

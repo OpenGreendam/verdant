@@ -568,7 +568,7 @@ impl StagedAudioAssets{
                 let named=std::fs::symlink_metadata(&asset.temporary).map_err(|e|e.to_string())?;
                 let owned=asset.file.metadata().map_err(|e|e.to_string())?;
                 if !staged_identity(&named,&owned)||!staged_identity(&owned,&asset.sealed){return Err("staged audio asset changed before publication".into());}
-                std::fs::hard_link(&asset.temporary,&asset.path).map_err(|e|e.to_string())?;
+                verdant_domain::io::publish_new(&asset.temporary,&asset.path).map_err(|e|e.to_string())?;
                 self.published.push(asset.path.clone());
                 let published=std::fs::symlink_metadata(&asset.path).map_err(|e|e.to_string())?;
                 if !staged_identity(&published,&owned){return Err("published audio identity changed".into());}

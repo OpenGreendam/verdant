@@ -29,6 +29,8 @@ use crate::ui::scroll::Port;
 
 pub const HEADER_W: f32 = 228.0;
 pub const HEADER_W_PHONE: f32 = 116.0;
+/// On its side a phone has room for a picture of what plays the track.
+pub const HEADER_W_SIDE: f32 = 156.0;
 
 #[derive(Clone, Copy)]
 enum RegionKind { Phrase(usize), Blocked(usize), Pending }
@@ -229,6 +231,7 @@ fn native_track_headers(
 ) -> impl IntoElement {
     let th = ed.theme;
     let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
+    let side = ed.on_side;
     let keyboard = handle.clone();
     div().w_full().flex_none().flex().flex_col()
         .on_key_down(move |event, window, cx| {
@@ -257,7 +260,18 @@ fn native_track_headers(
                 window.prevent_default(); cx.stop_propagation();
             })
             .on_context_menu(move |position, window, cx| { menu.context_at(i, Some(position), false, &menu_auth, window, cx); })
-            .child(div().flex().items_center().gap(px(5.0))
+            .when(side, |row| row.child(div().w_full().flex().items_center().gap(px(8.0))
+                .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").flex_none()
+                    .child(div().size(px(40.0)).flex().items_center().justify_center().rounded(px(9.0))
+                        .bg(th.track(track.color.as_deref()))
+                        .child(gpui::svg().path(crate::assets::icon(if track.is_instrument() { "piano" } else { "mic-vocal" }))
+                            .size(px(22.0)).text_color(gpui::white())))
+                    .on_click(cx.listener({ let color = color.clone(); move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); } })))
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(4.0))
+                    .child(div().w_full().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(track.name.clone()))
+                    .child(div().flex().items_center().gap(px(5.0)).children(switches.take().into_iter().flatten())
+                        .child(div().flex_1().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i))))))))
+            .when(!side, |row| row.child(div().flex().items_center().gap(px(5.0))
                 .when(!phone, |d| d.child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1))))
                 .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").tooltip("切换轨道颜色")
                     // The target is larger than the dot and overlaps the gaps beside it.
@@ -265,8 +279,8 @@ fn native_track_headers(
                         .child(crate::ui::adw::dot("dot", th.track(track.color.as_deref()))))
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(track.name.clone()))
-                .when(!phone, |d| d.child(automation).children(switches.take().into_iter().flatten())))
-            .when(phone, |row| row.child(div().flex().gap(px(5.0)).children(switches.take().into_iter().flatten())
+                .when(!phone, |d| d.child(automation).children(switches.take().into_iter().flatten()))))
+            .when(phone && !side, |row| row.child(div().flex().gap(px(5.0)).children(switches.take().into_iter().flatten())
                 .child(div().flex_1().self_center().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i))))))
             .when(!phone, |row| row.child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
                 .child(match track.instrument() {

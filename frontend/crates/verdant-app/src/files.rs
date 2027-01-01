@@ -223,6 +223,15 @@ pub fn open_startup_document(explicit: Option<&Path>, state: &Path, auditions: &
     Ok(StartupOpen::Opened(StartupDocument { persistence, recovery, project_path, new_demo: source == crate::demos::StartupSource::Builtin, import_report: None }))
 }
 
+/// Keeps the untitled project under another name, so that a new one can take its place.
+#[cfg(any(target_os = "android", test))]
+pub fn set_untitled_aside(state: &Path) -> Result<(), String> {
+    let working = untitled_working_path(state);
+    let Some(folder) = working.parent().filter(|folder| folder.exists()) else { return Ok(()) };
+    let aside = state.join(format!("untitled-aside-{}", chrono::Utc::now().timestamp_millis()));
+    std::fs::rename(folder, aside).map_err(|error| error.to_string())
+}
+
 pub fn remembered_bounds(prefs: &Prefs, cx: &App) -> gpui::WindowBounds {
     match prefs.window {
         Some([x, y, w, h]) if [x, y, w, h].iter().all(|v| v.is_finite()) && w >= 640.0 && h >= 400.0 => {

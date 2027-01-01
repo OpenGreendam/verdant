@@ -52,7 +52,7 @@ pub enum InspectorTab {
 /// and open as drawers over the timeline, and the toolbar folds its menus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WidthClass {
-    /// Phones and very narrow windows.
+    /// Phones in either direction, and very narrow or low windows.
     Phone,
     /// Tablets in portrait, half-screen windows.
     Compact,
@@ -63,9 +63,11 @@ pub enum WidthClass {
 }
 
 impl WidthClass {
-    pub fn of(width: f32) -> Self {
+    /// The tracks, the roll and the lanes of a voice share the height of a larger layout. In a low
+    /// window nothing would be left for the roll, so there each has a page of its own.
+    pub fn of(width: f32, height: f32) -> Self {
         match width {
-            w if w < 760.0 => Self::Phone,
+            w if w < 760.0 || height < 600.0 => Self::Phone,
             w if w < 1100.0 => Self::Compact,
             w if w < 1440.0 => Self::Medium,
             _ => Self::Wide,
@@ -213,7 +215,7 @@ impl LayoutPrefs {
     /// The count does not depend on the width the user chose, so it cannot
     /// change under a splitter that is being dragged.
     pub fn dock_columns(&self, window_width: f32) -> (u32, f32) {
-        let share = if WidthClass::of(window_width).docks_panels() { 0.5 } else { 0.92 };
+        let share = if WidthClass::of(window_width, f32::INFINITY).docks_panels() { 0.5 } else { 0.92 };
         let budget = window_width * share - PANEL_RAIL_WIDTH;
         let fit = (budget / MIN_PANEL_WIDTH).max(1.0) as u32;
         let columns = fit.min(self.right_panels.count_ones());
@@ -1207,10 +1209,11 @@ mod width_class_tests {
 
     #[test]
     fn width_classes_cover_phone_to_desktop() {
-        assert_eq!(WidthClass::of(390.0), WidthClass::Phone);
-        assert_eq!(WidthClass::of(820.0), WidthClass::Compact);
-        assert_eq!(WidthClass::of(1180.0), WidthClass::Medium);
-        assert_eq!(WidthClass::of(1920.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(390.0, 844.0), WidthClass::Phone);
+        assert_eq!(WidthClass::of(820.0, 1180.0), WidthClass::Compact);
+        assert_eq!(WidthClass::of(1180.0, 820.0), WidthClass::Medium);
+        assert_eq!(WidthClass::of(1920.0, 1080.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(844.0, 390.0), WidthClass::Phone, "a phone on its side");
         assert!(!WidthClass::Compact.docks_panels() && WidthClass::Medium.docks_panels());
     }
 

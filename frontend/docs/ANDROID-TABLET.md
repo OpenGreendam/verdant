@@ -49,6 +49,27 @@ adb install target/gpui-android-apk/gpui-android-example.apk
 adb logcat -s gpui
 ```
 
+## 发布前在模拟器里运行
+
+能编译不等于能运行：rc.11 的安装包一启动就退出，因为系统禁止应用创建硬链接。发布前至少在模拟器里走一遍。
+
+```sh
+# x86_64 安装包，供模拟器使用；声库由 tools/prepare-release-voice.sh 准备
+ANDROID_ABI=x86_64 ANDROID_VOICE=/path/to/voice ONNXRUNTIME_ANDROID_SO=/path/to/jni/x86_64/libonnxruntime.so \
+  scripts/build-android-apk.sh
+# 机器没有 KVM 时
+ANDROID_I_WANT_MY_TCG=yes emulator -avd NAME -accel off -gpu swiftshader_indirect -no-window
+adb install -r target/verdant-android-apk/verdant-android.apk
+adb logcat | grep -E 'verdant|RustStdoutStderr|avc: denied'
+```
+
+没有 KVM 的模拟器很慢，先用 root 执行 `setprop ro.hw_timeout_multiplier 20; stop; start`，否则系统会杀掉自己的进程。要看到：
+
+- 应用打开；强行停止后再次打开，乐句仍能渲染到「就绪」；
+- 菜单或面板打开时，返回键只关闭它；
+- 横屏时导航在右侧，竖屏时在下方；
+- 播放时播放头移动。
+
 ## 桌面上预览平板布局
 
 ```sh

@@ -165,6 +165,11 @@ impl AndroidPlatform {
         jni_bridge::set_keep_screen_on(&self.app, keep_on);
     }
 
+    /// Chooses the symbols of the system bars for a dark or a light window.
+    pub fn set_dark_system_bars(&self, dark: bool) {
+        jni_bridge::set_dark_system_bars(&self.app, dark);
+    }
+
     /// Launches Android's Storage Access Framework document picker (`ACTION_OPEN_DOCUMENT`)
     /// for a single document matching `mime_types` (extensions or MIME strings).
     pub fn pick_document(&self, mime_types: &[&str]) -> oneshot::Receiver<Result<Option<String>>> {

@@ -1395,7 +1395,7 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                 let shown = |tick: i64| (t0..t1).contains(&(tick as f64));
                 for event in ed.project().tempo_map.iter().filter(|p| shown(p.tick)) {
                     let bpm = format!("{:.1}", event.micro_bpm as f64 / 1e6);
-                    changes.insert(event.tick, format!("♩={}", bpm.trim_end_matches(".0")));
+                    changes.insert(event.tick, format!("{} BPM", bpm.trim_end_matches(".0")));
                 }
                 for event in ed.project().time_signatures.iter().filter(|p| shown(p.tick)) {
                     let label = changes.entry(event.tick).or_default();

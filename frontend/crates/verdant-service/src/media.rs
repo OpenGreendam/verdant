@@ -438,7 +438,7 @@ fn open_directory(path: &Path) -> Result<File, MediaError> {
 #[cfg(not(any(unix, windows)))]
 fn open_directory(path: &Path) -> Result<File, MediaError> { Ok(File::open(path)?) }
 
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "android")))]
 fn publish_asset(stage: &TargetDirectory, temporary: &std::ffi::OsStr, parent: &TargetDirectory, name: &std::ffi::OsStr) -> std::io::Result<()> {
     use std::{ffi::CString, os::{fd::AsRawFd, unix::ffi::OsStrExt}};
     let temporary = CString::new(temporary.as_bytes()).map_err(|_| std::io::ErrorKind::InvalidInput)?;
@@ -448,9 +448,9 @@ fn publish_asset(stage: &TargetDirectory, temporary: &std::ffi::OsStr, parent: &
     Ok(())
 }
 
-#[cfg(not(unix))]
+#[cfg(any(not(unix), target_os = "android"))]
 fn publish_asset(stage: &TargetDirectory, temporary: &std::ffi::OsStr, parent: &TargetDirectory, name: &std::ffi::OsStr) -> std::io::Result<()> {
-    fs::hard_link(stage.path.join(temporary), parent.path.join(name))
+    verdant_domain::io::publish_new(&stage.path.join(temporary), &parent.path.join(name))
 }
 
 fn remove_child(parent: &TargetDirectory, name: &std::ffi::OsStr, directory: bool) {

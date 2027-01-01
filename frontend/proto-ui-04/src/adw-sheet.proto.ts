@@ -7,7 +7,8 @@ const KINDS = ['bottom', 'side', 'tray', 'scrim', 'page'] as const;
  *
  * A `bottom` sheet and a `side` drawer slide in over the page from their edge, and a `tray` rises
  * inside a page. A `scrim` dims what they cover. A `page` takes the place of another one: it comes
- * from the side that `from` gives, -1 for the left and 1 for the right.
+ * from the side that `from` gives, -1 for the left and 1 for the right, or with `vertical` -1 for
+ * the top and 1 for the bottom.
  *
  * What it holds stays until it has slid out. `drag` is how far a hand has moved it towards its
  * edge, in px. While `held` it stays under the hand; then the spring goes on with that speed.
@@ -21,12 +22,16 @@ export default definePrototype({
       drag: { type: 'number', default: 0 },
       held: { type: 'boolean', default: false },
       from: { type: 'number', default: 0 },
+      vertical: { type: 'boolean', default: false },
     });
     const away = def.derive('away', (read) => (read.get(props.open) ? 0 : 1));
     const sideways = def.derive('sideways', (read) => read.get(props.kind) === 'side');
     const upright = def.derive(
       'upright',
       (read) => read.get(props.kind) === 'bottom' || read.get(props.kind) === 'tray'
+    );
+    const turned = def.derive('turned', (read) =>
+      read.get(props.kind) === 'page' ? read.get(away) * read.get(props.from) * 36 : 0
     );
     const held = def.derive('follow', (read) => (read.get(props.held) ? 1 : 0));
 
@@ -43,11 +48,13 @@ export default definePrototype({
       offsetX: def.derive('offsetX', (read) =>
         read.get(sideways)
           ? read.get(props.drag)
-          : read.get(props.kind) === 'page'
-            ? read.get(away) * read.get(props.from) * 36
-            : 0
+          : read.get(props.vertical)
+            ? 0
+            : read.get(turned)
       ),
-      offsetY: def.derive('offsetY', (read) => (read.get(upright) ? read.get(props.drag) : 0)),
+      offsetY: def.derive('offsetY', (read) =>
+        read.get(upright) ? read.get(props.drag) : read.get(props.vertical) ? read.get(turned) : 0
+      ),
       followX: held,
       followY: held,
       opacity: def.derive('opacity', (read) =>
