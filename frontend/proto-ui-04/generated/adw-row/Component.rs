@@ -108,11 +108,11 @@ mod __pui_generated {
 
     enum AdwRowCommand {
         Sync(Option<ContextScope>, Option<AdwRowProps>),
-        Unmounted9,
-        Action11,
-        Action9,
+        Unmounted10,
         Action12,
+        Action10,
         Action13,
+        Action14,
         Value2(AdwRowData1, p::ValueReply<bool>),
     }
 
@@ -134,7 +134,7 @@ mod __pui_generated {
 
         fn __pui_queue_unmounted(&mut self, cx: &mut Cx<Self>) {
             self.cleanup_pending -= 1;
-            self.publication.q.push_back(AdwRowCommand::Unmounted9);
+            self.publication.q.push_back(AdwRowCommand::Unmounted10);
             if !self.publication.publishing {
                 self.__pui_resume(cx);
             }
@@ -177,8 +177,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-row.proto.ts",
-                    start: 2639,
-                    end: 2719,
+                    start: 2743,
+                    end: 2823,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -259,8 +259,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-row.proto.ts",
-                    start: 2639,
-                    end: 2719,
+                    start: 2743,
+                    end: 2823,
                 });
             }
             if !self.retired && !self.ending {
@@ -309,7 +309,7 @@ mod __pui_generated {
                     changed
                 };
                 if observer_changed_0 {
-                    self.publication.q.push_back(AdwRowCommand::Action9);
+                    self.publication.q.push_back(AdwRowCommand::Action10);
                 }
                 self.__pui_refresh(moved, cx);
                 cx.notify();
@@ -364,11 +364,11 @@ mod __pui_generated {
                     self.__pui_sync(s.as_ref(), p, cx);
                     ActionOutcome::Committed
                 }
-                AdwRowCommand::Unmounted9 => self.__pui_action_9(cx),
-                AdwRowCommand::Action11 => self.__pui_action_11(cx),
-                AdwRowCommand::Action9 => self.__pui_action_9(cx),
+                AdwRowCommand::Unmounted10 => self.__pui_action_10(cx),
                 AdwRowCommand::Action12 => self.__pui_action_12(cx),
+                AdwRowCommand::Action10 => self.__pui_action_10(cx),
                 AdwRowCommand::Action13 => self.__pui_action_13(cx),
+                AdwRowCommand::Action14 => self.__pui_action_14(cx),
                 AdwRowCommand::Value2(arg_0, reply) => {
                     reply.complete(self.__pui_value_2(cx, arg_0));
                     ActionOutcome::Committed
@@ -376,7 +376,7 @@ mod __pui_generated {
             }
         }
 
-        fn __pui_action_11(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_12(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -396,7 +396,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_9(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_10(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -422,7 +422,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_12(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_13(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -442,7 +442,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_13(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_14(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -592,10 +592,14 @@ mod __pui_generated {
                         &["flex", "size-full", "p-strip", "rounded-card", "bg-card"],
                     ),
                     (
+                        !self.props.disabled && !Self::__pui_fn_6(__pui_cse_0) && self.field_0,
+                        &["bg-flat-hover"],
+                    ),
+                    (
                         !self.props.disabled
                             && !Self::__pui_fn_6(__pui_cse_0)
-                            && (self.props.current || self.field_0),
-                        &["bg-flat-hover"],
+                            && self.props.current,
+                        &["bg-flat-current"],
                     ),
                     (
                         self.props.selected && __pui_cse_0 == "list",
@@ -631,7 +635,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action12, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action13, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -646,7 +650,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action13, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action14, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -668,7 +672,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action11, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action12, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -678,7 +682,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action10, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -696,7 +700,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
+                                __pui_v.__pui_submit(AdwRowCommand::Action10, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -706,7 +710,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action10, __pui_c)
                         },
                         |_, _| {},
                     );

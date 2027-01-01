@@ -926,18 +926,20 @@ fn menu_panel(ed: &Editor, root: &OpenMenu, menu: &OpenMenu, path: Vec<usize>, p
 fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outside: Option<&OpenMenu>, handle: CollectionHandle,
     leaf_source: &CollectionSource, authority: UiAuthority, engine: Port, window: &Window, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
-    let win = window.viewport_size();
+    let view = window.fully_visible_bounds();
+    let win = view.size;
     let cascade = matches!(menu.origin, MenuAnchor::Item { .. }) || menu.items.iter().any(|item| item.is_submenu(ed));
     let available_width = if cascade { win.width * 0.6 } else { win.width };
     let width = px(328.0).min((available_width - px(8.0)).max(px(0.0)));
     let anchor = menu.origin.place();
-    let available_height = anchor.map_or(win.height, |anchor| anchor.room(win));
+    let available_height = anchor.map_or(win.height, |anchor| anchor.room(view));
     // The rows follow the root font size, which is larger for touch.
     let rem = |px: f32| gpui::rems(px / 16.0);
     let height = (rem(menu.items.iter().map(MenuItem::row_height).sum()).to_pixels(window.rem_size()) + px(14.0)).min(available_height).max(px(0.0));
     // Reserve a check column only in menus that contain toggles.
     let checks = menu.items.iter().any(|item| item.checked.is_some());
     let selected = menu.selected;
+    let finger = window.last_input_was_touch();
     let glyph = |name, color| gpui::svg().path(crate::assets::icon(name)).size(px(14.0)).text_color(color);
     let hover = {
         let editor = cx.weak_entity();
@@ -961,7 +963,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     };
     let dismiss_auth = authority.clone();
     let list = viewport("context-menu", menu.label.clone(), ScrollAxis::Vertical).port(&engine)
-        .key_context("ContextMenu").occlude()
+        .key_context("ContextMenu")
         .size_full()
         .p(px(6.0))
         .children(menu.items.iter().enumerate().map(|(i, item)| {
@@ -1000,9 +1002,9 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
                 }
                 cx.stop_propagation();
             };
-            // The keyboard stays in the list; the row only tells which one it is at.
+            // The keyboard stays in the list; the row only tells which one it is at. A finger is at none.
             let row = crate::ui::adw::row(id, crate::ui::adw::List::Menu, item.label.clone()).kind(role)
-                .current((i == selected && enabled) || expanded).disabled(!enabled).w_full()
+                .current((i == selected && enabled && !finger) || expanded).disabled(!enabled).w_full()
                 .when(submenu, |d| d.aria_expanded(expanded))
                 .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
                 .on_press(press);
@@ -1481,6 +1483,52 @@ mod native_menu_tests {
             let viewport = menu.viewport.handle().bounds();
             assert!(row.top() + menu.viewport.handle().offset().y >= viewport.top() - px(1.0));
             assert!(row.bottom() + menu.viewport.handle().offset().y <= viewport.bottom() + px(1.0));
+        }).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_finger_drags_a_long_menu_and_a_tap_still_chooses(cx: &mut TestAppContext) {
+        let window = open(cx);
+        window.update(cx, |host, window, cx| host.editor.update(cx, |ed, cx| {
+            let rows = (0..40).map(|index| if index % 3 == 1 {
+                MenuItem::submenu(format!("Group {index}"), vec![MenuItem::disabled("Child")])
+            } else {
+                MenuItem::action(format!("Row {index}"), AppCommand::SetTool(crate::editor::Tool::Pencil))
+            }).collect();
+            ed.show_menu(point(px(300.), px(40.)), rows, window, cx);
+        })).unwrap();
+        crate::native_test_support::frames(window, cx);
+        let touch = |phase, y: f32, cx: &mut TestAppContext| {
+            // A tap draws at once, so the root view must be free.
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(PlatformInput::Touch(gpui::TouchEvent {
+                    id: gpui::TouchId(7), phase, position: point(px(300.), px(y)), ..Default::default()
+                }), cx);
+            }).unwrap();
+            crate::native_test_support::frames(window, cx);
+        };
+        let offset = |cx: &mut TestAppContext| window.update(cx, |host, _, cx| {
+            let menu = host.editor.read(cx).interaction.menu().expect("a drag leaves the menu open");
+            assert!(menu.child.is_none(), "a drag opens no submenu");
+            menu.viewport.handle().offset().y
+        }).unwrap();
+        touch(gpui::TouchPhase::Started, 400., cx);
+        for step in 1..=20 { touch(gpui::TouchPhase::Moved, 400. - 15. * step as f32, cx); }
+        assert!(offset(cx) < px(-250.), "the rows follow the finger: {:?}", offset(cx));
+        // Lifted in motion, the finger would leave a fling, which the next touch only stops.
+        touch(gpui::TouchPhase::Cancelled, 100., cx);
+        let rest = offset(cx);
+        assert!(rest < px(-250.), "the rows stay where the finger left them: {rest:?}");
+        let row = window.update(cx, |host, _, cx| {
+            let menu = host.editor.read(cx).interaction.menu().unwrap();
+            (0..40).filter(|index| index % 3 == 0).map(|index| row_geometry(menu, index).center()).find(|at| at.y > px(200.)).unwrap()
+        }).unwrap();
+        touch(gpui::TouchPhase::Started, row.y.as_f32(), cx);
+        touch(gpui::TouchPhase::Ended, row.y.as_f32(), cx);
+        window.update(cx, |host, _, cx| {
+            let ed = host.editor.read(cx);
+            assert!(ed.interaction.menu().is_none());
+            assert_eq!(ed.tool, crate::editor::Tool::Pencil);
         }).unwrap();
     }
 

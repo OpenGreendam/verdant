@@ -201,6 +201,7 @@ jni::bind_java_type! {
     methods {
         fn set_keep_screen_on(keep_on: bool),
         fn set_dark_system_bars(dark: bool),
+        fn request_insets(),
         fn show_soft_keyboard(),
         fn hide_soft_keyboard(),
         fn update_ime_editor_info(input_type: jint, options: jint),
@@ -265,6 +266,29 @@ pub(crate) fn set_wakers(app: &AndroidApp) {
 pub(crate) fn clear_wakers() {
     ImeQueue::global().clear_waker();
     SafState::global().clear_waker();
+}
+
+/// What covers the window, in pixels of the device.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct CoveredEdges {
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) right: i32,
+    pub(crate) bottom: i32,
+    /// How far the keyboard reaches up from the bottom.
+    pub(crate) keyboard: i32,
+}
+
+/// The last report of the activity, and whether the window has yet to hear of it.
+static COVERED: Mutex<(Option<CoveredEdges>, bool)> = Mutex::new((None, false));
+
+/// `None` on an activity or a version of Android that reports nothing.
+pub(crate) fn covered_edges() -> Option<CoveredEdges> {
+    COVERED.lock().unwrap().0
+}
+
+pub(crate) fn take_covered_edges_changed() -> bool {
+    std::mem::take(&mut COVERED.lock().unwrap().1)
 }
 
 pub(crate) fn drain_open_urls() -> Vec<String> {
@@ -380,11 +404,18 @@ pub(crate) fn register_verdant_activity_natives(app: &AndroidApp) {
                     jni_str!("(Ljava/lang/String;)V"),
                     native_on_open_url as *mut c_void,
                 ),
+                NativeMethod::from_raw_parts(
+                    jni_str!("nativeOnInsets"),
+                    jni_str!("(IIIII)V"),
+                    native_on_insets as *mut c_void,
+                ),
             ]
         };
         unsafe { env.register_native_methods(&class, &methods) }
             .map_err(|err| clear_exception(env, err))?;
-        let _ = JVerdantActivityAPI::get(env, &loader);
+        if let Some(verdant) = try_verdant_activity(env, activity) {
+            verdant.request_insets(env).map_err(|e| clear_exception(env, e))?;
+        }
         Ok(())
     });
     if let Err(error) = result {
@@ -902,6 +933,19 @@ extern "system" fn native_on_ime_set_composing_region<'local>(
     end: jint,
 ) {
     ImeQueue::global().push(ImeCommand::SetComposingRegion { start, end });
+}
+
+extern "system" fn native_on_insets<'local>(
+    _unowned_env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    left: jint,
+    top: jint,
+    right: jint,
+    bottom: jint,
+    keyboard: jint,
+) {
+    *COVERED.lock().unwrap() = (Some(CoveredEdges { left, top, right, bottom, keyboard }), true);
+    SafState::global().wake();
 }
 
 extern "system" fn native_on_ime_finish_composing_text<'local>(

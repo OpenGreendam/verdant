@@ -1723,7 +1723,7 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::resolve_appearance(window.appearance(), self.appearance_override, &self.prefs)
             .with_pride(self.theme.pride);
-        crate::ui::adw::set_theme(self.theme, self.touch_ui);
+        crate::ui::adw::set_theme(self.theme, self.touch_ui, window.last_input_was_touch());
         #[cfg(not(any(target_os = "macos", windows)))]
         crate::alert::remember_theme(self.theme);
         let chrome = crate::window_chrome::ChromeState::read(window);
@@ -1738,12 +1738,13 @@ impl Render for Editor {
         let rem = px(crate::ui_controls::rem_size(self.touch_ui));
         if window.rem_size() != rem { window.set_rem_size(rem); }
         let viewport = window.viewport_size();
-        let (width, height) = (viewport.width.as_f32(), viewport.height.as_f32());
+        let insets = window.insets().effective();
+        // On its side, a phone loses the edge with the camera.
+        let (width, height) = ((viewport.width - insets.left - insets.right).as_f32(), viewport.height.as_f32());
         self.dock_column_max = self.layout.dock_columns(width).1;
         self.page_width = width - if class_is_side(width, height) { NAV_RAIL_WIDTH } else { 0.0 };
         let class = WidthClass::of(width, height);
         let on_side = class_is_side(width, height);
-        let insets = window.insets().effective();
         let typing_low = class == WidthClass::Phone && insets.bottom > px(100.0)
             && height - (insets.top + insets.bottom).as_f32() < 300.0;
         if typing_low != self.typing_low {

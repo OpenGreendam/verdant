@@ -34,8 +34,11 @@ export default definePrototype({
       read.get(props.variant) === 'track' || read.get(props.variant) === 'strip';
     const lit = def.derive(
       'lit',
-      (read) =>
-        !read.get(props.disabled) && !holds(read) && (read.get(props.current) || read.get(hovered))
+      (read) => !read.get(props.disabled) && !holds(read) && read.get(hovered)
+    );
+    const reached = def.derive(
+      'reached',
+      (read) => !read.get(props.disabled) && !holds(read) && read.get(props.current)
     );
     const held = def.derive(
       'held',
@@ -62,6 +65,7 @@ export default definePrototype({
     variant('track', 'flex items-center size-full px-track border-row bg-surface');
     variant('strip', 'flex size-full p-strip rounded-card bg-card');
     def.rule({ when: (read) => read.get(lit), style: tw('bg-flat-hover') });
+    def.rule({ when: (read) => read.get(reached), style: tw('bg-flat-current') });
     def.rule({
       when: (read) => read.get(props.selected) && read.get(props.variant) === 'list',
       style: tw('bg-flat-selected'),

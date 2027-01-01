@@ -199,16 +199,29 @@ impl AndroidWindowState {
             return;
         };
         let scale = self.scale_factor.get();
-        let content = self.app.content_rect();
         let edge = |value: i32| px(value.max(0) as f32 / scale);
-        let insets = WindowInsets {
-            safe_area: Edges {
-                top: edge(content.top),
-                left: edge(content.left),
-                bottom: edge(device_size.height.0 - content.bottom),
-                right: edge(device_size.width.0 - content.right),
-            },
-            ..Default::default()
+        let insets = if let Some(covered) = jni_bridge::covered_edges() {
+            WindowInsets {
+                safe_area: Edges {
+                    top: edge(covered.top),
+                    left: edge(covered.left),
+                    bottom: edge(covered.bottom),
+                    right: edge(covered.right),
+                },
+                ime: Edges { bottom: edge(covered.keyboard), ..Default::default() },
+                ..Default::default()
+            }
+        } else {
+            let content = self.app.content_rect();
+            WindowInsets {
+                safe_area: Edges {
+                    top: edge(content.top),
+                    left: edge(content.left),
+                    bottom: edge(device_size.height.0 - content.bottom),
+                    right: edge(device_size.width.0 - content.right),
+                },
+                ..Default::default()
+            }
         };
         if *self.insets.borrow() != insets {
             *self.insets.borrow_mut() = insets.clone();
