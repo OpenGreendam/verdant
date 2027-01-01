@@ -1514,7 +1514,8 @@ mod native_menu_tests {
         touch(gpui::TouchPhase::Started, 400., cx);
         for step in 1..=20 { touch(gpui::TouchPhase::Moved, 400. - 15. * step as f32, cx); }
         assert!(offset(cx) < px(-250.), "the rows follow the finger: {:?}", offset(cx));
-        touch(gpui::TouchPhase::Ended, 100., cx);
+        // Lifted in motion, the finger would leave a fling, which the next touch only stops.
+        touch(gpui::TouchPhase::Cancelled, 100., cx);
         let rest = offset(cx);
         assert!(rest < px(-250.), "the rows stay where the finger left them: {rest:?}");
         let row = window.update(cx, |host, _, cx| {

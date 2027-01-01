@@ -130,7 +130,8 @@ impl Render for AndroidShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let insets = window.insets().effective();
         let theme = self.editor.read(cx).theme;
-        let bg = theme.window;
+        // The edges that the system covers continue the bars of the editor.
+        let bg = theme.headerbar;
         if self.dark_bars.replace(theme.dark) != Some(theme.dark) {
             let _ = with_platform(|platform| {
                 platform.set_dark_system_bars(theme.dark);

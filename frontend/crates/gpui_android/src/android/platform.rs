@@ -397,6 +397,10 @@ impl Platform for AndroidPlatform {
         if let Some(mut quit) = quit {
             quit();
         }
+        // They may hold channels whose end wakes a task. Once the dispatcher is closed, it would drop
+        // that task inside the wake, which then waits for its own lock.
+        let callbacks = self.callbacks.take();
+        drop(callbacks);
         self.dispatcher.shutdown();
     }
 
