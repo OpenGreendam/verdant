@@ -132,6 +132,11 @@ pub fn voice_query(op: &str, params: Value) -> Outcome {
     Ok(report["capabilities"]["voices"].take())
 }
 
+/// The seed of the project, as in the editor, so both render the same sound.
+fn render_seed(requested: Option<u32>, project: &Project) -> u32 {
+    requested.unwrap_or(project.render_preferences.native_seed)
+}
+
 pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) -> Outcome {
     fields(&params, RENDER_FIELDS, true)?;
     let mut input: Input = serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
@@ -201,10 +206,11 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
     } else { Vec::new() };
     let plans = native.plan(&project, false, &tracks);
     let worker = native.capabilities().clone();
+    let seed = render_seed(input.seed, &project);
     if op == "render.plan" {
         return Ok(json!({"project_id":project.project_id,"revision":project.revision,
             "duration_seconds":output_duration,"processing_timeline_seconds":duration,
-            "range_ticks":range_ticks,"sample_rate":options.sample_rate,"processing_sample_rate":options.sample_rate,
+            "range_ticks":range_ticks,"seed":seed,"sample_rate":options.sample_rate,"processing_sample_rate":options.sample_rate,
             "media":media_pins,"effects":effects,"plughost":plughost_pin,"plans":plans,"worker":worker,
             "tail_policy":if range_ticks.is_some(){"explicit range excludes audio beyond its end"}else{"up to 10 seconds per active track chain followed by up to 10 seconds for the master chain"}}));
     }
@@ -224,7 +230,6 @@ pub fn dispatch(op: &str, mut params: Value, progress: &mut dyn FnMut(Value)) ->
     params["report"] = json!(report);
     if let Some(key) = input.idempotency_key.take() { params["idempotency_key"] = json!(key); }
     let overwrite = input.overwrite.unwrap_or(false);
-    let seed = input.seed.unwrap_or(1);
     let project_digest = digest(&project)?;
     let pin = digest(&json!({"project_sha256":project_digest,"worker_sha256":worker_sha,"worker":worker,
         "plans":plans,"seed":seed,"audio":options,"track":input.track,"range":range_ticks,
@@ -470,6 +475,14 @@ fn render_error(error: RenderError) -> CliError {
 #[cfg(test)]
 mod range_tests{
     use super::*;
+    #[test]
+    fn a_render_takes_the_seed_of_the_project_unless_one_is_given() {
+        let mut project = Project::new_empty();
+        project.render_preferences.native_seed = 4242;
+        assert_eq!(render_seed(None, &project), 4242);
+        assert_eq!(render_seed(Some(7), &project), 7);
+    }
+
     #[test]
     fn explicit_range_cost_stops_at_its_end_and_ignores_later_tails(){
         let mut project=Project::new_empty();
