@@ -5,7 +5,7 @@
 //! autoscroll, ruler scrub physics, wheel/pinch zoom navigation, and monotonic
 //! mouse/touch contact arbitration with zero JSON prop bags.
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, DispatchPhase, ElementId, Entity, EntityId,
@@ -340,6 +340,10 @@ struct SurfaceState {
     label: SharedString,
     command_mode: SharedString,
     attached: bool,
+    /// The press has done its work and starts no contact.
+    done: bool,
+    /// Waits for a finger to stay where it is.
+    hold: Option<gpui::Task<()>>,
 }
 
 impl Default for SurfaceState {
@@ -358,6 +362,8 @@ impl Default for SurfaceState {
             label: SharedString::default(),
             command_mode: SharedString::default(),
             attached: false,
+            done: false,
+            hold: None,
         }
     }
 }
@@ -442,6 +448,7 @@ impl Input {
         state.operation = SurfaceOperation::None;
         state.axis = "";
         state.free_time = false;
+        state.hold = None;
         was_active.then_some(lease)
     }
 
@@ -633,6 +640,10 @@ impl Input {
             }
         }
     }
+
+    /// Says that a press needs no contact and is over. A finger that is refused without this comes
+    /// again as the press of a mouse.
+    pub(crate) fn finish_press(&self) { self.state.borrow_mut().done = true; }
 
     pub(crate) fn double_activate(&self, clicks: usize, window: &mut Window, cx: &mut App) -> bool {
         clicks >= 2 && self.activate(window, cx)
@@ -1508,6 +1519,10 @@ impl RenderOnce for Surface {
     }
 }
 
+/// How long a finger stays at one place to open a menu, and how far it may move meanwhile.
+const HOLD: Duration = Duration::from_millis(500);
+const HOLD_SLOP: f64 = 8.0;
+
 /// Makes the drawn canvas the one that takes the presses of its surface. `send` answers a press with
 /// whether it starts a contact. A finger that it refuses goes on to a scroll or a long press.
 pub(crate) fn install_pointer_input(
@@ -1544,24 +1559,50 @@ impl Input {
         {
             return false;
         }
-        let sample = canvas.sample(PointerPhase::Begin, pointer, press.position, press.modifiers,
-            if touch { 1 } else { press.press_count as usize });
+        let sample = canvas.sample(PointerPhase::Begin, pointer, press.position, press.modifiers, press.press_count as usize);
         if !self.begin(pointer, sample.x, sample.y, window, cx) {
             return false;
         }
         if !touch {
             cx.stop_propagation();
         }
+        self.state.borrow_mut().done = false;
         if !(canvas.send)(sample, window, cx) {
+            let done = self.state.borrow().done;
             self.cancel(window, cx);
-            return false;
+            return touch && done;
         }
         self.capture(canvas.hitbox.id, window, cx);
         let id = self.editor_id();
         if self.owns(window, cx) && let Some(contact) = cx.global_mut::<Contacts>().active.get_mut(&id) {
             contact.origin = press.position - press.local;
+            if touch { self.wait_for_hold(press.position, window, cx); }
         }
         true
+    }
+
+    /// A finger has no second button. Where it stays at one place it asks for the menu of what is
+    /// there. GPUI gives no long press for a touch that an area has taken.
+    fn wait_for_hold(&self, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+        let input = self.clone();
+        let hold = window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(HOLD).await;
+            let _ = cx.update(|window, cx| {
+                // The timer ends here; the contact that it belongs to must not drop it.
+                let timer = input.state.borrow_mut().hold.take();
+                if timer.is_some() && input.contact(window, cx).is_some_and(|contact| matches!(contact.pointer, PointerId::Touch(_)))
+                    && let Some(canvas) = input.canvas()
+                {
+                    // What the finger began to edit ends first.
+                    input.cancel(window, cx);
+                    if input.activate(window, cx) {
+                        (canvas.send)(canvas.sample(PointerPhase::Context, PointerId::Touch(0), position, Modifiers::default(), 1), window, cx);
+                    }
+                }
+                if let Some(timer) = timer { timer.detach(); }
+            });
+        });
+        self.state.borrow_mut().hold = Some(hold);
     }
 
     /// What the region says of a press that was taken.
@@ -1581,6 +1622,9 @@ impl Input {
             self.cancel_pointer(pointer, window, cx);
             return;
         };
+        if end || sample.distanceX.hypot(sample.distanceY) > HOLD_SLOP {
+            self.state.borrow_mut().hold = None;
+        }
         let mut next = canvas.sample(PointerPhase::Sample, pointer, position, crate::ui::sample_modifiers(sample), 1);
         if self.sample(pointer, next.x, next.y, window, cx) {
             (canvas.send)(next, window, cx);

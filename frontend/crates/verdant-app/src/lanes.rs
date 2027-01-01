@@ -602,6 +602,7 @@ fn install_tempo_input(editor: &Entity<Editor>, bounds: Bounds<Pixels>, hitbox: 
                     let tick = tempo_hit(ed, event.x, event.y, height, tempo_range(&ed.project().tempo_map))
                         .unwrap_or_else(|| ed.session.snap.snap(ed.session.viewport.x_to_tick(event.x)).max(0));
                     ed.run_command(AppCommand::EditTempo(Some(tick)), window, cx);
+                    policy.finish_press();
                     false
                 } else if matches!(intent.operation, SurfaceOperation::MoveTempo | SurfaceOperation::CreateTempo) {
                     begin_tempo(ed, &state, event.pointer, event.x, event.y, height, intent.snap, window, cx)

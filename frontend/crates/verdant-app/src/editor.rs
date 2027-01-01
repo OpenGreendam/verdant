@@ -3634,7 +3634,8 @@ impl Editor {
                 DeviceEvent::Rejected(e) => self.notice(format!("设备切换被拒绝：{e}")),
                 DeviceEvent::RouteChanged => self.notice("音频系统已切换当前设备的输出路线"),
                 DeviceEvent::RealtimeDenied => self.notice("音频设备仍在工作；系统未授予实时线程优先级"),
-                DeviceEvent::CallbackError { message } => self.notice(format!("音频回调：{message}")),
+                // A dropped block is heard, and there is nothing to do about one of them.
+                DeviceEvent::CallbackError { message } => eprintln!("verdant: {message}"),
             }
             cx.notify();
         }

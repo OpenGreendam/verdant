@@ -1113,6 +1113,7 @@ fn pointer_down(
             let cmd = Command::DeleteNotes { track: ed.session.track.clone(), note_ids: vec![id.clone()] };
             ed.session.selection.remove(id);
             ed.commit(ed.revision(), CommandBatch::single("擦除音符", cmd), cx);
+            input.finish_press();
             return false;
         }
         SurfaceOperation::DrawNote => {
@@ -1131,6 +1132,7 @@ fn pointer_down(
     let fx =
         ed.session.handle_pointer(&p, ed.revision(), pointer, InputEvent::PointerDown { hit, music, screen: (x, y), mods: m, click_count: clicks });
     ed.apply_pointer_effects(fx, h.id, window, cx);
+    if ed.interaction.lyric().is_some() { input.finish_press(); }
     ed.session.pointer_owner()==Some(pointer)
 }
 

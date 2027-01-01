@@ -244,13 +244,22 @@ fn insert_label(slot: usize, name: &str, state: String, warning: bool, th: crate
         .child(div().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
 }
 
+/// The inserts and the pan of a strip over its fader. Where the strip is low they stand side by side.
+fn strip_body(low: bool, sound: [gpui::AnyElement; 4], level: [gpui::AnyElement; 2]) -> Vec<gpui::AnyElement> {
+    if !low { return sound.into_iter().chain(level).collect(); }
+    let column = || div().flex_1().min_w_0().min_h_0().flex().flex_col().gap(px(6.0));
+    vec![div().w_full().flex_1().min_h_0().flex().gap(px(10.0))
+        .child(column().children(sound)).child(column().children(level)).into_any_element()]
+}
+
 fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
     let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
-    let mut slots = viewport("master-insert-slots", "主总线插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("master-insert-slots", "主总线插入效果器", ScrollAxis::Vertical).flex().flex_col().gap(px(3.0))
+        .map(|slots| if ed.on_side { slots.flex_1().min_h_0() } else { slots.h(px(108.0)).flex_none() });
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.master_insert_slots().get(slot);
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -310,26 +319,19 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                         .child(peak_str),
                 ),
         )
-        .child(slots)
-        .child(
-            route_button("add-master-insert", "插入效果…", false).icon("plus").aria_label("主总线插入效果…").authority(mixer_authority(ed))
-                .on_click(cx.listener(|ed, _: &Activation, window, cx| {
-                    master_plugin_picker(ed, window.mouse_position(), window, cx);
-                    cx.stop_propagation();
-                })),
-        )
-        .child(numeric_pill(ed, NumericId::MasterPan, CommandArg::None, "mix-master-pan", true, cx))
-        .child(div().h(px(22.0)).flex_none().child(master_pan_control(entity.clone(), master.pan_permille)))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(96.0))
-                .flex()
-                .gap(px(4.0))
-                .child(div().flex_1().child(master_fader(entity.clone(), master.gain_millidecibels)))
-                .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Master))),
-        )
-        .child(numeric_pill(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", true, cx))
+        .children(strip_body(ed.on_side,
+            [slots.into_any_element(),
+                route_button("add-master-insert", "插入效果…", false).icon("plus").aria_label("主总线插入效果…").authority(mixer_authority(ed))
+                    .on_click(cx.listener(|ed, _: &Activation, window, cx| {
+                        master_plugin_picker(ed, window.mouse_position(), window, cx);
+                        cx.stop_propagation();
+                    })).into_any_element(),
+                numeric_pill(ed, NumericId::MasterPan, CommandArg::None, "mix-master-pan", true, cx).into_any_element(),
+                div().h(px(22.0)).flex_none().child(master_pan_control(entity.clone(), master.pan_permille)).into_any_element()],
+            [div().flex_1().min_h(px(96.0)).flex().gap(px(4.0))
+                    .child(div().flex_1().child(master_fader(entity.clone(), master.gain_millidecibels)))
+                    .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Master))).into_any_element(),
+                numeric_pill(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", true, cx).into_any_element()]))
         .child(
             div()
                 .flex()
@@ -386,7 +388,8 @@ fn strip(
     let select = source.clone(); let select_auth = authority.clone();
     let menu = source.clone(); let menu_auth = authority.clone();
     let specs = ed.insert_specs(&id);
-    let mut slots = viewport("insert-slots", "轨道插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("insert-slots", "轨道插入效果器", ScrollAxis::Vertical).flex().flex_col().gap(px(3.0))
+        .map(|slots| if ed.on_side { slots.flex_1().min_h_0() } else { slots.h(px(108.0)).flex_none() });
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.inserts.get(&id).and_then(|s| s.get(slot));
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -460,20 +463,15 @@ fn strip(
                         })),
                 ),
         )
-        .child(slots)
-        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx).icon("plus"))
-        .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
-        .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(96.0))
-                .flex()
-                .gap(px(4.0))
-                .child(div().flex_1().child(fader(entity.clone(), id.clone(), header.gain_millidecibels)))
-                .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Meter(index)))),
-        )
-        .child(numeric_pill(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), true, cx))
+        .children(strip_body(ed.on_side,
+            [slots.into_any_element(),
+                selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx).icon("plus").into_any_element(),
+                numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx).into_any_element(),
+                div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)).into_any_element()],
+            [div().flex_1().min_h(px(96.0)).flex().gap(px(4.0))
+                    .child(div().flex_1().child(fader(entity.clone(), id.clone(), header.gain_millidecibels)))
+                    .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Meter(index)))).into_any_element(),
+                numeric_pill(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), true, cx).into_any_element()]))
         .child(
             div()
                 .flex()

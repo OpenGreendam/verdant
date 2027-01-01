@@ -496,3 +496,38 @@ fn production_wheel_transport_preserves_source_shift_policy_for_pixels_and_lines
         }
     }).unwrap();
 }
+
+#[gpui::test]
+fn a_finger_that_stays_opens_the_menu_and_one_that_moves_does_not(cx: &mut TestAppContext) {
+    for moves in [false, true] {
+        let window = open(cx, false);
+        window.update(cx, |_, window, cx| {
+            touch(window, cx, TouchPhase::Started, point(px(150.0), px(90.0)));
+            if moves { touch(window, cx, TouchPhase::Moved, point(px(170.0), px(90.0))); }
+        }).unwrap();
+        cx.executor().advance_clock(std::time::Duration::from_millis(600));
+        cx.executor().run_until_parked();
+        window.update(cx, |host, window, cx| {
+            assert_eq!(host.editor.read(cx).interaction.menu().is_some(), !moves);
+            touch(window, cx, TouchPhase::Ended, point(px(150.0), px(90.0)));
+            assert_eq!(host.editor.read(cx).interaction.menu().is_some(), !moves, "the release leaves the menu open");
+        }).unwrap();
+        window.update(cx, |host, _, cx| {
+            assert_eq!(note(host, cx).start_tick, 100);
+            assert!(host.editor.read(cx).session.pointer_owner().is_none());
+        }).unwrap();
+    }
+}
+
+#[gpui::test]
+fn two_taps_on_a_note_edit_its_lyric(cx: &mut TestAppContext) {
+    let window = open(cx, false);
+    for _ in 0..2 {
+        window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.lyric().is_none())).unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            touch(window, cx, TouchPhase::Started, point(px(150.0), px(90.0)));
+            touch(window, cx, TouchPhase::Ended, point(px(150.0), px(90.0)));
+        }).unwrap();
+    }
+    window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.lyric().is_some())).unwrap();
+}
