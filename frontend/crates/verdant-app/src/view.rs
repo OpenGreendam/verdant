@@ -365,8 +365,8 @@ impl Editor {
             .inset(0., if captions.is_some() { 0. } else { 6. }, 0., leading as f32)
             // Start: views, history, title.
             .when(!phone, |bar| bar.child(self.view_switcher(false, cx)))
-            .child(command_icon(self, AppCommand::Undo, "undo-2", "撤销 (Ctrl+Z)", "undo", None, cx))
-            .child(command_icon(self, AppCommand::Redo, "redo-2", "重做 (Ctrl+Shift+Z)", "redo", None, cx))
+            .child(command_icon(self, AppCommand::Undo, "undo-2", format!("撤销 ({})", crate::shortcuts::platform_keys("Ctrl+Z")), "undo", None, cx))
+            .child(command_icon(self, AppCommand::Redo, "redo-2", format!("重做 ({})", crate::shortcuts::platform_keys("Ctrl+Shift+Z")), "redo", None, cx))
             .when(medium_up, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-title-l", chrome, cx).max_w(px(24.0))).child(window_title))
             // Empty header stretches move the window.
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx)))
@@ -1736,12 +1736,16 @@ mod prompt_focus_tests {
             assert!(window.context_stack().iter().any(|context| context.primary().is_some_and(|entry| entry.key == "Verdant")),
                 "the restored focus must be in the rendered dispatch tree: {:?}", window.context_stack());
         }).unwrap();
+        // The fixture has an instrument, and a save waits for its chain.
+        let editor = window.update(cx, |host, _, _| host.editor.clone()).unwrap();
+        crate::native_test_support::wait_for_transport_ready(window, cx, &editor);
         let path = window.update(cx, |host, _, cx| host.editor.read(cx).project_path.clone().unwrap()).unwrap();
         let before = file_identity(&path);
-        cx.simulate_keystrokes(window.into(), "ctrl-s");
+        cx.simulate_keystrokes(window.into(), "secondary-s");
         crate::native_test_support::frames(window, cx);
+        let said = editor.update(cx, |editor, _| crate::native_test_support::transport_diagnostics(editor));
         assert_ne!(before, file_identity(&path),
-            "Ctrl+S after the real prompt round trip atomically replaces the project");
+            "The save shortcut after the real prompt round trip atomically replaces the project: {said}");
         let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(saved["revision"], 1);
         assert_eq!(saved["tracks"][0]["name"], "音😺乐");

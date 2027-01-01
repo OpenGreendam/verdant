@@ -132,10 +132,10 @@ pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: cra
     use crate::ui_controls::WidthClass as W2;
     let open = |label: &'static str, menu| MenuItem::action(label, AppCommand::OpenMenu(menu));
     let mut items = vec![
-        MenuItem::action("新建工程", AppCommand::NewProject).with_hint("Ctrl+N"),
-        MenuItem::file("打开工程…", FileAction::Open).with_hint("Ctrl+O"),
-        MenuItem::action("保存", AppCommand::Save).with_hint("Ctrl+S"),
-        MenuItem::action("另存为…", AppCommand::SaveAs).with_hint("Ctrl+Shift+S"),
+        MenuItem::action("新建工程", AppCommand::NewProject).with_keys("Ctrl+N"),
+        MenuItem::file("打开工程…", FileAction::Open).with_keys("Ctrl+O"),
+        MenuItem::action("保存", AppCommand::Save).with_keys("Ctrl+S"),
+        MenuItem::action("另存为…", AppCommand::SaveAs).with_keys("Ctrl+Shift+S"),
         MenuItem::separator(),
         open("文件", T::File), open("编辑", T::Edit), open("轨道", T::Track),
         open("声库与词", T::VoiceLyrics), open("视图", T::ViewTransport),
@@ -173,15 +173,15 @@ pub(crate) fn file_menu_items(prefs: &crate::files::Prefs) -> Vec<MenuItem> {
         }).collect()
     };
     vec![
-        MenuItem::action("新建工程", AppCommand::NewProject).with_hint("Ctrl+N"),
-        MenuItem::file("打开工程（.verp）…", FileAction::Open).with_hint("Ctrl+O"),
+        MenuItem::action("新建工程", AppCommand::NewProject).with_keys("Ctrl+N"),
+        MenuItem::file("打开工程（.verp）…", FileAction::Open).with_keys("Ctrl+O"),
         MenuItem::submenu("最近打开", recent_items),
         MenuItem::action("内建示例 / 试听工程…", AppCommand::ChooseExample),
         MenuItem::separator(),
-        MenuItem::action("保存", AppCommand::Save).with_hint("Ctrl+S"),
-        MenuItem::action("另存为…", AppCommand::SaveAs).with_hint("Ctrl+Shift+S"),
+        MenuItem::action("保存", AppCommand::Save).with_keys("Ctrl+S"),
+        MenuItem::action("另存为…", AppCommand::SaveAs).with_keys("Ctrl+Shift+S"),
         MenuItem::action("还原到手动保存版本", AppCommand::RevertProject),
-        MenuItem::action("恢复工程…", AppCommand::RecoverProjects).with_hint("Ctrl+Alt+O"),
+        MenuItem::action("恢复工程…", AppCommand::RecoverProjects).with_keys("Ctrl+Alt+O"),
         MenuItem::separator(),
         MenuItem::submenu("导入", SCORE_FORMATS.into_iter().map(|(format, name)|
             MenuItem::file(format!("从 {name} 导入…"), FileAction::Import(format))).collect()),
@@ -189,8 +189,8 @@ pub(crate) fn file_menu_items(prefs: &crate::files::Prefs) -> Vec<MenuItem> {
         MenuItem::separator(),
         MenuItem::submenu("导出", SCORE_FORMATS.into_iter().map(|(format, name)|
             MenuItem::file(format!("导出成 {name}…"), FileAction::Export(format))).collect()),
-        MenuItem::action("导出 WAV（含插件）…", AppCommand::ExportSettings).with_hint("Ctrl+Alt+E"),
-        MenuItem::action("导出 Verdant 工程副本 (.verp)…", AppCommand::ExportProject).with_hint("Ctrl+Shift+E"),
+        MenuItem::action("导出 WAV（含插件）…", AppCommand::ExportSettings).with_keys("Ctrl+Alt+E"),
+        MenuItem::action("导出 Verdant 工程副本 (.verp)…", AppCommand::ExportProject).with_keys("Ctrl+Shift+E"),
         MenuItem::action("导入 / 导出报告…", AppCommand::Integration(I::Report)),
     ]
 }
@@ -226,6 +226,8 @@ impl MenuItem {
         Self::new(label, Some(MenuCommand::Submenu(items))).enabled(enabled)
     }
     pub fn with_hint(mut self, hint: impl Into<SharedString>) -> Self { self.hint = hint.into(); self }
+    /// The keys that do the same, in the words of the platform.
+    pub fn with_keys(self, keys: &'static str) -> Self { self.with_hint(crate::shortcuts::platform_keys(keys)) }
     pub fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
     pub fn checked(mut self, on: bool) -> Self { self.checked = Some(on); self }
     pub fn disabled(label: impl Into<SharedString>) -> Self { Self::new(label, None) }
@@ -573,22 +575,22 @@ impl Editor {
         let tick = self.session.snap.snap(self.tempo().tick_at(self.playhead_seconds())).max(0);
         let has_sel = !self.session.selection.is_empty();
         vec![
-            MenuItem::action("撤销", AppCommand::Undo).with_hint("Ctrl+Z").enabled(self.store().undo_depth() > 0),
-            MenuItem::action("重做", AppCommand::Redo).with_hint("Ctrl+Shift+Z").enabled(self.store().redo_depth() > 0),
-            MenuItem::action("撤销历史…", AppCommand::ShowHistory).with_hint("Ctrl+Shift+H"),
+            MenuItem::action("撤销", AppCommand::Undo).with_keys("Ctrl+Z").enabled(self.store().undo_depth() > 0),
+            MenuItem::action("重做", AppCommand::Redo).with_keys("Ctrl+Shift+Z").enabled(self.store().redo_depth() > 0),
+            MenuItem::action("撤销历史…", AppCommand::ShowHistory).with_keys("Ctrl+Shift+H"),
             MenuItem::separator(),
-            MenuItem::action("剪切", AppCommand::Cut).with_hint("Ctrl+X").enabled(has_sel),
-            MenuItem::action("复制", AppCommand::Copy).with_hint("Ctrl+C").enabled(has_sel),
-            MenuItem::action("粘贴", AppCommand::Paste).with_hint("Ctrl+V").enabled(!self.note_clipboard.is_empty()),
-            MenuItem::action("重复选区", AppCommand::Duplicate).with_hint("Ctrl+D").enabled(has_sel),
+            MenuItem::action("剪切", AppCommand::Cut).with_keys("Ctrl+X").enabled(has_sel),
+            MenuItem::action("复制", AppCommand::Copy).with_keys("Ctrl+C").enabled(has_sel),
+            MenuItem::action("粘贴", AppCommand::Paste).with_keys("Ctrl+V").enabled(!self.note_clipboard.is_empty()),
+            MenuItem::action("重复选区", AppCommand::Duplicate).with_keys("Ctrl+D").enabled(has_sel),
             MenuItem::action("删除", AppCommand::DeleteSelection).with_hint("Del").enabled(has_sel),
-            MenuItem::action("全选", AppCommand::SelectAll).with_hint("Ctrl+A"),
+            MenuItem::action("全选", AppCommand::SelectAll).with_keys("Ctrl+A"),
             MenuItem::separator(),
             MenuItem::header("音符"),
-            MenuItem::action("在播放头分割", AppCommand::SplitAt(tick)).with_hint("Ctrl+Shift+J").enabled(has_sel),
-            MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_hint("Ctrl+J").enabled(has_sel),
+            MenuItem::action("在播放头分割", AppCommand::SplitAt(tick)).with_keys("Ctrl+Shift+J").enabled(has_sel),
+            MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_keys("Ctrl+J").enabled(has_sel),
             MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_hint("Q").enabled(has_sel),
-            MenuItem::action("闭合一格内间隙", AppCommand::CloseGaps).with_hint("Alt+Q").enabled(has_sel),
+            MenuItem::action("闭合一格内间隙", AppCommand::CloseGaps).with_keys("Alt+Q").enabled(has_sel),
             MenuItem::action("消除重叠", AppCommand::RemoveOverlaps).with_hint("Shift+Q").enabled(has_sel),
             MenuItem::action("静音 / 取消静音", AppCommand::MuteNotes).enabled(has_sel),
             MenuItem::action("试听所选音高", AppCommand::Integration(I::AuditionSelection)).enabled(has_sel),
@@ -625,7 +627,7 @@ impl Editor {
             MenuItem::action("自动化曲线", AppCommand::Integration(I::Automation)),
             MenuItem::separator(),
             MenuItem::submenu("音符组", vec![
-                MenuItem::action("从选中音符创建音符组", AppCommand::CreatePart).with_hint("Ctrl+G").enabled(!self.session.selection.is_empty()),
+                MenuItem::action("从选中音符创建音符组", AppCommand::CreatePart).with_keys("Ctrl+G").enabled(!self.session.selection.is_empty()),
                 MenuItem::action("音符组名称…", AppCommand::RenamePart).enabled(part),
                 MenuItem::action("精确位置…", AppCommand::MovePart).enabled(part),
                 MenuItem::action("精确裁剪…", AppCommand::TrimPart).enabled(part),
@@ -635,7 +637,7 @@ impl Editor {
                 MenuItem::action("链接复制音符组", AppCommand::DuplicatePart(true)).enabled(part),
                 MenuItem::action("独立复制音符组", AppCommand::DuplicatePart(false)).enabled(part),
                 MenuItem::action("取消音符组链接", AppCommand::UnlinkPart).enabled(part),
-                MenuItem::action("解散音符组（保留音符）", AppCommand::DissolvePart).with_hint("Ctrl+Shift+G").enabled(part),
+                MenuItem::action("解散音符组（保留音符）", AppCommand::DissolvePart).with_keys("Ctrl+Shift+G").enabled(part),
                 MenuItem::action("删除音符组", AppCommand::DeletePart).enabled(part),
             ]),
             MenuItem::submenu("音频片段", vec![
@@ -672,7 +674,7 @@ impl Editor {
             MenuItem::action("导入 verdant-voice 声库…", AppCommand::Integration(I::InstallVoice)),
             MenuItem::separator(),
             MenuItem::header("读音"),
-            MenuItem::action("按歌词转换音素", AppCommand::ConvertPhonemes).with_hint("Ctrl+R"),
+            MenuItem::action("按歌词转换音素", AppCommand::ConvertPhonemes).with_keys("Ctrl+R"),
             MenuItem::action("读音器与默认语言…", AppCommand::Integration(I::Phonemizers)),
             MenuItem::submenu("多语言分段", vec![
                 MenuItem::action("添加分段映射…", AppCommand::Integration(I::AddSegment)),
@@ -685,7 +687,7 @@ impl Editor {
             ]),
             MenuItem::separator(),
             MenuItem::header("歌词"),
-            MenuItem::action("批量填写歌词（按词 / 空格）…", AppCommand::BatchLyrics(false)).with_hint("Ctrl+L").enabled(has_sel),
+            MenuItem::action("批量填写歌词（按词 / 空格）…", AppCommand::BatchLyrics(false)).with_keys("Ctrl+L").enabled(has_sel),
             MenuItem::action("逐字填写歌词（每字一音）…", AppCommand::BatchLyrics(true)).enabled(has_sel),
             MenuItem::action("歌词循环左移", AppCommand::ShiftLyrics(false)).enabled(several),
             MenuItem::action("歌词循环右移", AppCommand::ShiftLyrics(true)).enabled(several),
@@ -731,8 +733,8 @@ impl Editor {
             MenuItem::header("走带"),
             MenuItem::boolean_command("循环播放", AppCommand::ToggleLoop, pb.looping),
             MenuItem::action("以选中音符设为循环范围", AppCommand::RepeatSelection).enabled(!self.session.selection.is_empty()),
-            MenuItem::action("在播放头设循环起点", AppCommand::LoopStart(Some(tick))).with_hint("Ctrl+K ["),
-            MenuItem::action("在播放头设循环终点", AppCommand::LoopEnd(Some(tick))).with_hint("Ctrl+K ]"),
+            MenuItem::action("在播放头设循环起点", AppCommand::LoopStart(Some(tick))).with_keys("Ctrl+K ["),
+            MenuItem::action("在播放头设循环终点", AppCommand::LoopEnd(Some(tick))).with_keys("Ctrl+K ]"),
             MenuItem::boolean_command("节拍器", AppCommand::ToggleMetronome, pb.metronome),
             MenuItem::action("当前位置速度 (BPM)…", AppCommand::EditTempo(Some(tick))),
             MenuItem::action("当前位置拍号…", AppCommand::EditMeter(Some(tick))),

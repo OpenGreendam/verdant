@@ -343,25 +343,33 @@ jobs:
         env:
           VERDANT_VOICE_BANK_SHA256: e2415c3917dd102861ce8043b0c0daf497b18a0903f7255f314baf72cb73bbc1
         run: |
+          # A filter or a target that no longer names a test would pass without one.
+          tests() {
+            cargo test --offline --locked --release "$@" 2>&1 | tee "$RUNNER_TEMP/tests.log"
+            if ! grep -Eq '^running [1-9]' "$RUNNER_TEMP/tests.log"; then
+              echo "::error::no test ran for: $*"
+              return 1
+            fi
+          }
           # Check filesystem and launcher portability before the full GUI build.
-          cargo test --offline --locked --release -p verdant-agent-skills
-          cargo test --offline --locked --release -p verdant-cli --test entrypoints
+          tests -p verdant-agent-skills
+          tests -p verdant-cli --test entrypoints
           # Exercise real shared-memory attachment before the full GUI build.
-          cargo test --offline --locked --release -p verdant-plugins --lib shm::tests
+          tests -p verdant-plugins --lib shm::
           cargo build --offline --locked --release -p verdant-app -p verdant-cli -p verdant-worker -p verdant-plughost -p verdant-voice -p verdant-release
-          cargo test --offline --locked --release -p verdant-cli --test native_studio
-          cargo test --offline --locked --release -p verdant-media --test advanced_edits
-          cargo test --offline --locked --release -p verdant-service audio_edit::
-          cargo test --offline --locked --release -p verdant-service studio::tests
-          cargo test --offline --locked --release -p verdant-plugins --test factory_presets factory_library_is_complete_distinct_and_audible
+          tests -p verdant-cli --test native_studio
+          tests -p verdant-media --test advanced_edits
+          tests -p verdant-service audio_edit::
+          tests -p verdant-service studio::tests
+          tests -p verdant-plugins --test factory_presets factory_library_is_complete_distinct_and_audible
           host="$PWD/target/release/verdant-plughost"
           if [ "$RUNNER_OS" = Windows ]; then host="$host.exe"; fi
-          VERDANT_PLUGIN_HOST="$host" cargo test --offline --locked --release -p verdant-plugins --test builtin_signal export_hosts_process_at_each_admitted_rate_without_entering_the_live_graph
-          cargo test --offline --locked --release -p verdant-session
+          VERDANT_PLUGIN_HOST="$host" tests -p verdant-plugins --test builtin_signal export_hosts_process_at_each_admitted_rate_without_entering_the_live_graph
+          tests -p verdant-session
           # Exercise the complete application suite on every native runner,
           # including the compiled Proto-UI 0.4 regressions.
-          cargo test --offline --locked --release -p verdant-app --bin verdant-gui -- --test-threads=1
-          cargo test --offline --locked --release -p verdant-worker --bin verdant-worker --test voice_package
+          tests -p verdant-app --lib -- --test-threads=1
+          tests -p verdant-worker --lib --test voice_package
       - name: Assemble and check the native package
         env:
           VERDANT_PACKAGE_TARGET: ${{ matrix.target }}
