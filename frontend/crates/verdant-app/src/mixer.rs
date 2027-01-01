@@ -258,20 +258,34 @@ struct PhoneStrip {
 }
 
 impl PhoneStrip {
-    fn width(side: bool) -> f32 { if side { 184.0 } else { 109.0 } }
+    /// The strips and the master share the page, within what a fader and its parts need.
+    fn width(ed: &Editor) -> f32 {
+        let count = ed.project().tracks.len() as f32 + 1.0;
+        let (least, most) = if ed.on_side { (180.0, 236.0) } else { (109.0, 200.0) };
+        ((ed.page_width - 8.0) / count - 8.0).clamp(least, most)
+    }
+
+    fn pan(permille: i32, control: gpui::AnyElement, th: Theme) -> gpui::AnyElement {
+        div().w_full().flex_none().flex().flex_col().gap(px(2.0))
+            .child(div().flex().justify_between().text_xs().text_color(th.text_secondary)
+                .child("声像").child(crate::ui_controls::format_pan_percent(permille as f64 / 10.0)))
+            .child(div().w_full().h(px(22.0)).child(control)).into_any_element()
+    }
 
     /// Upright the parts stand over each other. On its side the strip is low, so its fader takes
     /// the whole height beside them.
     fn parts(self, side: bool) -> Vec<gpui::AnyElement> {
-        let pan = div().w_full().h(px(22.0)).flex_none().child(self.pan).into_any_element();
-        let level = div().flex_1().min_h(px(72.0)).flex().gap(px(4.0))
-            .child(div().flex_1().child(self.fader)).child(div().w(px(16.0)).h_full().child(self.meter));
+        // The level reads below its fader.
+        let level = div().flex_1().min_h(px(72.0)).flex().flex_col().gap(px(2.0))
+            .child(div().flex_1().min_h_0().flex().gap(px(4.0))
+                .child(div().flex_1().child(self.fader)).child(div().w(px(10.0)).h_full().child(self.meter)))
+            .child(self.gain).into_any_element();
         if !side {
-            return vec![self.head, self.effects, pan, level.into_any_element(), self.gain, self.switches];
+            return vec![self.head, self.effects, level, self.pan, self.switches];
         }
         vec![self.head, div().w_full().flex_1().min_h_0().flex().gap(px(8.0))
-            .child(div().w(px(72.0)).flex_none().min_h_0().flex().flex_col().gap(px(8.0))
-                .child(self.effects).child(div().flex_1().min_h_0()).child(self.gain).child(pan).child(self.switches))
+            .child(div().flex_1().min_h_0().flex().flex_col().gap(px(8.0))
+                .child(self.effects).child(div().flex_1().min_h_0()).child(self.pan).child(self.switches))
             .child(level).into_any_element()]
     }
 }
@@ -331,14 +345,14 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
         let strip = PhoneStrip {
             head: div().h(gpui::rems(1.75)).flex_none().flex().items_center().text_sm().font_weight(FontWeight::SEMIBOLD).child("主总线").into_any_element(),
             effects: div().w_full().flex_shrink(1.0).min_h_0().flex().flex_col().gap(px(4.0)).when(!none, |d| d.child(slots)).child(add).into_any_element(),
-            pan: master_pan_control(entity.clone(), master.pan_permille).into_any_element(),
+            pan: PhoneStrip::pan(master.pan_permille, master_pan_control(entity.clone(), master.pan_permille).into_any_element(), th),
             fader: master_fader(entity.clone(), master.gain_millidecibels).into_any_element(),
             meter: ed.playback.anchor(crate::clock::Surface::Master).into_any_element(),
             gain: crate::ui_controls::numeric_readout(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", cx).into_any_element(),
             switches: toggle_button(ed, ToggleTarget::MasterMute, "M", "master-mute", cx).aria_label("主总线静音").into_any_element(),
         };
-        return crate::ui::adw::card("mixer-master", 6.0).w(px(PhoneStrip::width(ed.on_side))).flex_none().h_full()
-            .inset(8.0, 8.0, 8.0, 8.0).children(strip.parts(ed.on_side));
+        return crate::ui::adw::card("mixer-master", 6.0).w(px(PhoneStrip::width(ed))).flex_none().h_full()
+            .inset(10.0, 10.0, 10.0, 10.0).children(strip.parts(ed.on_side));
     }
     if specs.is_empty() {
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无主总线插入"));
@@ -475,7 +489,7 @@ fn strip(
     }
 
     let row = crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
-        .selected(selected).w(px(if phone { PhoneStrip::width(ed.on_side) } else { STRIP_W })).flex_none().h_full()
+        .selected(selected).w(px(if phone { PhoneStrip::width(ed) } else { STRIP_W })).flex_none().h_full()
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
         .on_press(move |_, window, cx| {
             if window.default_prevented() { return; }
@@ -502,7 +516,7 @@ fn strip(
                     if ed.select_track(effects_track.clone(), cx) { ed.show_bottom(crate::editor::Bottom::Devices, window, cx); }
                     cx.stop_propagation();
                 })).into_any_element(),
-            pan: pan_control(entity.clone(), id.clone(), header.pan_permille).into_any_element(),
+            pan: PhoneStrip::pan(header.pan_permille, pan_control(entity.clone(), id.clone(), header.pan_permille).into_any_element(), th),
             fader: fader(entity.clone(), id.clone(), header.gain_millidecibels).into_any_element(),
             meter: ed.playback.anchor(crate::clock::Surface::Meter(index)).into_any_element(),
             gain: crate::ui_controls::numeric_readout(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), cx).into_any_element(),

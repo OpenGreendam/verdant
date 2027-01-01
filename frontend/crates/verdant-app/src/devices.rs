@@ -1390,6 +1390,9 @@ fn add_button(ed: &Editor, track: &TrackId, slot: usize, cx: &mut Context<Editor
         chain_command(ed, track.clone(), ChainAction::Add(slot), cx)).into_any_element()
 }
 
+/// The name of the track, the headings and the cards start on one line.
+const DEVICE_EDGE: f32 = 12.0;
+
 /// The device view for the selected track.
 pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window, cx: &mut Context<Editor>) -> gpui::AnyElement {
     let th = ed.theme;
@@ -1415,17 +1418,17 @@ pub fn device_view(ed: &mut Editor, editor: &Entity<Editor>, window: &mut Window
     crate::ui::adw::pane("device-view").role(Role::Group).aria_label(format!("{name} 的效果器链"))
         .track_focus(&ed.focus_devices)
         .size_full().stack(0.).corners(crate::window_chrome::pane_corners(ed.window_chrome, true))
-        .child(div().h(gpui::rems(40.0/16.)).flex_none().px(gpui::rems(16.0/16.)).flex().items_center().gap(gpui::rems(8.0/16.))
-            .child(svg().path(icon("sliders-horizontal")).size(gpui::rems(15.0/16.)).text_color(th.text_secondary))
-            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
-            .child(div().flex_1().min_w_0().truncate().text_sm().text_color(th.text_secondary).child(if count == 0 { "· 还没有效果器".to_string() } else { format!("· {count} 个效果器，信号从左到右") }))
+        .child(div().h(gpui::rems(44.0/16.)).flex_none().px(px(DEVICE_EDGE)).flex().items_center().gap(gpui::rems(8.0/16.))
+            .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(name))
             .when(!empty, |d| d.child(add_button(ed, &track, count, cx))))
         .child((if empty {
             // The choices wrap to the width there is.
             viewport("effect-picker", "效果器链", ScrollAxis::Vertical)
         } else {
             viewport("device-chain", "效果器链", ScrollAxis::Both)
-        }).flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).px(gpui::rems(12.0/16.)).pb(gpui::rems(12.0/16.))
+        }).flex_1().min_h_0().flex().items_start().gap(gpui::rems(12.0/16.)).pb(px(DEVICE_EDGE))
+            // The groups of the choice keep this edge themselves.
+            .when(!empty, |chain| chain.px(px(DEVICE_EDGE)))
             .children(cards)
             .when(empty, |d| d.child(effect_picker(ed, &track, cx))))
         .into_any_element()

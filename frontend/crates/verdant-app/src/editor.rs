@@ -603,6 +603,8 @@ pub struct Editor {
     pub typing_low: bool,
     /// The widest a panel of the dock may be in this window.
     pub dock_column_max: f32,
+    /// The width of the page on a phone: what the window has beside its views.
+    pub page_width: f32,
     /// The side panel open as a drawer while panels are not docked.
     pub drawer: Option<crate::ui_controls::Drawer>,
     /// On phones the parameter lanes lie over the roll while they are wanted.
@@ -847,6 +849,7 @@ impl Editor {
             on_side: false,
             typing_low: false,
             dock_column_max: f32::MAX,
+            page_width: 0.0,
             drawer: None,
             lane_tray: false,
             page_from: 0.0,
