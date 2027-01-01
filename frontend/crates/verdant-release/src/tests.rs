@@ -391,6 +391,7 @@ fn an_android_package_holds_only_its_named_members_and_the_pinned_runtime() {
     // Everything is in its place, and the runtime is still not the official one.
     assert!(refusal(name, package(&[])).contains("not pinned"));
     assert!(refusal(name, package(&[("lib/arm64-v8a/libextra.so", b"\x7fELF")])).contains("unapproved release artifact"));
+    assert!(refusal(name, package(&[("assets/share/bundled-voice/bank.safetensors", b"synthetic")])).contains("cannot authorize itself"));
     assert!(refusal(name, zip(&[("classes.dex", b"synthetic")])).contains("omits"));
     assert!(refusal("other.apk", package(&[])).contains("filename differs"));
 }

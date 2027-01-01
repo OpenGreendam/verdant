@@ -67,6 +67,7 @@ gpui_platform.workspace = true
 env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
+verdant-worker = { path = "../verdant-worker" }
 gpui_android = { path = "../gpui_android" }
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15"

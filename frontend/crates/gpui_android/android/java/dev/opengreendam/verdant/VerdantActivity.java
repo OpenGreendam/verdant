@@ -44,6 +44,8 @@ public class VerdantActivity extends NativeActivity {
     }
 
     private VerdantInputView inputView;
+    /** A field has the input. Without one the system must not open the keyboard by itself. */
+    private boolean typing;
     private final Editable editable = new SpannableStringBuilder();
     private int imeInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     private int imeOptions =
@@ -96,12 +98,24 @@ public class VerdantActivity extends NativeActivity {
         });
     }
 
+    /** Chooses the symbols of the status and navigation bar for what the window paints behind them. */
+    @SuppressWarnings("deprecation")
+    public void setDarkSystemBars(final boolean dark) {
+        runOnUiThread(() -> {
+            View decor = getWindow().getDecorView();
+            int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(dark ? flags & ~light : flags | light);
+        });
+    }
+
     /** Requests that the Android soft keyboard be shown with an active InputConnection. */
     public void showSoftKeyboard() {
         runOnUiThread(() -> {
             if (inputView == null) {
                 return;
             }
+            typing = true;
             inputView.requestFocus();
             InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -120,6 +134,10 @@ public class VerdantActivity extends NativeActivity {
             if (imm != null) {
                 View target = inputView != null ? inputView : getWindow().getDecorView();
                 imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+                if (typing && inputView != null) {
+                    typing = false;
+                    imm.restartInput(inputView);
+                }
             }
         });
     }
@@ -200,6 +218,7 @@ public class VerdantActivity extends NativeActivity {
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
             intent.addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try {
                 startActivityForResult(intent, requestCode);
@@ -263,13 +282,13 @@ public class VerdantActivity extends NativeActivity {
                     for (int i = 0; i < clip.getItemCount(); i++) {
                         Uri uri = clip.getItemAt(i).getUri();
                         if (uri != null) {
-                            takePersistablePermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            takePersistablePermission(uri);
                             uris.add(uri.toString());
                         }
                     }
                 } else if (data.getData() != null) {
                     Uri uri = data.getData();
-                    takePersistablePermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    takePersistablePermission(uri);
                     uris.add(uri.toString());
                 }
             }
@@ -278,21 +297,23 @@ public class VerdantActivity extends NativeActivity {
             String uriString = null;
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
-                takePersistablePermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                takePersistablePermission(uri);
                 uriString = uri.toString();
             }
             safeNativeSafCreated(request.requestId, uriString);
         }
     }
 
-    private void takePersistablePermission(Uri uri, int modeFlags) {
-        try {
-            getContentResolver().takePersistableUriPermission(uri, modeFlags);
-        } catch (SecurityException ignored) {
-            // Transient SAF grants do not always allow persistable permissions.
+    /** Keeps the access over a restart: with writing, or else for reading only. */
+    private void takePersistablePermission(Uri uri) {
+        final int read = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        for (int flags : new int[] {read | Intent.FLAG_GRANT_WRITE_URI_PERMISSION, read}) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, flags);
+                return;
+            } catch (SecurityException ignored) {
+                // Not every provider grants this.
+            }
         }
     }
 
@@ -308,11 +329,14 @@ public class VerdantActivity extends NativeActivity {
 
         @Override
         public boolean onCheckIsTextEditor() {
-            return true;
+            return typing;
         }
 
         @Override
         public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            if (!typing) {
+                return null;
+            }
             outAttrs.inputType = imeInputType;
             outAttrs.imeOptions = imeOptions;
             int selStart = Selection.getSelectionStart(editable);

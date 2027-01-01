@@ -4,9 +4,11 @@
 //! Master bus owns a real Master Fader, Master Pan, Master Mute, Master
 //! Inserts and stereo peak/clip metering shared with offline WAV export.
 
+#[cfg(test)]
+use gpui::MouseButton;
 use gpui::{
     Context, Entity, FontWeight,
-    IntoElement, MouseButton, Role,
+    IntoElement, Role,
     SharedString, div, point, prelude::*, px,
 };
 #[cfg(test)]
@@ -244,13 +246,44 @@ fn insert_label(slot: usize, name: &str, state: String, warning: bool, th: crate
         .child(div().truncate().text_color(if warning { th.warning } else { th.text_secondary }).child(state))
 }
 
+/// A strip of a phone: every value has one control, and a few strips stand side by side.
+struct PhoneStrip {
+    head: gpui::AnyElement,
+    effects: gpui::AnyElement,
+    pan: gpui::AnyElement,
+    fader: gpui::AnyElement,
+    meter: gpui::AnyElement,
+    gain: gpui::AnyElement,
+    switches: gpui::AnyElement,
+}
+
+impl PhoneStrip {
+    fn width(side: bool) -> f32 { if side { 184.0 } else { 109.0 } }
+
+    /// Upright the parts stand over each other. On its side the strip is low, so its fader takes
+    /// the whole height beside them.
+    fn parts(self, side: bool) -> Vec<gpui::AnyElement> {
+        let pan = div().w_full().h(px(22.0)).flex_none().child(self.pan).into_any_element();
+        let level = div().flex_1().min_h(px(72.0)).flex().gap(px(4.0))
+            .child(div().flex_1().child(self.fader)).child(div().w(px(16.0)).h_full().child(self.meter));
+        if !side {
+            return vec![self.head, self.effects, pan, level.into_any_element(), self.gain, self.switches];
+        }
+        vec![self.head, div().w_full().flex_1().min_h_0().flex().gap(px(8.0))
+            .child(div().w(px(72.0)).flex_none().min_h_0().flex().flex_col().gap(px(8.0))
+                .child(self.effects).child(div().flex_1().min_h_0()).child(self.gain).child(pan).child(self.switches))
+            .child(level).into_any_element()]
+    }
+}
+
 fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) -> impl IntoElement {
     let th = ed.theme;
     let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let specs = ed.master_insert_specs();
     let master = ed.master_bus();
     let (peak_str, clipped) = peak_db_label(ed.master_meter);
-    let mut slots = viewport("master-insert-slots", "主总线插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("master-insert-slots", "主总线插入效果器", ScrollAxis::Vertical).flex().flex_col().gap(px(3.0))
+        .map(|slots| if phone { slots.flex_shrink(1.0).min_h_0().max_h(px(108.0)) } else { slots.h(px(108.0)).flex_none() });
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.master_insert_slots().get(slot);
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -288,12 +321,31 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                 ),
         );
     }
+    if phone {
+        let none = specs.is_empty();
+        let add = route_button("add-master-insert", "效果", false).aria_label("主总线插入效果…").authority(mixer_authority(ed))
+            .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                master_plugin_picker(ed, event.position(), window, cx);
+                cx.stop_propagation();
+            }));
+        let strip = PhoneStrip {
+            head: div().h(gpui::rems(1.75)).flex_none().flex().items_center().text_sm().font_weight(FontWeight::SEMIBOLD).child("主总线").into_any_element(),
+            effects: div().w_full().flex_shrink(1.0).min_h_0().flex().flex_col().gap(px(4.0)).when(!none, |d| d.child(slots)).child(add).into_any_element(),
+            pan: master_pan_control(entity.clone(), master.pan_permille).into_any_element(),
+            fader: master_fader(entity.clone(), master.gain_millidecibels).into_any_element(),
+            meter: ed.playback.anchor(crate::clock::Surface::Master).into_any_element(),
+            gain: crate::ui_controls::numeric_readout(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", cx).into_any_element(),
+            switches: toggle_button(ed, ToggleTarget::MasterMute, "M", "master-mute", cx).aria_label("主总线静音").into_any_element(),
+        };
+        return crate::ui::adw::card("mixer-master", 6.0).w(px(PhoneStrip::width(ed.on_side))).flex_none().h_full()
+            .inset(8.0, 8.0, 8.0, 8.0).children(strip.parts(ed.on_side));
+    }
     if specs.is_empty() {
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无主总线插入"));
     }
 
     crate::ui::adw::card("mixer-master", 6.0)
-        .when(!phone, |card| card.w(px(STRIP_W + 12.0))).when(phone, |card| card.flex_1().min_w_0())
+        .w(px(STRIP_W + 12.0))
         .h_full()
         .inset(10.0, 10.0, 10.0, 10.0)
         .child(
@@ -310,26 +362,18 @@ fn master_strip(ed: &Editor, entity: &Entity<Editor>, cx: &mut Context<Editor>) 
                         .child(peak_str),
                 ),
         )
-        .child(slots)
-        .child(
-            route_button("add-master-insert", "插入效果…", false).icon("plus").aria_label("主总线插入效果…").authority(mixer_authority(ed))
-                .on_click(cx.listener(|ed, _: &Activation, window, cx| {
-                    master_plugin_picker(ed, window.mouse_position(), window, cx);
-                    cx.stop_propagation();
-                })),
-        )
-        .child(numeric_pill(ed, NumericId::MasterPan, CommandArg::None, "mix-master-pan", true, cx))
-        .child(div().h(px(22.0)).flex_none().child(master_pan_control(entity.clone(), master.pan_permille)))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(96.0))
-                .flex()
-                .gap(px(4.0))
-                .child(div().flex_1().child(master_fader(entity.clone(), master.gain_millidecibels)))
-                .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Master))),
-        )
-        .child(numeric_pill(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", true, cx))
+        .children([slots.into_any_element(),
+                route_button("add-master-insert", "插入效果…", false).icon("plus").aria_label("主总线插入效果…").authority(mixer_authority(ed))
+                    .on_click(cx.listener(|ed, _: &Activation, window, cx| {
+                        master_plugin_picker(ed, window.mouse_position(), window, cx);
+                        cx.stop_propagation();
+                    })).into_any_element(),
+                numeric_pill(ed, NumericId::MasterPan, CommandArg::None, "mix-master-pan", true, cx).into_any_element(),
+                div().h(px(22.0)).flex_none().child(master_pan_control(entity.clone(), master.pan_permille)).into_any_element(),
+                div().flex_1().min_h(px(96.0)).flex().gap(px(4.0))
+                    .child(div().flex_1().child(master_fader(entity.clone(), master.gain_millidecibels)))
+                    .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Master))).into_any_element(),
+                numeric_pill(ed, NumericId::MasterGainDb, CommandArg::None, "mix-master-gain", true, cx).into_any_element()])
         .child(
             div()
                 .flex()
@@ -385,8 +429,10 @@ fn strip(
     let header_menu = id.clone();
     let select = source.clone(); let select_auth = authority.clone();
     let menu = source.clone(); let menu_auth = authority.clone();
+    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
     let specs = ed.insert_specs(&id);
-    let mut slots = viewport("insert-slots", "轨道插入效果器", ScrollAxis::Vertical).h(px(108.0)).flex_none().flex().flex_col().gap(px(3.0));
+    let mut slots = viewport("insert-slots", "轨道插入效果器", ScrollAxis::Vertical).flex().flex_col().gap(px(3.0))
+        .map(|slots| if phone { slots.flex_shrink(1.0).min_h_0().max_h(px(108.0)) } else { slots.h(px(108.0)).flex_none() });
     for (slot, spec) in specs.iter().enumerate() {
         let runtime = ed.inserts.get(&id).and_then(|s| s.get(slot));
         let (state, warning) = insert_state(ed.inserts_loading, runtime, spec);
@@ -428,18 +474,45 @@ fn strip(
         slots = slots.child(div().px(px(6.0)).py(px(4.0)).text_xs().text_color(th.text_tertiary).child("无插入效果"));
     }
 
-    let phone = ed.width_class == crate::ui_controls::WidthClass::Phone;
-    crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
-        // A phone shows one track beside the master, each in half of the width.
-        .selected(selected).when(!phone, |row| row.w(px(STRIP_W))).when(phone, |row| row.w_full()).flex_none().h_full()
+    let row = crate::ui::adw::row(SharedString::from(format!("mixer-track-{id}")), crate::ui::adw::List::Strips, header.name.clone())
+        .selected(selected).w(px(if phone { PhoneStrip::width(ed.on_side) } else { STRIP_W })).flex_none().h_full()
         .aria_position_in_set(index+1).aria_size_of_set(ed.project().tracks.len())
         .on_press(move |_, window, cx| {
             if window.default_prevented() { return; }
             select.select_and_focus(index, false, &select_auth, window, cx);
             window.prevent_default(); cx.stop_propagation();
         })
-        .on_context_menu(move |position, window, cx| { menu.context_at(index, Some(position), false, &menu_auth, window, cx); })
-        .child(
+        .on_context_menu(move |position, window, cx| { menu.context_at(index, Some(position), false, &menu_auth, window, cx); });
+    if phone {
+        let (menu_track, effects_track) = (id.clone(), id.clone());
+        let strip = PhoneStrip {
+            // The name opens the menu of its track.
+            head: crate::ui::adw::bare("track-menu", format!("{}：轨道菜单", header.name)).authority(mixer_authority(ed)).w_full().min_w_0()
+                .child(div().w_full().h(gpui::rems(1.75)).min_w_0().flex().items_center().gap(px(6.0))
+                    .child(crate::ui::adw::dot("strip-dot", color))
+                    .child(div().flex_1().min_w_0().truncate().text_sm().font_weight(FontWeight::SEMIBOLD).child(header.name.clone())))
+                .on_click(cx.listener(move |ed, event: &Activation, window, cx| {
+                    ed.track_menu(menu_track.clone(), event.position(), window, cx);
+                    cx.stop_propagation();
+                })).into_any_element(),
+            // The chain has a page of its own.
+            effects: route_button("open-effects", "效果", false).w_full().aria_label(format!("{}：效果器链", header.name)).authority(mixer_authority(ed))
+                .when(!specs.is_empty(), |button| button.child(div().text_sm().text_color(th.text_secondary).child(specs.len().to_string())))
+                .on_click(cx.listener(move |ed, _: &Activation, window, cx| {
+                    if ed.select_track(effects_track.clone(), cx) { ed.show_bottom(crate::editor::Bottom::Devices, window, cx); }
+                    cx.stop_propagation();
+                })).into_any_element(),
+            pan: pan_control(entity.clone(), id.clone(), header.pan_permille).into_any_element(),
+            fader: fader(entity.clone(), id.clone(), header.gain_millidecibels).into_any_element(),
+            meter: ed.playback.anchor(crate::clock::Surface::Meter(index)).into_any_element(),
+            gain: crate::ui_controls::numeric_readout(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), cx).into_any_element(),
+            switches: div().w_full().flex().gap(px(4.0))
+                .child(toggle_button(ed, ToggleTarget::TrackMute(id.clone()), "M", format!("mix-mute-{id}"), cx).flex_1())
+                .child(toggle_button(ed, ToggleTarget::TrackSolo(id.clone()), "S", format!("mix-solo-{id}"), cx).flex_1()).into_any_element(),
+        };
+        return row.children(strip.parts(ed.on_side));
+    }
+    row.child(
             div()
                 .flex()
                 .h(gpui::rems(1.75))
@@ -460,20 +533,14 @@ fn strip(
                         })),
                 ),
         )
-        .child(slots)
-        .child(selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx).icon("plus"))
-        .child(numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx))
-        .child(div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)))
-        .child(
-            div()
-                .flex_1()
-                .min_h(px(96.0))
-                .flex()
-                .gap(px(4.0))
-                .child(div().flex_1().child(fader(entity.clone(), id.clone(), header.gain_millidecibels)))
-                .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Meter(index)))),
-        )
-        .child(numeric_pill(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), true, cx))
+        .children([slots.into_any_element(),
+                selectable_command_button(ed, AppCommand::PluginAdd { track: id.clone(), slot: specs.len() }, "插入效果…", SharedString::from(format!("add-insert-{id}")), None, cx).icon("plus").into_any_element(),
+                numeric_pill(ed, NumericId::TrackPan, CommandArg::Track(id.clone()), format!("mix-pan-{id}"), true, cx).into_any_element(),
+                div().h(px(22.0)).flex_none().child(pan_control(entity.clone(), id.clone(), header.pan_permille)).into_any_element(),
+                div().flex_1().min_h(px(96.0)).flex().gap(px(4.0))
+                    .child(div().flex_1().child(fader(entity.clone(), id.clone(), header.gain_millidecibels)))
+                    .child(div().w(px(24.0)).h_full().child(ed.playback.anchor(crate::clock::Surface::Meter(index)))).into_any_element(),
+                numeric_pill(ed, NumericId::TrackGainDb, CommandArg::Track(id.clone()), format!("mix-gain-{id}"), true, cx).into_any_element()])
         .child(
             div()
                 .flex()

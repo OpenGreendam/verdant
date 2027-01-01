@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use android_activity::{AndroidApp, WindowManagerFlags};
+use android_activity::AndroidApp;
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use jni::{
@@ -200,6 +200,7 @@ jni::bind_java_type! {
     pub(crate) JVerdantActivity => dev.opengreendam.verdant.VerdantActivity,
     methods {
         fn set_keep_screen_on(keep_on: bool),
+        fn set_dark_system_bars(dark: bool),
         fn show_soft_keyboard(),
         fn hide_soft_keyboard(),
         fn update_ime_editor_info(input_type: jint, options: jint),
@@ -435,12 +436,9 @@ pub(crate) fn native_lib_dir(app: &AndroidApp) -> Option<PathBuf> {
     .ok()
 }
 
+/// `AndroidApp::set_window_flags` is not used here. It waits for a lock that the event loop holds
+/// while it gives a touch or a key to the application, so that call would never return.
 pub(crate) fn set_keep_screen_on(app: &AndroidApp, keep_on: bool) {
-    if keep_on {
-        app.set_window_flags(WindowManagerFlags::KEEP_SCREEN_ON, WindowManagerFlags::empty());
-    } else {
-        app.set_window_flags(WindowManagerFlags::empty(), WindowManagerFlags::KEEP_SCREEN_ON);
-    }
     let _ = with_activity(app, |env, activity| {
         if let Some(verdant) = try_verdant_activity(env, activity) {
             verdant
@@ -449,6 +447,19 @@ pub(crate) fn set_keep_screen_on(app: &AndroidApp, keep_on: bool) {
         }
         Ok(())
     });
+}
+
+/// Chooses the symbols of the status and the navigation bar for what the window paints behind them.
+pub(crate) fn set_dark_system_bars(app: &AndroidApp, dark: bool) {
+    let result = with_activity(app, |env, activity| {
+        if let Some(verdant) = try_verdant_activity(env, activity) {
+            verdant.set_dark_system_bars(env, dark).map_err(|e| clear_exception(env, e))?;
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::warn!("failed to style the system bars: {error:#}");
+    }
 }
 
 pub(crate) fn show_soft_keyboard(app: &AndroidApp) {

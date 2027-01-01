@@ -52,7 +52,7 @@ pub enum InspectorTab {
 /// and open as drawers over the timeline, and the toolbar folds its menus.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum WidthClass {
-    /// Phones and very narrow windows.
+    /// Phones in either direction, and very narrow or low windows.
     Phone,
     /// Tablets in portrait, half-screen windows.
     Compact,
@@ -63,9 +63,11 @@ pub enum WidthClass {
 }
 
 impl WidthClass {
-    pub fn of(width: f32) -> Self {
+    /// The tracks, the roll and the lanes of a voice share the height of a larger layout. In a low
+    /// window nothing would be left for the roll, so there each has a page of its own.
+    pub fn of(width: f32, height: f32) -> Self {
         match width {
-            w if w < 760.0 => Self::Phone,
+            w if w < 760.0 || height < 600.0 => Self::Phone,
             w if w < 1100.0 => Self::Compact,
             w if w < 1440.0 => Self::Medium,
             _ => Self::Wide,
@@ -81,6 +83,8 @@ pub enum Drawer { Right }
 
 /// Toolbar control size: 28 px for a pointer, 36 px once touch input is seen
 /// (close to the 44 pt / 48 dp platform guidance within a dense toolbar).
+/// A phone on its side has one bar, and no height to give away.
+pub const SIDE_BAR_HEIGHT: f32 = 48.0;
 pub fn bar_height(touch: bool) -> f32 { if touch { 56.0 } else { 48.0 } }
 pub fn rem_size(touch: bool) -> f32 { if touch { 18.0 } else { 16.0 } }
 
@@ -213,7 +217,7 @@ impl LayoutPrefs {
     /// The count does not depend on the width the user chose, so it cannot
     /// change under a splitter that is being dragged.
     pub fn dock_columns(&self, window_width: f32) -> (u32, f32) {
-        let share = if WidthClass::of(window_width).docks_panels() { 0.5 } else { 0.92 };
+        let share = if WidthClass::of(window_width, f32::INFINITY).docks_panels() { 0.5 } else { 0.92 };
         let budget = window_width * share - PANEL_RAIL_WIDTH;
         let fit = (budget / MIN_PANEL_WIDTH).max(1.0) as u32;
         let columns = fit.min(self.right_panels.count_ones());
@@ -349,8 +353,8 @@ pub fn numeric_label_zh(id: Num) -> &'static str {
     match id {
         Num::TrackGainDb => "增益",
         Num::TrackPan => "声像",
-        Num::MasterGainDb => "主推子",
-        Num::MasterPan => "主声像",
+        Num::MasterGainDb => "增益",
+        Num::MasterPan => "声像",
         Num::TempoBpm => "速度",
         Num::SnapGridTicks => "网格",
         Num::DefaultNoteTicks => "新音符",
@@ -480,16 +484,21 @@ pub(crate) fn cancel_numeric_scrub(editor: gpui::EntityId, cx: &mut App) {
 /// An authored SpinButton with native Adwaita content and project-unit callbacks.
 pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
     compact: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
-    numeric_control(ed, id, arg, key, compact, true, cx)
+    numeric_control(ed, id, arg, key, compact, true, true, cx)
+}
+
+/// The number beside its own slider: it shows the value and takes a typed one.
+pub fn numeric_readout(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, false, false, false, cx)
 }
 
 /// The value alone, where the head of the column names it.
 pub fn numeric_cell(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
-    numeric_control(ed, id, arg, key, false, false, cx)
+    numeric_control(ed, id, arg, key, false, false, true, cx)
 }
 
 fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
-    compact: bool, named: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
+    compact: bool, named: bool, steps: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
     use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let key: SharedString = key.into();
     let spec = controls::numeric(id);
@@ -537,9 +546,10 @@ fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
             crate::ui::adw::spin("spin", compact, display.active || display.focus_visible).plain(!named)
                 .child(div().h_full().px(px(if !named { 0.0 } else if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
-                    .when(compact, |d| d.justify_center()).text_sm()
+                    .when(compact || !steps, |d| d.justify_center()).text_sm()
                     .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
-                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()).into_any_element()
+                .when(steps, |spin| spin.child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()))
+                .into_any_element()
         },
         move |ed, event, window, cx| {
             if cx.try_global::<NumericScrubState>().is_none() { cx.set_global(NumericScrubState::default()); }
@@ -1207,10 +1217,11 @@ mod width_class_tests {
 
     #[test]
     fn width_classes_cover_phone_to_desktop() {
-        assert_eq!(WidthClass::of(390.0), WidthClass::Phone);
-        assert_eq!(WidthClass::of(820.0), WidthClass::Compact);
-        assert_eq!(WidthClass::of(1180.0), WidthClass::Medium);
-        assert_eq!(WidthClass::of(1920.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(390.0, 844.0), WidthClass::Phone);
+        assert_eq!(WidthClass::of(820.0, 1180.0), WidthClass::Compact);
+        assert_eq!(WidthClass::of(1180.0, 820.0), WidthClass::Medium);
+        assert_eq!(WidthClass::of(1920.0, 1080.0), WidthClass::Wide);
+        assert_eq!(WidthClass::of(844.0, 390.0), WidthClass::Phone, "a phone on its side");
         assert!(!WidthClass::Compact.docks_panels() && WidthClass::Medium.docks_panels());
     }
 

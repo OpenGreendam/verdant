@@ -343,7 +343,14 @@ fn native_piano_roll(editor: Entity<Editor>, input: gesture_surface::Input) -> i
                 }
                 ed.roll_surface = Some(surface.clone());
                 ed.session.viewport.width = bounds.size.width.as_f32() as f64;
-                ed.session.viewport.height = bounds.size.height.as_f32() as f64;
+                let height = bounds.size.height.as_f32() as f64;
+                let lower = height < std::mem::replace(&mut ed.session.viewport.height, height);
+                // The keyboard of the screen must not cover the note whose lyric is typed.
+                if lower && let Some(note) = ed.interaction.lyric()
+                    .and_then(|lyric| ed.project().track(&lyric.track)?.note(&lyric.note_id)).cloned()
+                {
+                    ed.session.viewport.reveal(&note);
+                }
                 if ed.needs_fit {
                     ed.needs_fit = false;
                     ed.fit_view();
@@ -663,7 +670,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 });
                 let mut row = 0;
                 for (slot, kind, color) in [(0, F0Kind::NativeTarget, th.text_secondary), (1, F0Kind::NeuralSupplied, th.accent), (2, F0Kind::NeuralEstimate, th.warning)] {
-                    if visible_kinds[slot] {
+                    // One line needs no name.
+                    if visible_kinds[slot] && visible_kinds.iter().filter(|shown| **shown).count() > 1 {
                         texts.push((kind.label().to_string(), gpui::point(o.x + px(8.0), o.y + px(7.0 + row as f32 * 15.0)), 10.0, color));
                         row += 1;
                     }
@@ -741,7 +749,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
 
     if track.notes.is_empty() {
         texts.push((
-            "用铅笔工具（2）拖动绘制音符，或双击空白处添加音符".into(),
+            "用铅笔拖动绘制音符，或双击空白处添加音符".into(),
             gpui::point(o.x + px(20.0), o.y + px(18.0)),
             13.0,
             th.text_tertiary,
@@ -1113,6 +1121,7 @@ fn pointer_down(
             let cmd = Command::DeleteNotes { track: ed.session.track.clone(), note_ids: vec![id.clone()] };
             ed.session.selection.remove(id);
             ed.commit(ed.revision(), CommandBatch::single("擦除音符", cmd), cx);
+            input.finish_press();
             return false;
         }
         SurfaceOperation::DrawNote => {
@@ -1120,7 +1129,8 @@ fn pointer_down(
             let origin = meter.signature_at(music.tick.max(0.) as i64).tick;
             let start = if intent.snap { origin + ed.session.snap.snap(music.tick-origin as f64) } else { music.tick.round() as i64 }.max(0);
             // Zero is an armed preview only; finish_note_draw refuses it.
-            let note = Note::new(start, 0, (music.pitch.floor() as i32).clamp(0,127));
+            let mut note = Note::new(start, 0, (music.pitch.floor() as i32).clamp(0,127));
+            note.lyric = verdant_session::NEW_LYRIC.into();
             ed.interaction.set(ActiveInteraction::NoteCreation(crate::editor::workflow::NoteCreation { pointer, base: ed.revision(), origin_tick: start, note }));
             if pointer == PointerId::Mouse { ed.capture_roll_pointer(h.id, window, cx); }
             cx.notify(); return true;
@@ -1131,6 +1141,7 @@ fn pointer_down(
     let fx =
         ed.session.handle_pointer(&p, ed.revision(), pointer, InputEvent::PointerDown { hit, music, screen: (x, y), mods: m, click_count: clicks });
     ed.apply_pointer_effects(fx, h.id, window, cx);
+    if ed.interaction.lyric().is_some() { input.finish_press(); }
     ed.session.pointer_owner()==Some(pointer)
 }
 
@@ -1232,18 +1243,18 @@ fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: 
         Hit::Body(id) | Hit::Handle(id, _) => {
             let id = id.clone();
             vec![
-                MenuItem::action("编辑歌词", AppCommand::EditLyric(id)).with_hint("Enter"),
-                MenuItem::action("属性", AppCommand::ShowProperties).with_hint("I"),
+                MenuItem::action("编辑歌词", AppCommand::EditLyric(id)).with_keys("Enter"),
+                MenuItem::action("属性", AppCommand::ShowProperties).with_keys("I"),
                 MenuItem::separator(),
                 MenuItem::action("剪切", AppCommand::Cut).with_keys("Ctrl+X"),
                 MenuItem::action("复制", AppCommand::Copy).with_keys("Ctrl+C"),
                 MenuItem::action("粘贴", AppCommand::PasteAtTick(snapped)).with_keys("Ctrl+V").enabled(has_notes),
                 MenuItem::action("重复", AppCommand::Duplicate).with_keys("Ctrl+D"),
-                MenuItem::action("删除", AppCommand::DeleteSelection).with_hint("Del"),
+                MenuItem::action("删除", AppCommand::DeleteSelection).with_keys("Del"),
                 MenuItem::separator(),
                 MenuItem::action("在此分割", AppCommand::SplitAt(snapped)),
                 MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_keys("Ctrl+J").enabled(count >= 2),
-                MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_hint("Q"),
+                MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_keys("Q"),
                 MenuItem::action("静音 / 取消静音", AppCommand::MuteNotes),
                 MenuItem::separator(),
                 MenuItem::submenu("歌词", vec![
@@ -1395,7 +1406,7 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                 let shown = |tick: i64| (t0..t1).contains(&(tick as f64));
                 for event in ed.project().tempo_map.iter().filter(|p| shown(p.tick)) {
                     let bpm = format!("{:.1}", event.micro_bpm as f64 / 1e6);
-                    changes.insert(event.tick, format!("♩={}", bpm.trim_end_matches(".0")));
+                    changes.insert(event.tick, format!("{} BPM", bpm.trim_end_matches(".0")));
                 }
                 for event in ed.project().time_signatures.iter().filter(|p| shown(p.tick)) {
                     let label = changes.entry(event.tick).or_default();
@@ -1428,7 +1439,27 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                     let right = left + label_width(&bar, 11.0);
                     if taken.iter().any(|&(from, to)| left < to && right > from) { continue; }
                     texts.push((bar, gpui::point(o.x + px(left as f32), o.y + px(3.)), 11., th.text_secondary));
+                    taken.push((left, right + 6.0));
                     last_label = left;
+                }
+                // Between bars that stand far apart the beats tell the place.
+                let beat = meter.next_beat(t0.max(0.0) as i64) - meter.beat_start(t0.max(0.0) as i64);
+                if beat as f64 * vp.px_per_tick >= 56.0 {
+                    let mut tick = meter.beat_start(t0.max(0.0) as i64);
+                    while (tick as f64) < t1 {
+                        let place = meter.position_at(tick);
+                        let x = vp.tick_to_x(tick as f64);
+                        if place.beat > 1 && x >= 0.0 {
+                            window.paint_quad(fill(b(x, hgt * 0.7, 1., hgt * 0.3, o), th.grid_bar));
+                            let left = x + LABEL_INSET;
+                            let label = format!("{}.{}", place.bar, place.beat);
+                            let right = left + label_width(&label, 10.0);
+                            if !taken.iter().any(|&(from, to)| left < to && right > from) {
+                                texts.push((label, gpui::point(o.x + px(left as f32), o.y + px(4.)), 10., th.text_tertiary));
+                            }
+                        }
+                        tick = meter.next_beat(tick);
+                    }
                 }
 
                 let transport=ed.playback_settings();

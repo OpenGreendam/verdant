@@ -162,9 +162,30 @@ pub(crate) fn atomic_replace(path: &Path, write: impl FnOnce(&mut File) -> Resul
     atomic_write(path, false, write)
 }
 
-/// Publish a complete file only if the destination is still absent. A
-/// same-directory hard link provides an atomic no-replace operation; an
-/// unsupported filesystem returns an error rather than risking an overwrite.
+/// Gives a complete file the name `destination`, and fails if that name is taken. The temporary
+/// name can remain.
+///
+/// A hard link does this in one step, and a file system without links returns an error rather than
+/// risk an overwrite.
+#[cfg(not(target_os = "android"))]
+pub fn publish_new(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    fs::hard_link(temporary, destination)
+}
+
+/// Android forbids hard links to apps. The files of an app are private to its one process, so a
+/// lock in the process is enough to look at the name and take it.
+#[cfg(target_os = "android")]
+pub fn publish_new(temporary: &Path, destination: &Path) -> std::io::Result<()> {
+    static NAMES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _names = NAMES.lock().unwrap_or_else(|error| error.into_inner());
+    match fs::symlink_metadata(destination) {
+        Ok(_) => Err(std::io::ErrorKind::AlreadyExists.into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => fs::rename(temporary, destination),
+        Err(error) => Err(error),
+    }
+}
+
+/// Publish a complete file only if the destination is still absent.
 pub(crate) fn atomic_create(path: &Path, write: impl FnOnce(&mut File) -> Result<(), IoError>) -> Result<(), IoError> {
     atomic_write(path, true, write)
 }
@@ -183,7 +204,8 @@ fn atomic_write(path: &Path, new_only: bool, write: impl FnOnce(&mut File) -> Re
         file.sync_all().map_err(|source| IoError::Io { path: tmp.clone(), source })?;
         drop(file);
         if new_only {
-            fs::hard_link(&tmp, path).map_err(|source| IoError::Io { path: path.into(), source })?;
+            publish_new(&tmp, path).map_err(|source| IoError::Io { path: path.into(), source })?;
+            #[cfg(not(target_os = "android"))]
             fs::remove_file(&tmp).map_err(|source| IoError::Io { path: tmp.clone(), source })?;
             #[cfg(not(windows))]
             sync_directory(dir)?;

@@ -389,7 +389,7 @@ impl Audit<'_> {
     fn android(&self, inventory: Inventory, name: &str) -> Result<Proof> {
         let version = name.strip_prefix("verdant-").and_then(|name| name.strip_suffix("-android-aarch64")).unwrap_or_default();
         ensure!(semver::Version::parse(version).is_ok(), "Android package filename differs from its identity: {name}");
-        ensure!(!self.require_voice, "formal/bundled release requires an explicitly authorized complete voice: {name}");
+        let voice = self.android_voice(&inventory, name, version)?;
         for path in android::MEMBERS {
             let observed = inventory.files.get(*path).with_context(|| format!("Android package omits {path}"))?;
             let library = path.starts_with("lib/");
@@ -399,7 +399,7 @@ impl Audit<'_> {
             }
         }
         for path in inventory.files.keys() {
-            ensure!(android::MEMBERS.contains(&path.as_str()) || android::signature(path), "unapproved release artifact: {name}:{path}");
+            ensure!(android::MEMBERS.contains(&path.as_str()) || android::signature(path) || voice.contains(path), "unapproved release artifact: {name}:{path}");
         }
         let documents = Target::LinuxArm64.runtime().files.into_iter().filter(|file| !file.library)
             .map(|file| (format!("assets/doc/onnxruntime/{}", file.name), file.sha256));
@@ -437,6 +437,28 @@ impl Audit<'_> {
         ensure!(inventory.files.keys().filter(|path| path.starts_with(&prefix)).count() == expected.len(),
             "offline Agent Skills payload contains unindexed members");
         Ok(())
+    }
+
+    /// The paths of the voice in an APK. Only the voice of the admitted policy may be there, and whole.
+    fn android_voice(&self, inventory: &Inventory, name: &str, version: &str) -> Result<BTreeSet<String>> {
+        if !inventory.files.keys().any(|path| path.starts_with(android::SHARE)) {
+            ensure!(!self.require_voice, "formal/bundled release requires an explicitly authorized complete voice: {name}");
+            return Ok(BTreeSet::new());
+        }
+        let policy = self.policy.context("a packaged policy cannot authorize itself; supply --artifact-policy and its reviewed SHA256")?;
+        ensure!(policy.policy.version == version && policy.policy.compatible_app_version == version, "voice policy/version binding changed: {name}");
+        let declaration = format!("{}BUNDLE-POLICY.json", android::SHARE);
+        ensure!(inventory.files.get(&declaration).is_some_and(|file| file.entry.sha256 == policy.sha256),
+            "embedded artifact policy differs from independent admission");
+        let mut admitted = BTreeSet::from([declaration]);
+        for file in &policy.policy.files {
+            let path = format!("{}bundled-voice/{}", android::SHARE, file.path);
+            let actual = inventory.files.get(&path).context("bundle omits an admitted role")?;
+            ensure!(actual.entry.sha256 == file.sha256 && actual.entry.bytes == file.bytes && actual.native.is_none() && actual.nested.is_none(),
+                "bundle role/digest/size changed or hides executable/archive: {}", file.role);
+            admitted.insert(path);
+        }
+        Ok(admitted)
     }
 
     fn bundle(&self, manifest: &Manifest, target: Target, inventory: &Inventory, admitted: &mut BTreeSet<String>) -> Result<()> {
@@ -486,6 +508,7 @@ impl Audit<'_> {
 mod android {
     pub(super) const EXTENSION: &str = ".apk";
     pub(super) const SOURCE: &str = "assets/doc/verdant-source.tar.gz";
+    pub(super) const SHARE: &str = "assets/share/";
     pub(super) const RUNTIME: &str = "lib/arm64-v8a/libonnxruntime.so";
     /// The library in com.microsoft.onnxruntime:onnxruntime-android:1.23.2 on Maven Central, whose
     /// AAR has the SHA-256 82048d1f462218adae4ba76477089ab0ba76093d84f733540066db1a8ba6b827.

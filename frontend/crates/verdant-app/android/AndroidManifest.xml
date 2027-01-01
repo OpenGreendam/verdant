@@ -24,9 +24,9 @@
             android:name="dev.opengreendam.verdant.VerdantActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|density|uiMode|locale|layoutDirection"
             android:resizeableActivity="true"
-            android:windowSoftInputMode="adjustResize"
             android:theme="@android:style/Theme.Material.NoActionBar">
             <meta-data android:name="android.app.lib_name" android:value="verdant_app" />
             <intent-filter>

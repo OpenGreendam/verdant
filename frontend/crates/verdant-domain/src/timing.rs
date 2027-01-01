@@ -176,6 +176,14 @@ impl MeterMap {
         let candidate = self.bar_start(tick).saturating_add(s.bar);
         self.segments.iter().find(|s| s.signature.tick > tick).map_or(candidate, |s| candidate.min(s.signature.tick))
     }
+    pub fn beat_start(&self, tick: i64) -> i64 {
+        let s = self.segment(tick.max(0)); s.signature.tick + (tick.max(0) - s.signature.tick) / s.beat * s.beat
+    }
+    pub fn next_beat(&self, tick: i64) -> i64 {
+        let tick = tick.max(0);
+        let candidate = self.beat_start(tick).saturating_add(self.segment(tick).beat.max(1));
+        self.segments.iter().find(|s| s.signature.tick > tick).map_or(candidate, |s| candidate.min(s.signature.tick))
+    }
     pub fn previous_bar(&self, tick: i64) -> i64 { self.bar_start(tick.saturating_sub(1).max(0)) }
     pub fn bars(&self, from: i64, to: i64) -> impl Iterator<Item = i64> + '_ {
         let from=from.max(0);let start=self.bar_start(from);let mut next=if start<from{self.next_bar(from)}else{start};

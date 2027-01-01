@@ -55,6 +55,7 @@ pub(crate) struct Sheet {
     kind: Kind,
     open: bool,
     from: f64,
+    vertical: bool,
     corners: Corners<Pixels>,
     close: Option<Close>,
     children: Vec<AnyElement>,
@@ -80,8 +81,11 @@ pub(crate) fn page(id: impl Into<ElementId>, from: f64) -> Sheet {
 
 impl Sheet {
     fn new(id: impl Into<ElementId>, kind: Kind, open: bool) -> Self {
-        Self { id: id.into(), place: div().absolute(), kind, open, from: 0., corners: Corners::default(), close: None, children: Vec::new() }
+        Self { id: id.into(), place: div().absolute(), kind, open, from: 0., vertical: false, corners: Corners::default(), close: None, children: Vec::new() }
     }
+
+    /// For a page: -1 is the top and 1 the bottom.
+    pub(crate) fn vertical(self, vertical: bool) -> Self { Self { vertical, ..self } }
 
     /// The corners it shares with the main window, which GPUI does not clip.
     pub(crate) fn corners(self, corners: Corners<Pixels>) -> Self { Self { corners, ..self } }
@@ -182,7 +186,7 @@ impl SheetState {
 
 impl RenderOnce for Sheet {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let props = |open, drag, held| AdwSheetProps { kind: self.kind.name().to_owned(), open, drag, held, from: self.from };
+        let props = |open, drag, held| AdwSheetProps { kind: self.kind.name().to_owned(), open, drag, held, from: self.from, vertical: self.vertical };
         let state = window.use_keyed_state((self.id.clone(), "sheet"), cx, |window, cx| {
             SheetState::new(props(false, 0., false), window, cx)
         });
@@ -221,22 +225,27 @@ impl RenderOnce for Sheet {
     }
 }
 
-/// The highlight behind tab `index` of `count` tabs that share the width of their parent.
+/// The highlight behind tab `index` of `count` tabs that share the width of their parent, or its
+/// height where they stand above each other.
 #[derive(IntoElement)]
 pub(crate) struct Indicator {
     index: usize,
     count: usize,
+    vertical: bool,
 }
 
-pub(crate) fn indicator(index: usize, count: usize) -> Indicator { Indicator { index, count } }
+pub(crate) fn indicator(index: usize, count: usize, vertical: bool) -> Indicator { Indicator { index, count, vertical } }
 
 impl RenderOnce for Indicator {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let props = AdwIndicatorProps { index: self.index as f64 };
+        let props = AdwIndicatorProps { index: self.index as f64, vertical: self.vertical };
         let control = window.use_keyed_state("indicator", cx, |_, cx| cx.new(|_| AdwIndicator::new(props.clone(), resolve)));
         let control = control.read(cx).clone();
         control.update(cx, |control, cx| control.set_props(props, cx));
-        div().absolute().top_0().bottom_0().left_0().w(relative(1. / self.count.max(1) as f32)).child(control)
+        let share = relative(1. / self.count.max(1) as f32);
+        div().absolute().top_0().left_0()
+            .map(|place| if self.vertical { place.w_full().h(share) } else { place.h_full().w(share) })
+            .child(control)
     }
 }
 

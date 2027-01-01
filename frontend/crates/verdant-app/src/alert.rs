@@ -108,7 +108,9 @@ impl AlertDialog {
             .child(div().h(px(14.0)))
             .child(div().w_full().flex().gap(px(12.0)).when(stacked, |d| d.flex_col()).children(buttons));
         let size = window.viewport_size();
-        div().w(size.width).h(size.height).relative().child(adw::scrim("alert-backdrop")
+        // A prompt is a root of its own, so it does not have the face of the editor, and it stands
+        // above the keyboard of a screen.
+        div().w(size.width).h(size.height - window.insets().effective().bottom).relative().font(crate::theme::window_font()).child(adw::scrim("alert-backdrop")
             .child(adw::alert("alert-dialog").w(px(372.0)).max_w_full().child(card))).into_any_element()
     }
 }

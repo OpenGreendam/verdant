@@ -45,7 +45,8 @@ pub fn cache_dir() -> PathBuf {
 
 /// Allocates a unique staging path under `cache_dir()/<subdir>/<id>-<leaf>`.
 pub fn staged_cache_path(subdir: &str, filename: &str) -> PathBuf {
-    let id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+    // A file of an earlier run must not be taken for this one.
+    let id = format!("{}-{}", chrono::Utc::now().timestamp_millis(), NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed));
     let leaf = Path::new(filename)
         .file_name()
         .and_then(|n| n.to_str())
@@ -96,6 +97,11 @@ pub fn create_document(
     })
 }
 
+/// What the system calls a document.
+pub fn document_name(uri: &str) -> Option<String> {
+    with_platform(|p| Ok(p.saf_display_name(uri))).ok().flatten()
+}
+
 /// Streams a SAF `content://` URI into an app-private path via `ContentResolver`.
 pub fn read_saf_uri_to_path(uri: &str, dest_path: &Path) -> Result<u64, String> {
     with_platform(|p| p.read_saf_uri_to_path(uri, dest_path).map_err(|e| format!("{e:#}")))
@@ -110,18 +116,27 @@ pub fn write_path_to_saf_uri(src_path: &Path, uri: &str) -> Result<u64, String> 
 /// around [`Editor`] and routes predictive back gestures.
 pub struct AndroidShell {
     editor: Entity<Editor>,
+    /// Whether the symbols of the status bar are for a dark background.
+    dark_bars: Option<bool>,
 }
 
 impl AndroidShell {
     pub fn new(editor: Entity<Editor>, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Self { editor }
+        Self { editor, dark_bars: None }
     }
 }
 
 impl Render for AndroidShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let insets = window.insets().effective();
-        let bg = self.editor.read(cx).theme.window;
+        let theme = self.editor.read(cx).theme;
+        let bg = theme.window;
+        if self.dark_bars.replace(theme.dark) != Some(theme.dark) {
+            let _ = with_platform(|platform| {
+                platform.set_dark_system_bars(theme.dark);
+                Ok(())
+            });
+        }
         let editor = self.editor.clone();
         div()
             .id("verdant-android-shell")
@@ -150,11 +165,35 @@ fn handle_back_action(editor: &Entity<Editor>, window: &mut Window, cx: &mut App
     }
 }
 
+/// The voice of the package, which the renderer reads from a directory. It is unpacked once for each
+/// voice, and takes its name when it is complete.
+fn unpack_resources(app: &gpui_android::AndroidApp, files_dir: &Path) -> std::io::Result<Option<PathBuf>> {
+    const POLICY: &str = "share/BUNDLE-POLICY.json";
+    const VOICE: &str = "share/bundled-voice";
+    let Some(identity) = verdant_worker::bundled_voice::compiled_policy_sha256() else { return Ok(None) };
+    let root = files_dir.join("share");
+    let directory = root.join(identity);
+    if directory.is_dir() {
+        return Ok(Some(directory));
+    }
+    let _ = std::fs::remove_dir_all(&root);
+    let stage = root.join("unpacking");
+    std::fs::create_dir_all(stage.join("bundled-voice"))?;
+    gpui_android::copy_asset(app, POLICY, &stage.join("BUNDLE-POLICY.json"))?;
+    for name in gpui_android::asset_names(app, VOICE)? {
+        gpui_android::copy_asset(app, &format!("{VOICE}/{name}"), &stage.join("bundled-voice").join(&name))?;
+    }
+    std::fs::rename(stage, &directory)?;
+    Ok(Some(directory))
+}
+
 fn configure_android_paths(app: &gpui_android::AndroidApp) -> (PathBuf, PathBuf, Option<PathBuf>) {
+    // Android names them through the link `/data/user/0`, and some checks refuse a path with a link.
+    let real = |path: PathBuf| path.canonicalize().unwrap_or(path);
     let files_dir = gpui_android::app_files_dir(app)
-        .unwrap_or_else(|| std::env::temp_dir().join("verdant-files"));
+        .map_or_else(|| std::env::temp_dir().join("verdant-files"), real);
     let cache_dir = gpui_android::app_cache_dir(app)
-        .unwrap_or_else(|| files_dir.join("cache"));
+        .map_or_else(|| files_dir.join("cache"), real);
     let native_lib_dir = gpui_android::native_lib_dir(app);
 
     let state_dir = files_dir.join("state");
@@ -166,6 +205,8 @@ fn configure_android_paths(app: &gpui_android::AndroidApp) -> (PathBuf, PathBuf,
     // SAFETY: `android_main` executes on the single Activity entry thread before
     // `AndroidPlatform::new` spawns any background threads.
     unsafe {
+        // The log of the device is all that tells of a crash there.
+        std::env::set_var("RUST_BACKTRACE", "1");
         if std::env::var_os("VERDANT_STATE_DIR").is_none() {
             std::env::set_var("VERDANT_STATE_DIR", &state_dir);
         }
@@ -174,6 +215,11 @@ fn configure_android_paths(app: &gpui_android::AndroidApp) -> (PathBuf, PathBuf,
         }
         if std::env::var_os("VERDANT_CACHE_DIR").is_none() {
             std::env::set_var("VERDANT_CACHE_DIR", &cache_dir);
+        }
+        match unpack_resources(app, &files_dir) {
+            Ok(Some(resources)) => std::env::set_var("VERDANT_DATA_DIR", resources),
+            Ok(None) => {}
+            Err(error) => log::error!("the voice of the package could not be unpacked: {error:#}"),
         }
     }
     (state_dir, cache_dir, native_lib_dir)
@@ -193,6 +239,8 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
     let audition_dir = state_dir.join("auditions");
     let worker_workspace = cache_dir.join("worker");
     let _ = std::fs::create_dir_all(&documents_dir);
+    // The jobs of the last run are of no use, and a new job with the name of an old one is refused.
+    let _ = std::fs::remove_dir_all(&worker_workspace);
     let _ = std::fs::create_dir_all(&worker_workspace);
 
     verdant_service::render::register_in_process_worker();
@@ -222,25 +270,21 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
         Vec::new()
     };
 
-    let document = match crate::files::open_startup_document(None, &state_dir, &audition_projects, None) {
-        Ok(opened) => opened,
-        Err(err) => {
-            log::error!("failed to open startup document, falling back to blank project: {err}");
-            let mut project = crate::demos::default_project();
-            crate::files::stamp_creator(&mut project);
-            let working = state_dir.join("untitled/project.verp");
-            let store = verdant_domain::ProjectStore::new(project);
-            let persistence = verdant_domain::ProjectPersistence::create_from_store(&working, store)
-                .expect("create fallback project");
-            crate::files::StartupOpen::Opened(crate::files::StartupDocument {
-                persistence,
-                recovery: Default::default(),
-                project_path: None,
-                new_demo: true,
-                import_report: None,
-            })
-        }
-    };
+    let open = || crate::files::open_startup_document(None, &state_dir, &audition_projects, None);
+    let document = crate::files::current_document(&state_dir)
+        .ok_or_else(String::new)
+        .and_then(|path| crate::files::open_startup_document(Some(&path), &state_dir, &audition_projects, None))
+        .or_else(|error| {
+            if !error.is_empty() { log::error!("failed to open the last project: {error}"); }
+            open()
+        })
+        .or_else(|error| {
+            // A project that does not open must not keep the app from opening. It stays beside.
+            log::error!("failed to open the startup project: {error}");
+            crate::files::set_untitled_aside(&state_dir)?;
+            open()
+        })
+        .unwrap_or_else(|error| panic!("cannot create a project: {error}"));
 
     let startup = crate::EditorStartup {
         prefs: crate::files::load_prefs(),
@@ -251,14 +295,18 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
         silent_audio: false,
     };
 
-    let platform = Rc::new(AndroidPlatform::new(app));
+    let platform = Rc::new(AndroidPlatform::new(app, crate::theme::EMBEDDED_UI));
     ANDROID_PLATFORM.with(|slot| {
         *slot.borrow_mut() = Some(platform.clone());
     });
 
-    gpui::Application::with_platform(platform)
-        .with_assets(crate::assets::Assets)
-        .run(move |cx: &mut App| {
+    // Documents that another app, such as the file manager, asks to open.
+    let (document_tx, document_rx) = async_channel::unbounded::<String>();
+    let application = gpui::Application::with_platform(platform).with_assets(crate::assets::Assets);
+    application.on_open_urls(move |urls| {
+        for url in urls { let _ = document_tx.try_send(url); }
+    });
+    application.run(move |cx: &mut App| {
             crate::open_editor_window(
                 cx,
                 state_dir,
@@ -268,22 +316,30 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
                 WindowOptions::default(),
             );
 
+            cx.spawn(async move |cx| {
+                while let Ok(uri) = document_rx.recv().await {
+                    cx.update(|cx| {
+                        let Some(window) = cx.windows().into_iter().next() else { return };
+                        let _ = window.update(cx, |_, window, cx| {
+                            let Some(shell) = window.root::<AndroidShell>().flatten() else { return };
+                            let editor = shell.read(cx).editor.clone();
+                            editor.update(cx, |ed, cx| crate::files::open_linked_document(ed, &uri, window, cx));
+                        });
+                    });
+                }
+            })
+            .detach();
+
             // Intercept Android hardware/gesture back key (`Keycode::Back` -> `"back"`)
             // so open menus, text prompts, modal dialogs, lyric editors, and drawers
             // dismiss before exiting.
             cx.intercept_keystrokes(|event, window, cx| {
                 if event.keystroke.key == "back" && event.keystroke.modifiers == gpui::Modifiers::default() {
                     cx.stop_propagation();
-                    if let Some(shell) = cx.active_window().and_then(|handle| handle.downcast::<AndroidShell>()) {
-                        if let Ok(view) = shell.read(cx) {
-                            let editor = view.editor.clone();
-                            handle_back_action(&editor, window, cx);
-                        } else {
-                            cx.quit();
-                        }
-                    } else {
-                        cx.quit();
-                    }
+                    // The handle of the window cannot be read while the window has the key.
+                    let Some(shell) = window.root::<AndroidShell>().flatten() else { return cx.quit() };
+                    let editor = shell.read(cx).editor.clone();
+                    handle_back_action(&editor, window, cx);
                 }
             })
             .detach();

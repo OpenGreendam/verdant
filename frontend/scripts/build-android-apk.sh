@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Builds Verdant (`verdant-app` cdylib + `VerdantActivity.java`) into an arm64 APK.
+# Builds Verdant (`verdant-app` cdylib + `VerdantActivity.java`) into an APK, arm64 by default.
+# ANDROID_ABI=x86_64 builds for the emulator.
 #
 # Requires: the aarch64-linux-android Rust target, the Android NDK (ANDROID_NDK_HOME),
 # SDK build-tools (ANDROID_BUILD_TOOLS, containing aapt2/d8/zipalign/apksigner), a platform
 # android.jar (ANDROID_JAR), and a JDK (javac/keytool).
 # Optional: UNSIGNED=1 skips keytool/apksigner and outputs $out/verdant-android-unsigned.apk.
 # Optional: ONNXRUNTIME_ANDROID_SO (or ANDROID_ONNXRUNTIME_SO / ONNXRUNTIME_SO) pointing to
-# arm64-v8a libonnxruntime.so to package neural synthesis support inside the APK.
+# libonnxruntime.so of that ABI to package neural synthesis support inside the APK.
 # Optional: ANDROID_RELEASE_DOC pointing to share/doc/verdant of a Linux package of the same commit.
 # Its source archive, licences and ONNX Runtime notices go into the APK. A release needs them.
+# Optional: ANDROID_VOICE pointing to what tools/prepare-release-voice.sh wrote. The voice goes into the
+# APK, and the library accepts no other one in its place.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -20,7 +23,13 @@ manifest="$app_crate_dir/android/AndroidManifest.xml"
 
 profile="${PROFILE:-release}"
 unsigned="${UNSIGNED:-0}"
-target="aarch64-linux-android"
+# x86_64 is for the emulator, to try a build before it goes out.
+abi="${ANDROID_ABI:-arm64-v8a}"
+case "$abi" in
+    arm64-v8a) target="aarch64-linux-android" ;;
+    x86_64) target="x86_64-linux-android" ;;
+    *) echo "unknown ANDROID_ABI: $abi" >&2; exit 1 ;;
+esac
 api="${ANDROID_API:-26}"
 
 : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the NDK directory}"
@@ -31,10 +40,11 @@ toolchain="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 if [ ! -d "$toolchain" ]; then
     toolchain="$(echo "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/"*"/bin" | awk '{print $1}')"
 fi
-export CC_aarch64_linux_android="$toolchain/aarch64-linux-android$api-clang"
-export CXX_aarch64_linux_android="$toolchain/aarch64-linux-android$api-clang++"
-export AR_aarch64_linux_android="$toolchain/llvm-ar"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$toolchain/aarch64-linux-android$api-clang"
+target_env="${target//-/_}"
+export "CC_$target_env=$toolchain/$target$api-clang"
+export "CXX_$target_env=$toolchain/$target$api-clang++"
+export "AR_$target_env=$toolchain/llvm-ar"
+export "CARGO_TARGET_${target_env^^}_LINKER=$toolchain/$target$api-clang"
 
 target_dir="${CARGO_TARGET_DIR:-$workspace_dir/target}"
 library="$target_dir/$target/$profile/libverdant_app.so"
@@ -52,26 +62,37 @@ if [ "$unsigned" != "1" ]; then
     esac
 fi
 
+if [ -n "${ANDROID_VOICE:-}" ]; then
+    VERDANT_BUNDLED_VOICE_POLICY_SHA256="$(sha256sum "$ANDROID_VOICE/POLICY.json" | cut -d ' ' -f 1)"
+    export VERDANT_BUNDLED_VOICE_POLICY_SHA256
+fi
+
 cargo_profile_flag=()
 [ "$profile" = release ] && cargo_profile_flag=(--release)
 # Align ELF load segments to 16 KiB as well as the APK entry for Android 15+ devices.
 (cd "$workspace_dir" && cargo rustc -p verdant-app --lib --target "$target" "${cargo_profile_flag[@]}" -- \
     -C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,-z,common-page-size=16384)
 
-rm -rf "$out" && mkdir -p "$out/stage/lib/arm64-v8a" "$out/classes" "$out/dex"
-cp "$library" "$out/stage/lib/arm64-v8a/libverdant_app.so"
-"$toolchain/llvm-strip" --strip-debug "$out/stage/lib/arm64-v8a/libverdant_app.so"
+rm -rf "$out" && mkdir -p "$out/stage/lib/$abi" "$out/classes" "$out/dex"
+cp "$library" "$out/stage/lib/$abi/libverdant_app.so"
+"$toolchain/llvm-strip" --strip-debug "$out/stage/lib/$abi/libverdant_app.so"
 
 onnx_so="${ONNXRUNTIME_ANDROID_SO:-${ANDROID_ONNXRUNTIME_SO:-${ONNXRUNTIME_SO:-}}}"
-if [ -z "$onnx_so" ] && [ -f "$app_crate_dir/android/arm64-v8a/libonnxruntime.so" ]; then
-    onnx_so="$app_crate_dir/android/arm64-v8a/libonnxruntime.so"
+if [ -z "$onnx_so" ] && [ -f "$app_crate_dir/android/$abi/libonnxruntime.so" ]; then
+    onnx_so="$app_crate_dir/android/$abi/libonnxruntime.so"
 fi
 if [ -n "$onnx_so" ]; then
     if [ ! -f "$onnx_so" ]; then
         echo "ONNX Runtime library not found: $onnx_so" >&2
         exit 1
     fi
-    cp "$onnx_so" "$out/stage/lib/arm64-v8a/libonnxruntime.so"
+    cp "$onnx_so" "$out/stage/lib/$abi/libonnxruntime.so"
+fi
+
+if [ -n "${ANDROID_VOICE:-}" ]; then
+    mkdir -p "$out/stage/assets/share"
+    cp -R "$ANDROID_VOICE/voice" "$out/stage/assets/share/bundled-voice"
+    cp "$ANDROID_VOICE/POLICY.json" "$out/stage/assets/share/BUNDLE-POLICY.json"
 fi
 
 if [ -n "${ANDROID_RELEASE_DOC:-}" ]; then

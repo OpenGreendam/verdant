@@ -33,9 +33,6 @@ use crate::saf;
 /// GPUI skips frames that have nothing to draw.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// Android's system UI font; `CosmicTextSystem` falls back to it for missing glyphs.
-const SYSTEM_FONT: &str = "Roboto";
-
 struct AndroidGestures;
 
 impl PlatformGestures for AndroidGestures {
@@ -113,7 +110,9 @@ pub struct AndroidPlatform {
 }
 
 impl AndroidPlatform {
-    pub fn new(app: AndroidApp) -> Self {
+    /// `default_font` is a family that the application registers. Text that names no family takes
+    /// it. The fonts of the system are not loaded, and GPUI stops the process without a face.
+    pub fn new(app: AndroidApp, default_font: &str) -> Self {
         jni_bridge::register_verdant_activity_natives(&app);
         jni_bridge::set_wakers(&app);
         let (dispatcher, main_queue) = AndroidDispatcher::new(app.create_waker());
@@ -123,7 +122,7 @@ impl AndroidPlatform {
             background_executor: BackgroundExecutor::new(dispatcher.clone()),
             foreground_executor: ForegroundExecutor::new(dispatcher),
             main_queue,
-            text_system: Arc::new(CosmicTextSystem::new(SYSTEM_FONT)),
+            text_system: Arc::new(CosmicTextSystem::new(default_font)),
             gpu_context: Rc::new(RefCell::new(None)),
             display: Rc::new(AndroidDisplay { size: Cell::default() }),
             native_window: RefCell::default(),
@@ -133,7 +132,10 @@ impl AndroidPlatform {
             gestures: Rc::new(AndroidGestures),
             clipboard_fallback: FallbackClipboard::default(),
             keep_screen_on_guards: Arc::new(AtomicUsize::new(0)),
-            next_saf_stage_id: AtomicU64::new(1),
+            // The copies of an earlier run may still be in use.
+            next_saf_stage_id: AtomicU64::new(
+                std::time::UNIX_EPOCH.elapsed().map_or(1, |time| time.as_millis() as u64),
+            ),
             app,
         }
     }
@@ -163,6 +165,11 @@ impl AndroidPlatform {
     /// Toggles `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` for the activity window.
     pub fn set_keep_screen_on(&self, keep_on: bool) {
         jni_bridge::set_keep_screen_on(&self.app, keep_on);
+    }
+
+    /// Chooses the symbols of the system bars for a dark or a light window.
+    pub fn set_dark_system_bars(&self, dark: bool) {
+        jni_bridge::set_dark_system_bars(&self.app, dark);
     }
 
     /// Launches Android's Storage Access Framework document picker (`ACTION_OPEN_DOCUMENT`)
@@ -201,6 +208,11 @@ impl AndroidPlatform {
         mime_type: &str,
     ) -> oneshot::Receiver<Result<Option<String>>> {
         jni_bridge::create_document(&self.app, default_name, mime_type)
+    }
+
+    /// The name that the provider of a `content://` URI shows for it.
+    pub fn saf_display_name(&self, uri: &str) -> Option<String> {
+        jni_bridge::query_saf_display_name(&self.app, uri)
     }
 
     /// Streams a SAF `content://` URI into an app-private file path via `ContentResolver`.

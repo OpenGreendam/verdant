@@ -25,6 +25,7 @@ mod __pui_generated {
         pub drag: f64,
         pub held: bool,
         pub from: f64,
+        pub vertical: bool,
     }
 
     impl AdwSheetProps {
@@ -35,6 +36,7 @@ mod __pui_generated {
                 drag: 0.0,
                 held: false,
                 from: 0.0,
+                vertical: false,
             }
         }
     }
@@ -92,7 +94,8 @@ mod __pui_generated {
                 || self.props.open != props.open
                 || p::diff_f64(self.props.drag, props.drag)
                 || self.props.held != props.held
-                || p::diff_f64(self.props.from, props.from);
+                || p::diff_f64(self.props.from, props.from)
+                || self.props.vertical != props.vertical;
             self.props = props;
             if changed {
                 cx.notify();
@@ -115,7 +118,15 @@ mod __pui_generated {
             p0 == "bottom" || p0 == "tray"
         }
 
-        fn __pui_fn_3(p3: bool) -> f64 {
+        fn __pui_fn_3(p0: &str, p4: f64, p1: bool) -> f64 {
+            if p0 == "page" {
+                Self::__pui_fn_0(p1) * p4 * 36.0
+            } else {
+                0.0
+            }
+        }
+
+        fn __pui_fn_4(p3: bool) -> f64 {
             if p3 {
                 1.0
             } else {
@@ -150,16 +161,28 @@ mod __pui_generated {
                         if Self::__pui_fn_1(self.props.kind.as_str()) {
                             self.props.drag
                         } else {
-                            if self.props.kind.as_str() == "page" {
-                                Self::__pui_fn_0(self.props.open) * self.props.from * 36.0
-                            } else {
+                            if self.props.vertical {
                                 0.0
+                            } else {
+                                Self::__pui_fn_3(
+                                    self.props.kind.as_str(),
+                                    self.props.from,
+                                    self.props.open,
+                                )
                             }
                         },
                         if Self::__pui_fn_2(self.props.kind.as_str()) {
                             self.props.drag
                         } else {
-                            0.0
+                            if self.props.vertical {
+                                Self::__pui_fn_3(
+                                    self.props.kind.as_str(),
+                                    self.props.from,
+                                    self.props.open,
+                                )
+                            } else {
+                                0.0
+                            }
                         },
                     ],
                     slide: [
@@ -175,8 +198,8 @@ mod __pui_generated {
                         },
                     ],
                     follow: [
-                        Self::__pui_fn_3(self.props.held),
-                        Self::__pui_fn_3(self.props.held),
+                        Self::__pui_fn_4(self.props.held),
+                        Self::__pui_fn_4(self.props.held),
                     ],
                     opacity: if self.props.open
                         || Self::__pui_fn_1(self.props.kind.as_str())

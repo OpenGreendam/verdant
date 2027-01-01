@@ -223,6 +223,63 @@ pub fn open_startup_document(explicit: Option<&Path>, state: &Path, auditions: &
     Ok(StartupOpen::Opened(StartupDocument { persistence, recovery, project_path, new_demo: source == crate::demos::StartupSource::Builtin, import_report: None }))
 }
 
+/// What a message calls a project. The path of a file inside an Android app says nothing.
+pub(crate) fn shown_path(path: &Path) -> String {
+    let name = path.file_name().filter(|_| cfg!(target_os = "android"));
+    name.map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned())
+}
+
+/// A new local copy for a document of the Android system. The address of the document stands
+/// beside the copy, so that saving reaches the document after a restart too.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn create_linked_copy(state: &Path, name: &str, uri: &str) -> std::io::Result<PathBuf> {
+    let folder = state.join("linked").join(verdant_domain::NoteId::generate().to_string());
+    std::fs::create_dir_all(&folder)?;
+    let copy = folder.join(project_suggested_name(Some(Path::new(name))));
+    std::fs::write(folder.join("document.uri"), uri)?;
+    Ok(copy)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn linked_document(copy: &Path) -> Option<String> {
+    std::fs::read_to_string(copy.parent()?.join("document.uri")).ok()
+}
+
+/// Android ends apps at will, so the next start opens the project that was open.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn remember_current_document(state: &Path, path: &Path) {
+    if let Err(error) = std::fs::write(state.join("current-document"), path.to_string_lossy().as_bytes()) {
+        eprintln!("verdant: the open project is not remembered: {error}");
+    }
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn current_document(state: &Path) -> Option<PathBuf> {
+    let path = PathBuf::from(std::fs::read_to_string(state.join("current-document")).ok()?);
+    (path.is_file() && path != untitled_working_path(state)).then_some(path)
+}
+
+/// Opens a document of the Android system through a local copy.
+#[cfg(target_os = "android")]
+pub(crate) fn open_linked_document(ed: &mut Editor, uri: &str, window: &mut Window, cx: &mut Context<Editor>) {
+    let name = crate::android::document_name(uri).unwrap_or_else(|| "project.verp".into());
+    let copied = create_linked_copy(&state_dir(), &name, uri).map_err(|error| error.to_string())
+        .and_then(|copy| crate::android::read_saf_uri_to_path(uri, &copy).map(|_| copy));
+    match copied {
+        Ok(copy) => ed.open_project_path(copy, window, cx),
+        Err(error) => { ed.notice(format!("读取工程失败：{error}")); cx.notify(); }
+    }
+}
+
+/// Keeps the untitled project under another name, so that a new one can take its place.
+#[cfg(any(target_os = "android", test))]
+pub fn set_untitled_aside(state: &Path) -> Result<(), String> {
+    let working = untitled_working_path(state);
+    let Some(folder) = working.parent().filter(|folder| folder.exists()) else { return Ok(()) };
+    let aside = state.join(format!("untitled-aside-{}", chrono::Utc::now().timestamp_millis()));
+    std::fs::rename(folder, aside).map_err(|error| error.to_string())
+}
+
 pub fn remembered_bounds(prefs: &Prefs, cx: &App) -> gpui::WindowBounds {
     match prefs.window {
         Some([x, y, w, h]) if [x, y, w, h].iter().all(|v| v.is_finite()) && w >= 640.0 && h >= 400.0 => {
@@ -268,7 +325,7 @@ pub(crate) fn recovery_prompt_detail(path: &Path, report: &verdant_domain::Recov
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     let edits = report.recovered_revision.saturating_sub(report.saved_revision);
     format!(
-        "「{name}」有一份较新的自动保存（{}），比手动保存的版本多 {edits} 步编辑。\n\n恢复：继续自动保存的内容，撤销历史也会保留。\n放弃：打开上次手动保存的版本。\n\n两种选择都不会覆盖已保存的文件。",
+        "「{name}」的自动保存（{}）比上次手动保存多 {edits} 步编辑。放弃则回到手动保存的版本。",
         relative_time_text(report.recovered_at_ms, now_ms),
     )
 }
@@ -276,6 +333,14 @@ pub(crate) fn recovery_prompt_detail(path: &Path, report: &verdant_domain::Recov
 pub fn prompt_recovery(ed: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
     let Some(report) = ed.persistence.pending_recovery() else { return };
     let path = ed.persistence.project_path().to_path_buf();
+    // Android ends an app whenever it likes, so there a project simply goes on where it was.
+    if cfg!(target_os = "android") {
+        ed.persistence.accept_recovery();
+        ed.recovered = None;
+        ed.ensure_vowel_onset_alignment(cx);
+        cx.notify();
+        return;
+    }
     let generation = ed.document_generation;
     let revision = ed.revision();
     let detail = recovery_prompt_detail(&path, report, chrono::Utc::now().timestamp_millis());
@@ -317,20 +382,7 @@ pub fn open_project_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Contex
         cx.spawn_in(window, async move |this, cx| {
             let picked = task.await;
             let _ = cx.update(|window, cx| this.update(cx, |ed, cx| match picked {
-                Ok(Some(uri)) => {
-                    let staged = crate::android::staged_cache_path("saf-import", "project.verp");
-                    match crate::android::read_saf_uri_to_path(&uri, &staged) {
-                        Ok(_) => {
-                            ed.open_project_path(staged.clone(), window, cx);
-                            if ed.project_path.as_deref() == Some(staged.as_path()) {
-                                ed.project_path = None;
-                            }
-                            ed.android_save_uri = None;
-                            cx.notify();
-                        }
-                        Err(e) => { ed.notice(format!("读取工程失败：{e}")); cx.notify(); }
-                    }
-                }
+                Ok(Some(uri)) => open_linked_document(ed, &uri, window, cx),
                 Ok(None) => {}
                 Err(e) => { ed.notice(format!("打开对话框失败：{e}")); cx.notify(); }
             }));
@@ -364,11 +416,11 @@ pub fn save_as_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Context<Edi
             let picked = task.await;
             let _ = this.update(cx, |ed, cx| match picked {
                 Ok(Some(uri)) => {
-                    let docs = state_dir().join("documents");
-                    let _ = std::fs::create_dir_all(&docs);
-                    let local_path = docs.join(&suggested);
-                    ed.android_save_uri = Some(uri);
-                    ed.save_project_as(local_path, cx);
+                    let name = crate::android::document_name(&uri).unwrap_or(suggested);
+                    match create_linked_copy(&state_dir(), &name, &uri) {
+                        Ok(copy) => ed.save_project_as(copy, cx),
+                        Err(error) => { ed.notice(format!("保存失败：{error}")); cx.notify(); }
+                    }
                 }
                 Ok(None) => {}
                 Err(e) => { ed.notice(format!("保存对话框失败：{e}")); cx.notify(); }

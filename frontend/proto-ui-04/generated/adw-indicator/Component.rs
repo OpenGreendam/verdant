@@ -21,11 +21,15 @@ mod __pui_generated {
     #[derive(Clone, Debug)]
     pub struct AdwIndicatorProps {
         pub index: f64,
+        pub vertical: bool,
     }
 
     impl AdwIndicatorProps {
         pub fn new() -> Self {
-            Self { index: 0.0 }
+            Self {
+                index: 0.0,
+                vertical: false,
+            }
         }
     }
 
@@ -71,7 +75,8 @@ mod __pui_generated {
         }
 
         pub fn set_props(&mut self, props: AdwIndicatorProps, cx: &mut Cx<Self>) {
-            let changed = p::diff_f64(self.props.index, props.index);
+            let changed =
+                p::diff_f64(self.props.index, props.index) || self.props.vertical != props.vertical;
             self.props = props;
             if changed {
                 cx.notify();
@@ -92,7 +97,18 @@ mod __pui_generated {
                     response: 0.34,
                     damping: 0.78,
                     offset: [0.0, 0.0],
-                    slide: [self.props.index, 0.0],
+                    slide: [
+                        if self.props.vertical {
+                            0.0
+                        } else {
+                            self.props.index
+                        },
+                        if self.props.vertical {
+                            self.props.index
+                        } else {
+                            0.0
+                        },
+                    ],
                     follow: [0.0, 0.0],
                     opacity: 1.0,
                 },

@@ -533,3 +533,33 @@ fn recovery_prompt_uses_relative_time_and_file_name() {
     assert!(detail.contains("2 分钟前") && detail.contains("5 步编辑"), "{detail}");
     assert!(!detail.contains("/very/long") && !detail.contains("Unix"), "{detail}");
 }
+
+#[test]
+fn a_project_that_does_not_open_stays_beside_a_new_one() {
+    let state = std::env::temp_dir().join(format!("verdant-aside-{}", verdant_domain::NoteId::generate()));
+    std::fs::create_dir_all(&state).unwrap();
+    crate::files::set_untitled_aside(&state).unwrap();
+    let working = crate::files::untitled_working_path(&state);
+    std::fs::create_dir_all(working.parent().unwrap()).unwrap();
+    std::fs::write(&working, b"not a project").unwrap();
+    crate::files::set_untitled_aside(&state).unwrap();
+    assert!(!working.exists());
+    let kept = std::fs::read_dir(&state).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(std::fs::read(kept.join("project.verp")).unwrap(), b"not a project");
+    std::fs::remove_dir_all(state).unwrap();
+}
+
+#[test]
+fn a_linked_copy_keeps_its_name_and_document() {
+    let state = std::env::temp_dir().join(format!("verdant-linked-{}", verdant_domain::NoteId::generate()));
+    let first = crate::files::create_linked_copy(&state, "歌.verp", "content://a").unwrap();
+    let second = crate::files::create_linked_copy(&state, "歌.verp", "content://b").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(first.file_name().unwrap(), "歌.verp");
+    assert_eq!(crate::files::linked_document(&second).as_deref(), Some("content://b"));
+    crate::files::remember_current_document(&state, &first);
+    assert_eq!(crate::files::current_document(&state), None, "a missing copy is not opened");
+    std::fs::write(&first, b"").unwrap();
+    assert_eq!(crate::files::current_document(&state), Some(first));
+    std::fs::remove_dir_all(state).unwrap();
+}

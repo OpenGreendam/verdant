@@ -227,7 +227,8 @@ impl EditorSession {
     fn insert_at(&mut self, revision: Revision, music: MusicPoint) -> Vec<Effect> {
         let start = self.snap.floor(music.tick).max(0);
         let pitch = (music.pitch.floor() as i32).clamp(0, 127);
-        let note = Note::new(start, self.default_note_ticks, pitch);
+        let mut note = Note::new(start, self.default_note_ticks, pitch);
+        note.lyric = crate::lyric::NEW_LYRIC.into();
         let id = note.id.clone();
         vec![
             Effect::Commit {

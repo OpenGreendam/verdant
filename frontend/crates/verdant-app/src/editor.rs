@@ -597,6 +597,10 @@ pub struct Editor {
     pub bottom: Bottom,
     /// Current window-width class (updated every render).
     pub width_class: crate::ui_controls::WidthClass,
+    /// A phone that lies on its side. Its views are laid out as in GarageBand.
+    pub on_side: bool,
+    /// The keyboard of the screen leaves so little height that the roll takes all of it.
+    pub typing_low: bool,
     /// The widest a panel of the dock may be in this window.
     pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
@@ -679,8 +683,6 @@ pub struct Editor {
     /// Calendar sampling stays independent of autosave and the frame clock.
     last_pride_check: Instant,
     #[cfg(target_os = "android")]
-    pub(crate) android_save_uri: Option<String>,
-    #[cfg(target_os = "android")]
     pub(crate) pending_saf_audio_export: Option<(PathBuf, String)>,
     #[cfg(target_os = "android")]
     pub(crate) pending_saf_project_export: Option<(PathBuf, String)>,
@@ -718,13 +720,6 @@ impl Editor {
         let focus_lyric = cx.focus_handle();
         let focus_table = cx.focus_handle();
         let focus_devices = cx.focus_handle();
-        cx.on_blur(&focus_roll, window, |this: &mut Self, window, cx| {
-            if this.session.pointer_owner().is_some() || this.interaction.note_creation().is_some()
-                || this.interaction.lane_stroke().is_some_and(|stroke| stroke.roll)
-                || crate::roll::has_note_mod_drag(cx.entity_id(), cx) {
-                this.cancel_edits(verdant_session::CancelReason::FocusLost, window, cx);
-            }
-        }).detach();
         cx.on_blur(&focus_devices, window, |this: &mut Self, window, cx| this.cancel_device_drag_in(window.window_handle(), cx)).detach();
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {
@@ -849,6 +844,8 @@ impl Editor {
             lane_tool: LaneTool::default(),
             bottom: Bottom::Editor,
             width_class: Default::default(),
+            on_side: false,
+            typing_low: false,
             dock_column_max: f32::MAX,
             drawer: None,
             lane_tray: false,
@@ -907,8 +904,6 @@ impl Editor {
             last_slow: Instant::now(),
             last_pride_check: Instant::now(),
             #[cfg(target_os = "android")]
-            android_save_uri: None,
-            #[cfg(target_os = "android")]
             pending_saf_audio_export: None,
             #[cfg(target_os = "android")]
             pending_saf_project_export: None,
@@ -964,7 +959,9 @@ impl Editor {
             return;
         }
         let rows = (hi - lo + 1) as f64 + 8.0;
-        vp.row_height = (vp.height / rows).clamp(14.0, 30.0);
+        // A finger needs a taller note than a pointer.
+        let least = if self.touch_ui { 20.0 } else { 14.0 };
+        vp.row_height = (vp.height / rows).clamp(least, 30.0);
         vp.top_pitch = hi as f64 + 1.0 + ((vp.height / vp.row_height) - (hi - lo + 1) as f64) / 2.0;
         if self.width_class == crate::ui_controls::WidthClass::Phone {
             // The whole song on a phone would leave no room for a syllable in a note, so begin at the
@@ -975,7 +972,9 @@ impl Editor {
             let common = lengths[lengths.len() / 2].max(1) as f64;
             let (leading, trailing) = (24.0, 24.0);
             let shown = common * (vp.width - leading - trailing).max(1.0) / 44.0;
-            vp.fit_ticks(start, (end as f64).min(start + shown), leading, trailing);
+            // A lone short note keeps a bar around it.
+            let bar = (project.ppq.max(1) * 4) as f64;
+            vp.fit_ticks(start, (end as f64).min(start + shown).max(start + bar), leading, trailing);
         } else {
             vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
         }
@@ -1369,14 +1368,16 @@ impl Editor {
                     self.prefs_dirty = true;
                 }
                 #[cfg(target_os = "android")]
-                if let Some(uri) = self.android_save_uri.clone() {
+                crate::files::remember_current_document(&crate::files::state_dir(), &path);
+                #[cfg(target_os = "android")]
+                if let Some(uri) = crate::files::linked_document(&path) {
                     if let Err(err) = crate::android::write_path_to_saf_uri(&path, &uri) {
                         self.notice(format!("已保存本地副本，但同步至系统位置失败：{err}"));
                         cx.notify();
                         return;
                     }
                 }
-                self.notice(format!("已保存 {}", path.display()));
+                self.notice(format!("已保存 {}", crate::files::shown_path(&path)));
             }
             Err(e) => self.notice(format!("保存失败：{e}")),
         }
@@ -1441,7 +1442,7 @@ impl Editor {
                 return;
             }
             Err(e) => {
-                self.notice(format!("无法打开 {}：{e}", path.display()));
+                self.notice(format!("无法打开 {}：{e}", crate::files::shown_path(&path)));
                 return;
             }
         };
@@ -1454,7 +1455,7 @@ impl Editor {
             self.prefs_dirty = true;
         }
         self.remember_project(&path);
-        self.notice(format!("已打开 {}", path.display()));
+        self.notice(format!("已打开 {}", crate::files::shown_path(&path)));
         cx.notify();
     }
 
@@ -1505,7 +1506,7 @@ impl Editor {
         self.document_generation = self.document_generation.wrapping_add(1);
         #[cfg(target_os = "android")]
         {
-            self.android_save_uri = None;
+            crate::files::remember_current_document(&crate::files::state_dir(), self.persistence.project_path());
             self.pending_saf_audio_export = None;
             self.pending_saf_project_export = None;
         }
@@ -1977,11 +1978,12 @@ impl Editor {
                 }
             }
             C::AddNoteAt(tick, midi) => {
-                let n = Note::new(
+                let mut n = Note::new(
                     self.session.snap.floor(tick as f64).max(0),
                     self.session.default_note_ticks,
                     midi.clamp(0, 127),
                 );
+                n.lyric = verdant_session::NEW_LYRIC.into();
                 let id = n.id.clone();
                 let track = self.session.track.clone();
                 if self.commit(
@@ -3030,6 +3032,7 @@ impl Editor {
                 .detach();
             }
             Err(e) => {
+                eprintln!("verdant: the renderer did not start: {e}");
                 self.worker_status = WorkerStatus::SpawnFailed(e.to_string());
                 self.notice(format!("无法启动后端：{e}"));
             }
@@ -3077,6 +3080,7 @@ impl Editor {
                 self.malformed.push(format!("{error}: {line}"));
             }
             WorkerMessage::Exited { status } => {
+                eprintln!("verdant: the renderer stopped: {status}");
                 self.scheduler.on_worker_exit(&status);
                 self.worker = None;
                 self.worker_status = WorkerStatus::Exited(status.clone());
@@ -3629,7 +3633,8 @@ impl Editor {
                 DeviceEvent::Rejected(e) => self.notice(format!("设备切换被拒绝：{e}")),
                 DeviceEvent::RouteChanged => self.notice("音频系统已切换当前设备的输出路线"),
                 DeviceEvent::RealtimeDenied => self.notice("音频设备仍在工作；系统未授予实时线程优先级"),
-                DeviceEvent::CallbackError { message } => self.notice(format!("音频回调：{message}")),
+                // A dropped block is heard, and there is nothing to do about one of them.
+                DeviceEvent::CallbackError { message } => eprintln!("verdant: {message}"),
             }
             cx.notify();
         }
