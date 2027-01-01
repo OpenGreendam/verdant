@@ -38,6 +38,7 @@ Verdant CLI 在无显示、声卡和 MIDI 设备的环境中编辑、检查和�
 `render.plan` 返回已经应用 VEL 的实际 segment 时长和元音对拍记录，桌面、CLI、DSH 使用同一分配实现。
 有元音核的音符固定在原谱拍点，字头可使 `phrase.start_seconds` 为负；不能把负起点直接截为零后平移整段音频。
 完整 `render`/`export.audio` 包含预滚，结果的 `score_zero_frame` 表示谱面零点在 WAV 中的帧偏移。
+不给 `seed` 时用工程保存的 `render_preferences.native_seed`，与桌面相同；`render.plan` 和渲染报告都返回实际种子。
 显式选区输出从选区起点开始；其有符号 `score_zero_frame` 可为负，依旧不改变谱面时钟。
 
 `voice_package` 指向的目录不存在时返回 `VOICE_NOT_ADMITTED`（退出 3），未安装时 worker 拒绝启动并说明原因；两种情况都不改用自带声库。`voice_registry` 文件尚不存在等同空注册表，此时可用自带声库。

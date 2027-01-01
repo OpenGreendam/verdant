@@ -1,4 +1,5 @@
 import { definePrototype, type ReadContext, tw } from '@proto.ui/core/authoring';
+import { setupMenuRequest } from './adw-menu-request';
 
 const VARIANTS = ['list', 'table', 'menu', 'track', 'strip'] as const;
 
@@ -8,6 +9,9 @@ const VARIANTS = ['list', 'table', 'menu', 'track', 'strip'] as const;
  * The list keeps the focus and the keys, so a row takes no focus of its own: `current` says that
  * the keys are on it and `selected` that it is chosen. `variant` is the list it belongs to. A
  * `track` and a `strip` hold controls, so the pointer alone does not light them.
+ *
+ * With `menu` a right press or a long press on the row asks the caller for its menu. The list hears
+ * the menu key.
  *
  * The caller names the row and hears its press: a press in a prototype would make it a button that
  * takes the focus, and its place in the list and the keys' position have no authored form yet.
@@ -20,7 +24,9 @@ export default definePrototype({
       selected: { type: 'boolean', default: false },
       current: { type: 'boolean', default: false },
       disabled: { type: 'boolean', default: false },
+      menu: { type: 'boolean', default: false },
     });
+    setupMenuRequest(def, (read) => read.get(props.menu) && !read.get(props.disabled));
 
     const hovered = def.state.define<boolean>('hovered', { initialize: () => false });
     const pressed = def.state.define<boolean>('pressed', { initialize: () => false });

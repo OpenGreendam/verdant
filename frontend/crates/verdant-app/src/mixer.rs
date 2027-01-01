@@ -438,11 +438,7 @@ fn strip(
             select.select_and_focus(index, false, &select_auth, window, cx);
             window.prevent_default(); cx.stop_propagation();
         })
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            if window.default_prevented() { return; }
-            menu.context_at(index, Some(event.position), false, &menu_auth, window, cx);
-            window.prevent_default(); cx.stop_propagation();
-        })
+        .on_context_menu(move |position, window, cx| { menu.context_at(index, Some(position), false, &menu_auth, window, cx); })
         .child(
             div()
                 .flex()
@@ -798,7 +794,7 @@ mod collection_native_tests {
             let ed = host.editor.read(cx);
             assert_eq!(ed.session.track, ed.project().tracks[1].id, "one native arrow selects exactly one source row");
         }).unwrap();
-        cx.simulate_keystrokes(window.into(), "shift-f10");
+        cx.simulate_keystrokes(window.into(), "menu");
         crate::native_test_support::frames(window, cx);
         window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.menu().is_some(), "source keyboard context uses the selected track")).unwrap();
     }

@@ -160,4 +160,16 @@ fn native_track_headers_own_nested_activation_arrow_selection_and_keyboard_conte
     }).unwrap();
     cx.simulate_keystrokes(window.into(), "shift-f10"); crate::native_test_support::frames(window, cx);
     window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.menu().is_some(), "source context request reaches the admitted track command")).unwrap();
+    window.update(cx, |host, window, cx| host.editor.update(cx, |editor, cx| editor.close_menu(window, cx))).unwrap();
+    crate::native_test_support::frames(window, cx);
+    window.update(cx, |host, window, cx| {
+        assert!(host.editor.read(cx).interaction.menu().is_none());
+        let position = all_bounds(window, "Native fixture", cx)[0].center();
+        window.dispatch_event(gpui::PlatformInput::MouseDown(MouseDownEvent { position, button:MouseButton::Right, ..Default::default() }), cx);
+    }).unwrap(); crate::native_test_support::frames(window, cx);
+    window.update(cx, |host, _, cx| {
+        let editor = host.editor.read(cx);
+        assert!(editor.interaction.menu().is_some(), "a right press on a row asks for its menu");
+        assert_eq!(editor.session.track, editor.project().tracks[0].id, "and chooses the row");
+    }).unwrap();
 }

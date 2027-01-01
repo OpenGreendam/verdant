@@ -12,11 +12,27 @@
 )]
 mod __pui_generated {
     use ::gpui as g;
-    use ::proto_ui_gpui_support::{self as p, context as pc, ActionOutcome};
+    use ::proto_ui_gpui_support::{self as p, anatomy as an, context as pc, ActionOutcome};
 
     type Cx<'a, T> = g::Context<'a, T>;
     type Str = g::SharedString;
     type Sty = g::StyleRefinement;
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct AdwRowData0 {
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct AdwRowData1 {
+        pub origin: String,
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct __PuiPart0_0 {}
 
     pub use pc::MissingContext;
 
@@ -39,6 +55,7 @@ mod __pui_generated {
         pub selected: bool,
         pub current: bool,
         pub disabled: bool,
+        pub menu: bool,
     }
 
     impl AdwRowProps {
@@ -48,6 +65,7 @@ mod __pui_generated {
                 selected: false,
                 current: false,
                 disabled: false,
+                menu: false,
             }
         }
     }
@@ -63,6 +81,13 @@ mod __pui_generated {
 
     impl AdwRowProjection {}
 
+    #[derive(Clone, Debug)]
+    pub enum AdwRowSignal {
+        menuAsked(AdwRowData0),
+    }
+
+    impl g::EventEmitter<AdwRowSignal> for AdwRow {}
+
     pub struct AdwRow {
         props: AdwRowProps,
         style_projection: Option<Box<dyn Fn(&AdwRowProjection, &mut Sty)>>,
@@ -77,15 +102,18 @@ mod __pui_generated {
         cleanup_owner: Option<g::Entity<Self>>,
         scope: ContextScope,
         retired: bool,
+        tree: an::Tree,
+        parts_0_0: g::Entity<an::Parts<__PuiPart0_0>>,
     }
 
     enum AdwRowCommand {
         Sync(Option<ContextScope>, Option<AdwRowProps>),
-        Unmounted5,
-        Action7,
-        Action5,
-        Action8,
+        Unmounted9,
+        Action11,
         Action9,
+        Action12,
+        Action13,
+        Value2(AdwRowData1, p::ValueReply<bool>),
     }
 
     impl AdwRow {
@@ -106,7 +134,7 @@ mod __pui_generated {
 
         fn __pui_queue_unmounted(&mut self, cx: &mut Cx<Self>) {
             self.cleanup_pending -= 1;
-            self.publication.q.push_back(AdwRowCommand::Unmounted5);
+            self.publication.q.push_back(AdwRowCommand::Unmounted9);
             if !self.publication.publishing {
                 self.__pui_resume(cx);
             }
@@ -149,8 +177,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-row.proto.ts",
-                    start: 2326,
-                    end: 2406,
+                    start: 2639,
+                    end: 2719,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -166,6 +194,8 @@ mod __pui_generated {
                 let field_0 = false;
                 let field_1 = false;
                 let observer_value_0 = props.disabled;
+                let tree = an::Tree::default();
+                let parts_0_0 = cx.new(|_| an::Parts::new(&tree));
                 Self::__pui_observe_release(cx);
                 let owner = Self {
                     props,
@@ -181,6 +211,8 @@ mod __pui_generated {
                     cleanup_owner: None,
                     scope: scope.clone(),
                     retired: false,
+                    tree,
+                    parts_0_0,
                 };
                 owner
             })
@@ -213,7 +245,9 @@ mod __pui_generated {
         }
 
         pub fn child_scope(&self) -> ContextScope {
-            self.scope.clone()
+            let mut s = self.scope.clone();
+            s.shared = self.scope.shared.with(&self.parts_0_0);
+            s
         }
 
         pub fn rebind(
@@ -225,8 +259,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-row.proto.ts",
-                    start: 2326,
-                    end: 2406,
+                    start: 2639,
+                    end: 2719,
                 });
             }
             if !self.retired && !self.ending {
@@ -259,7 +293,8 @@ mod __pui_generated {
                 let c = self.props.variant != props.variant
                     || self.props.selected != props.selected
                     || self.props.current != props.current
-                    || self.props.disabled != props.disabled;
+                    || self.props.disabled != props.disabled
+                    || self.props.menu != props.menu;
                 self.props = props;
                 moved || c
             } else {
@@ -274,7 +309,7 @@ mod __pui_generated {
                     changed
                 };
                 if observer_changed_0 {
-                    self.publication.q.push_back(AdwRowCommand::Action5);
+                    self.publication.q.push_back(AdwRowCommand::Action9);
                 }
                 self.__pui_refresh(moved, cx);
                 cx.notify();
@@ -329,15 +364,19 @@ mod __pui_generated {
                     self.__pui_sync(s.as_ref(), p, cx);
                     ActionOutcome::Committed
                 }
-                AdwRowCommand::Unmounted5 => self.__pui_action_5(cx),
-                AdwRowCommand::Action7 => self.__pui_action_7(cx),
-                AdwRowCommand::Action5 => self.__pui_action_5(cx),
-                AdwRowCommand::Action8 => self.__pui_action_8(cx),
+                AdwRowCommand::Unmounted9 => self.__pui_action_9(cx),
+                AdwRowCommand::Action11 => self.__pui_action_11(cx),
                 AdwRowCommand::Action9 => self.__pui_action_9(cx),
+                AdwRowCommand::Action12 => self.__pui_action_12(cx),
+                AdwRowCommand::Action13 => self.__pui_action_13(cx),
+                AdwRowCommand::Value2(arg_0, reply) => {
+                    reply.complete(self.__pui_value_2(cx, arg_0));
+                    ActionOutcome::Committed
+                }
             }
         }
 
-        fn __pui_action_7(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_11(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -357,7 +396,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_5(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_9(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -383,7 +422,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_8(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_12(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -403,7 +442,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_9(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_13(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -423,7 +462,65 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_fn_2(p0: &str) -> bool {
+        fn __pui_value_2(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: AdwRowData1,
+        ) -> p::ValueCompletion<bool> {
+            if self.retired || self.ending {
+                return p::ValueCompletion::Disposed;
+            }
+            let local_1: AdwRowData0 = AdwRowData0 {
+                x: arg_0.x,
+                y: arg_0.y,
+            };
+            p::begin_delivery(cx);
+            cx.emit(AdwRowSignal::menuAsked(local_1));
+            self.publication.mark(cx, true, Self::__pui_resume);
+            p::ValueCompletion::Committed(true)
+        }
+
+        fn __pui_submit_value_2(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: AdwRowData1,
+            reply: p::ValueReply<bool>,
+        ) {
+            if self.retired {
+                reply.complete(p::ValueCompletion::Disposed);
+                return;
+            }
+            if self.publication.publishing {
+                self.publication
+                    .q
+                    .push_back(AdwRowCommand::Value2(arg_0, reply));
+                return;
+            }
+            reply.complete(self.__pui_value_2(cx, arg_0));
+        }
+
+        fn __pui_context_menu_intent(
+            &mut self,
+            cx: &mut Cx<Self>,
+            sample: p::context_menu::ContextMenuIntent,
+        ) -> bool {
+            if self.retired || self.ending {
+                return false;
+            }
+            let sample = AdwRowData1 {
+                origin: String::from(sample.origin),
+                x: sample.x,
+                y: sample.y,
+            };
+            let (reply, receipt) = p::value_reply();
+            self.__pui_submit_value_2(cx, sample, reply);
+            match receipt.outcome().unwrap_or(p::ValueCompletion::Disposed) {
+                p::ValueCompletion::Committed(taken) => taken,
+                _ => false,
+            }
+        }
+
+        fn __pui_fn_6(p0: &str) -> bool {
             p0 == "track" || p0 == "strip"
         }
     }
@@ -435,6 +532,11 @@ mod __pui_generated {
             use g::ParentElement as _;
             use g::StatefulInteractiveElement as _;
             use g::Styled as _;
+            let __pui_context_menu = p::context_menu::ContextMenuInput::new(
+                !(self.props.menu && !self.props.disabled),
+                cx.weak_entity(),
+                Self::__pui_context_menu_intent,
+            );
             let mut node = g::div().id(("AdwRow", cx.entity_id()));
             let __pui_cse_0 = self.props.variant.as_str();
             p::style_rules(
@@ -491,7 +593,7 @@ mod __pui_generated {
                     ),
                     (
                         !self.props.disabled
-                            && !Self::__pui_fn_2(__pui_cse_0)
+                            && !Self::__pui_fn_6(__pui_cse_0)
                             && (self.props.current || self.field_0),
                         &["bg-flat-hover"],
                     ),
@@ -508,7 +610,7 @@ mod __pui_generated {
                         &["bg-card-selected"],
                     ),
                     (
-                        !self.props.disabled && !Self::__pui_fn_2(__pui_cse_0) && self.field_1,
+                        !self.props.disabled && !Self::__pui_fn_6(__pui_cse_0) && self.field_1,
                         &["bg-flat-active"],
                     ),
                     (self.props.disabled, &["text-disabled"]),
@@ -529,7 +631,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action8, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action12, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -544,12 +646,13 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action13, __pui_c)
                         },
                         |_, _| {},
                     );
                 },
             ));
+            node = node.on_key_down(__pui_context_menu.keys());
             node = node.children(self.content.as_ref().map(|content| content(window, cx)));
             let view = p::input_boundary::press_interruption(
                 p::input_boundary::pointer_boundary(
@@ -565,7 +668,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action7, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action11, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -575,7 +678,7 @@ mod __pui_generated {
                                     view,
                                     cx,
                                     move |__pui_v, __pui_c| {
-                                        __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
+                                        __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
                                     },
                                     |_, _| {},
                                 );
@@ -593,7 +696,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
+                                __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -603,7 +706,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwRowCommand::Action5, __pui_c)
+                            __pui_v.__pui_submit(AdwRowCommand::Action9, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -613,7 +716,15 @@ mod __pui_generated {
                 view.into_any_element()
             } else {
                 p::view_epoch::view_epoch(
-                    view,
+                    __pui_context_menu.place(an::root(
+                        an::part(
+                            view,
+                            Some(self.parts_0_0.clone()),
+                            cx.entity_id(),
+                            __PuiPart0_0 {},
+                        ),
+                        &self.tree,
+                    )),
                     self.view_epoch.clone(),
                     cx.entity(),
                     Self::__pui_unmounted,
