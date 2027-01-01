@@ -1425,6 +1425,11 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                         x += width + 8.0;
                     }
                     let end = x + label_width(&label, 10.0);
+                    // On a phone the number of the next bar tells more than what holds at this one.
+                    if ed.width_class == crate::ui_controls::WidthClass::Phone && vp.tick_to_x(meter.next_bar(tick) as f64) < end + 4.0 {
+                        taken.push((start, x));
+                        continue;
+                    }
                     if taken.last().is_some_and(|&(_, right): &(f64, f64)| start < right) { continue; }
                     texts.push((label, gpui::point(o.x + px(x as f32), o.y + px(4.)), 10., th.text_secondary));
                     taken.push((start, end + 6.0));

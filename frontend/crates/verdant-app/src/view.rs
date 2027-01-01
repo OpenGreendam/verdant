@@ -298,7 +298,9 @@ fn support_text(support: Support) -> String {
 }
 
 /// The width of the tabs at the right of a phone that lies on its side.
-const NAV_RAIL_WIDTH: f32 = 64.0;
+/// The tools over a page of a phone: a control of 38 with the same space all around.
+const PHONE_TOOLS_H: f32 = 52.0;
+const NAV_RAIL_WIDTH: f32 = 72.0;
 /// The parameter lane of a phone on its side, where the notes must stay in view above it.
 const SIDE_LANE_H: f32 = 84.0;
 
@@ -399,8 +401,11 @@ impl Editor {
             .when(medium_up, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-title-l", chrome, cx).max_w(px(24.0))).child(window_title))
             // Empty header stretches move the window.
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx)))
-            // Centre: transport as one linked group, then the LCD.
-            .child(crate::ui::adw::linked("transport")
+            // Centre: transport as one linked group, then the LCD. The short bar of a phone keeps
+            // the ground of a group for a choice, so the transport and the clock have none.
+            .when(side, |bar| bar.child(div().w(px(6.0)).flex_none()))
+            .when(phone && !side, |bar| bar.child(div().flex_1()))
+            .child(crate::ui::adw::linked("transport").plain(phone)
             .when(!phone || side, |bar| bar.child(command_icon(self, AppCommand::GoToStart, "skip-back", "回到开头", "go-start", None, cx)))
             .child(command_icon(self, AppCommand::TogglePlay, if playing { "pause" } else { "play" }, "播放 / 暂停 (Space)", "play", Some(playing), cx))
             .when(!phone, |bar| bar.child(command_icon(self, AppCommand::Stop, "square", "停止", "stop", None, cx)))
@@ -417,8 +422,9 @@ impl Editor {
             )))
             // The LCD keeps its full width until phones, where it takes the
             // space that is left and shows the position only.
-            .when(!side, |bar| bar.child(div().h(px(36.0)).when(phone, |d| d.flex_1().min_w(px(112.0))).when(!phone, |d| d.w(px(252.0)).flex_none())
+            .when(!side, |bar| bar.child(div().h(px(36.0)).when(phone, |d| d.w(px(80.0)).flex_none()).when(!phone, |d| d.w(px(252.0)).flex_none())
                 .child(lcd())))
+            .when(phone && !side, |bar| bar.child(div().flex_1()))
             .when(!phone, |bar| bar.children(switches(self, cx)))
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-right", chrome, cx)))
             .when(medium_up, |bar| bar.child(
@@ -434,8 +440,8 @@ impl Editor {
             .children(menu_last)
             // A phone on its side has one bar: the tools of the page stand in it.
             .when(side, |bar| bar
-                .child(div().h(px(36.0)).w(px(132.0)).flex_none().child(lcd()))
-                .child(div().flex_1().min_w_0().h_full().children(self.page_tools(cx)))
+                .child(div().h(px(36.0)).w(px(84.0)).flex_none().child(lcd()))
+                .child(div().flex_1().min_w_0().h_full().mx(px(6.0)).children(self.page_tools(cx)))
                 .children(last.into_iter().flatten()))
             .child(dock(self, cx))
             .children(captions)
@@ -1091,7 +1097,7 @@ impl Editor {
     }
 
     fn editor_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::ui::adw::bar("editor-header", false).h(px(40.0)).w_full().min_w_0().child(self.roll_tools(cx))
+        crate::ui::adw::bar("editor-header", false).h(px(if self.width_class == WidthClass::Phone { PHONE_TOOLS_H } else { 40.0 })).w_full().min_w_0().child(self.roll_tools(cx))
     }
 
     fn roll_tools(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1107,7 +1113,7 @@ impl Editor {
             .items_center()
             .whitespace_nowrap()
             .gap(px(5.0))
-            .px(px(8.0))
+            .px(px(if self.on_side { 0.0 } else { 8.0 }))
             // Tools: an icon toggle group (labels are the tooltips / names).
             .child(crate::ui::adw::linked("tool-group").role(Role::RadioGroup).aria_label("编辑工具")
                 .children([
@@ -1330,7 +1336,7 @@ impl Editor {
             .size_full()
             // Pane header (AdwToolbarView top bar): its bottom line meets the
             // inspector's and the dock's.
-            .when(!self.on_side, |d| d.child(pane_header("arrange-header").children(self.arrange_tools(cx))))
+            .when(!self.on_side, |d| d.child(pane_header("arrange-header").when(self.width_class == WidthClass::Phone, |bar| bar.h(px(PHONE_TOOLS_H))).children(self.arrange_tools(cx))))
             .child(
                 div()
                     .h(px(RULER_H))
@@ -1711,6 +1717,8 @@ impl Editor {
     }
 }
 
+fn class_is_side(width: f32, height: f32) -> bool { WidthClass::of(width, height) == WidthClass::Phone && width > height }
+
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::resolve_appearance(window.appearance(), self.appearance_override, &self.prefs)
@@ -1732,8 +1740,9 @@ impl Render for Editor {
         let viewport = window.viewport_size();
         let (width, height) = (viewport.width.as_f32(), viewport.height.as_f32());
         self.dock_column_max = self.layout.dock_columns(width).1;
+        self.page_width = width - if class_is_side(width, height) { NAV_RAIL_WIDTH } else { 0.0 };
         let class = WidthClass::of(width, height);
-        let on_side = class == WidthClass::Phone && width > height;
+        let on_side = class_is_side(width, height);
         let insets = window.insets().effective();
         let typing_low = class == WidthClass::Phone && insets.bottom > px(100.0)
             && height - (insets.top + insets.bottom).as_f32() < 300.0;
@@ -1745,6 +1754,8 @@ impl Render for Editor {
             // Drawers belong to narrow layouts; docked panels keep their prefs.
             self.width_class = class;
             self.on_side = on_side;
+            // Upright, the switches of a track stand below its name.
+            self.arrange_track_height = if class == WidthClass::Phone && !on_side { 76.0 } else { 64.0 };
             self.drawer = None;
             // A phone shows a much smaller part of the time line, so what was framed is not in view.
             if class == WidthClass::Phone { self.needs_fit = true; self.needs_arrange_fit = true; }

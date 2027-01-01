@@ -280,8 +280,8 @@ fn native_track_headers(
                     .on_click(cx.listener(move |ed, _: &Activation, _, cx| { ed.cycle_color(&color, cx); cx.stop_propagation(); })))
                 .child(div().flex_1().truncate().text_sm().font_weight(FontWeight::MEDIUM).child(track.name.clone()))
                 .when(!phone, |d| d.child(automation).children(switches.take().into_iter().flatten()))))
-            .when(phone && !side, |row| row.child(div().flex().gap(px(5.0)).children(switches.take().into_iter().flatten())
-                .child(div().flex_1().self_center().h(px(3.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i))))))
+            .when(phone && !side, |row| row.child(div().flex().gap(px(6.0)).children(switches.take().into_iter().flatten()))
+                .child(div().w_full().h(px(2.0)).child(ed.playback.anchor(crate::clock::Surface::HeaderMeter(i)))))
             .when(!phone, |row| row.child(div().flex().items_center().gap(px(8.0)).text_xs().text_color(th.text_secondary)
                 .child(match track.instrument() {
                     Some(spec) => format!("{} · {}", spec.get("name").and_then(serde_json::Value::as_str).unwrap_or("乐器"),

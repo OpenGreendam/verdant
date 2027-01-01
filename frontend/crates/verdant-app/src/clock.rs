@@ -315,7 +315,7 @@ impl PlayheadSmoother {
     }
 }
 
-struct LcdPosition { musical: String, time: String, signature: String, bpm: f64 }
+struct LcdPosition { musical: String, musical_short: String, time: String, signature: String, bpm: f64 }
 
 /// Derive both readouts from one source frame. Musical boundaries use the
 /// same absolute rounding as seek/render, including at tempo/meter changes.
@@ -329,6 +329,7 @@ fn lcd_position(frame: u64, sample_rate: u32, tempo: &TempoMap, meter: &MeterMap
     let milliseconds = (seconds * 1000.0).round() as u64;
     LcdPosition {
         musical: format!("{:03}:{:02}:{:02}:{:03}", position.bar, position.beat, position.subdivision, position.tick),
+        musical_short: format!("{}.{}.{}", position.bar, position.beat, position.subdivision),
         time: format!("{:02}:{:02}.{:03}", milliseconds / 60_000, milliseconds / 1000 % 60, milliseconds % 1000),
         signature: format!("{}/{}", signature.numerator, signature.denominator),
         bpm: tempo.bpm_at(tick),
@@ -387,7 +388,11 @@ impl Render for LcdView {
         // Adwaita numeric display: the UI face with tabular figures on a quiet
         // rounded fill (no inset "LCD" box); fixed-width columns keep running
         // digits from shifting.
-        crate::ui::adw::well("lcd").size_full().line(10.0).inset(0.0, 4.0, 0.0, 12.0)
+        // A phone names the bar, the beat and its quarter; what is finer runs by too fast to read.
+        let (musical, time) = if compact {
+            (position.musical_short.clone(), position.time[..position.time.len() - 2].to_string())
+        } else { (position.musical.clone(), position.time.clone()) };
+        crate::ui::adw::well("lcd").plain(compact).size_full().line(10.0).when(!compact, |well| well.inset(0.0, 4.0, 0.0, 12.0))
             .font_family(ui_font.clone()).font_features(crate::theme::tabular_figures())
             .child(crate::ui::adw::bare("lcd-position","播放位置菜单").fill().flex_1()
                 .on_context_menu({let editor=editor.clone();move|position,window,cx|editor.update(cx,|ed,cx|position_menu(ed,position,window,cx))})
@@ -395,8 +400,8 @@ impl Render for LcdView {
                 .min_w_0().h_full()
                 .aria_label(format!("播放位置，小节:拍:细分:刻度 {}，时间 {}", position.musical, position.time))
                 .child(div().w_full().flex().flex_col().items_center()
-                    .child(div().text_size(px(15.0)).line_height(px(18.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(position.musical))
-                    .child(div().text_size(px(11.5)).line_height(px(14.0)).whitespace_nowrap().text_color(th.text_secondary).child(position.time))))
+                    .child(div().text_size(px(15.0)).line_height(px(18.0)).font_weight(gpui::FontWeight::SEMIBOLD).whitespace_nowrap().child(musical))
+                    .child(div().text_size(px(11.5)).line_height(px(14.0)).whitespace_nowrap().text_color(th.text_secondary).child(time))))
             .when(!compact, |d| d.child(div().w(px(56.0)).h_full().flex_none().flex().flex_col().items_center().justify_center()
                 .whitespace_nowrap()
                 .child(div().text_size(px(13.0)).line_height(px(16.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(format!("{:.1}", position.bpm)))
