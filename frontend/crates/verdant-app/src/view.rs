@@ -298,7 +298,9 @@ fn support_text(support: Support) -> String {
 }
 
 /// The width of the tabs at the right of a phone that lies on its side.
-const NAV_RAIL_WIDTH: f32 = 76.0;
+const NAV_RAIL_WIDTH: f32 = 64.0;
+/// The parameter lane of a phone on its side, where the notes must stay in view above it.
+const SIDE_LANE_H: f32 = 84.0;
 
 /// Where the tabs of the main views are.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -314,7 +316,7 @@ impl Editor {
         let class = self.width_class;
         let (medium_up, phone) = (class >= WidthClass::Medium, class == WidthClass::Phone);
         let chrome = self.window_chrome;
-        let bar_h = crate::ui_controls::bar_height(self.touch_ui);
+        let bar_h = self.bar_height();
         let captions = crate::window_chrome::caption_buttons(chrome, bar_h, th, cx);
         let playing = self.audio.transport() == Transport::Playing;
         let pb = self.playback_settings();
@@ -393,10 +395,7 @@ impl Editor {
             // Start: views, history, title.
             .when(!phone, |bar| bar.child(self.view_switcher(Switcher::TitleBar, cx)))
             .children(first.into_iter().flatten())
-            // On its side a phone has the transport in the middle, so both ends take the same width.
-            .when(side, |bar| bar.child(div().flex_1().flex_basis(px(0.0)).min_w_0().flex().items_center().gap(px(6.0))
-                .children(menu_first)
-                .child(div().h(px(36.0)).w(px(148.0)).child(lcd()))))
+            .children(menu_first)
             .when(medium_up, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-title-l", chrome, cx).max_w(px(24.0))).child(window_title))
             // Empty header stretches move the window.
             .when(!phone, |bar| bar.child(crate::window_chrome::drag_region("titlebar-drag-left", chrome, cx)))
@@ -433,11 +432,12 @@ impl Editor {
                 .when(errors > 0 && !medium_up, |d| d.aria_label(format!("立即渲染（{errors} 处错误）")).child(
                     crate::ui::adw::dot("render-errors", th.error).mark().absolute().top(px(4.0)).right(px(4.0))))))
             .children(menu_last)
-            .when(!side, |bar| bar.child(dock(self, cx)))
-            .when(side, |bar| bar.child(div().flex_1().flex_basis(px(0.0)).min_w_0().flex().items_center().justify_end().gap(px(6.0))
-                .children(last.into_iter().flatten())
-                .children(switches(self, cx))
-                .child(dock(self, cx))))
+            // A phone on its side has one bar: the tools of the page stand in it.
+            .when(side, |bar| bar
+                .child(div().h(px(36.0)).w(px(132.0)).flex_none().child(lcd()))
+                .child(div().flex_1().min_w_0().h_full().children(self.page_tools(cx)))
+                .children(last.into_iter().flatten()))
+            .child(dock(self, cx))
             .children(captions)
             .when(th.pride, |bar| bar.relative().child(
                 // Paint only: no hitbox, layout space, label or event handler.
@@ -496,10 +496,10 @@ impl Editor {
         }).collect::<Vec<_>>();
         let chosen = views.iter().position(|view| view.4 == self.bottom);
         let place = if rail {
-            div().h_full().w(px(NAV_RAIL_WIDTH)).flex_none().flex().flex_col().justify_center().p(px(6.0))
+            div().h_full().w(px(NAV_RAIL_WIDTH)).flex_none().flex().flex_col().justify_center().p(px(4.0))
                 .bg(th.headerbar).border_l_1().border_color(th.shade)
                 .rounded_br(crate::window_chrome::bottom_corners(self.window_chrome).bottom_right)
-                .child(div().relative().w_full().h(px(views.len() as f32 * 64.0)).max_h_full().flex().flex_col()
+                .child(div().relative().w_full().h(px(views.len() as f32 * 62.0)).max_h_full().flex().flex_col()
                     .children(chosen.map(|index| crate::ui::sheet::indicator(index, views.len(), true)))
                     .children(tabs))
         } else if bar {
@@ -648,7 +648,8 @@ impl Editor {
                 .on_click(cx.listener(move |ed, _, _, cx| ed.open_right_dock(tab, cx)))
         }).collect::<Vec<_>>();
         div().size_full().flex().flex_col()
-            .child(div().px(px(10.0)).pb(px(8.0)).flex_none().edge("sheet-tabs-line", Edge::Bottom)
+            // A sheet from the side has no handle above the tabs.
+            .child(div().px(px(10.0)).pb(px(8.0)).when(self.on_side, |d| d.pt(px(8.0))).flex_none().edge("sheet-tabs-line", Edge::Bottom)
                 .child(div().id("sheet-tabs").role(Role::TabList).aria_label("面板").relative().flex()
                     .child(crate::ui::sheet::indicator(index, TABS.len(), false)).children(tabs)))
             .child(scroll::viewport("property-sheet-scroll", format!("{}面板", shown.label()), crate::ui::scroll::ScrollAxis::Vertical)
@@ -1057,7 +1058,44 @@ impl Editor {
         div().flex().flex_col().child(appearance).child(audio).child(backend)
     }
 
+    fn bar_height(&self) -> f32 {
+        if self.on_side { crate::ui_controls::SIDE_BAR_HEIGHT } else { crate::ui_controls::bar_height(self.touch_ui) }
+    }
+
+    /// The tools of the open page, for the one bar of a phone that lies on its side.
+    fn page_tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match self.bottom {
+            Bottom::Editor => Some(self.roll_tools(cx)),
+            Bottom::Hidden => Some(scroll::viewport("arrange-tools-scroll", "轨道工具栏", crate::ui::scroll::ScrollAxis::Horizontal)
+                .size_full().min_w_0().flex().items_center().gap(px(5.0)).children(self.arrange_tools(cx)).into_any_element()),
+            _ => None,
+        }
+    }
+
+    fn arrange_tools(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let phone = self.width_class == WidthClass::Phone;
+        let mut tools = Vec::from(crate::editor::integrations::audio_edit_ui::tools(self, cx));
+        // Two fingers zoom a phone, and its menu frames everything.
+        if !phone {
+            tools.push(command_icon(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx).into_any_element());
+        }
+        tools.push(crate::ui::adw::button("add-track", "轨道").icon("plus").compact().flat().drops().aria_label("添加轨道")
+            .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                let items = vec![
+                    MenuItem::action("人声轨", AppCommand::AddTrack),
+                    MenuItem::action("乐器轨", AppCommand::AddInstrumentTrack),
+                ];
+                ed.show_menu(event.position(), items, window, cx);
+            })).into_any_element());
+        tools
+    }
+
     fn editor_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::adw::bar("editor-header", false).h(px(40.0)).w_full().min_w_0().child(self.roll_tools(cx))
+    }
+
+    fn roll_tools(&self, cx: &mut Context<Self>) -> AnyElement {
+        let phone = self.width_class == WidthClass::Phone;
         let ppq = self.project().ppq.max(1);
         let grid = crate::ui_controls::format_musical_ticks(self.session.snap.grid_ticks, ppq, true);
 
@@ -1089,25 +1127,33 @@ impl Editor {
                             }
                         })
                 })))
-            .child(div().flex_1())
-            // What is set once and left alone lives in two menus.
-            .child(crate::ui::adw::button("roll-grid", if self.width_class == WidthClass::Phone { grid.to_string() } else { format!("网格 {grid}") }).compact().flat().drops()
-                .on_click(cx.listener(|ed, event: &Activation, window, cx| {
-                    let items = vec![
-                        MenuItem::submenu("网格", crate::ui_controls::grid_preset_items(ed, Num::SnapGridTicks)),
-                        MenuItem::submenu("新音符长度", crate::ui_controls::grid_preset_items(ed, Num::DefaultNoteTicks)),
-                    ];
-                    ed.show_menu(event.position(), items, window, cx);
-                })))
-            .child(crate::ui::adw::button("roll-view", "显示").compact().flat().drops()
-                .on_click(cx.listener(|ed, event: &Activation, window, cx| {
-                    let items = ed.roll_view_items();
-                    ed.show_menu(event.position(), items, window, cx);
-                })));
-        let tools = tools.when(self.width_class == WidthClass::Phone, |d| d.child(
-            crate::ui::adw::button("lane-tray-toggle", "参数").compact().flat().role(Role::Switch).selected(self.lane_tray)
-                .on_click(cx.listener(|ed, _, _, cx| { ed.lane_tray = !ed.lane_tray; cx.notify(); }))));
-        crate::ui::adw::bar("editor-header", false).h(px(40.0)).w_full().min_w_0().child(tools)
+            .child(div().flex_1());
+        let grid_items = |ed: &Self| vec![
+            MenuItem::submenu("网格", crate::ui_controls::grid_preset_items(ed, Num::SnapGridTicks)),
+            MenuItem::submenu("新音符长度", crate::ui_controls::grid_preset_items(ed, Num::DefaultNoteTicks)),
+        ];
+        // What is set once and left alone lives in menus: two, or one where the bar is short.
+        if phone {
+            tools.child(crate::ui::adw::icon_button("roll-view", "settings", "网格与显示").compact()
+                    .on_click(cx.listener(move |ed, event: &Activation, window, cx| {
+                        let mut items = grid_items(ed);
+                        items.push(MenuItem::separator());
+                        items.extend(ed.roll_view_items());
+                        ed.show_menu(event.position(), items, window, cx);
+                    })))
+                .child(crate::ui::adw::icon_button("lane-tray-toggle", "activity", "参数").compact().role(Role::Switch).selected(self.lane_tray)
+                    .on_click(cx.listener(|ed, _, _, cx| { ed.lane_tray = !ed.lane_tray; cx.notify(); })))
+                .into_any_element()
+        } else {
+            tools.child(crate::ui::adw::button("roll-grid", format!("网格 {grid}")).compact().flat().drops()
+                    .on_click(cx.listener(move |ed, event: &Activation, window, cx| ed.show_menu(event.position(), grid_items(ed), window, cx))))
+                .child(crate::ui::adw::button("roll-view", "显示").compact().flat().drops()
+                    .on_click(cx.listener(|ed, event: &Activation, window, cx| {
+                        let items = ed.roll_view_items();
+                        ed.show_menu(event.position(), items, window, cx);
+                    })))
+                .into_any_element()
+        }
     }
 
     fn lane_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1284,17 +1330,7 @@ impl Editor {
             .size_full()
             // Pane header (AdwToolbarView top bar): its bottom line meets the
             // inspector's and the dock's.
-            .child(pane_header("arrange-header")
-                .children(crate::editor::integrations::audio_edit_ui::tools(self, cx))
-                .child(command_icon(self, AppCommand::FitArrange, "maximize-2", "显示全部", "fit-arrange", None, cx))
-                .child(crate::ui::adw::button("add-track", "轨道").icon("plus").compact().flat().drops().aria_label("添加轨道")
-                    .on_click(cx.listener(|ed, event: &Activation, window, cx| {
-                        let items = vec![
-                            MenuItem::action("人声轨", AppCommand::AddTrack),
-                            MenuItem::action("乐器轨", AppCommand::AddInstrumentTrack),
-                        ];
-                        ed.show_menu(event.position(), items, window, cx);
-                    }))))
+            .when(!self.on_side, |d| d.child(pane_header("arrange-header").children(self.arrange_tools(cx))))
             .child(
                 div()
                     .h(px(RULER_H))
@@ -1336,12 +1372,13 @@ impl Editor {
                             .children(auto_rows),
                     ),
             )
-            .child(
+            // A finger pans and zooms the tracks themselves.
+            .when(self.width_class != WidthClass::Phone, |d| d.child(
                 div()
                     .flex()
                     .child(crate::ui::adw::bar("arrange-foot", true).w(px(self.track_header_width())).h(px(16.0)))
                     .child(div().flex_1().min_w_0().child(horizontal_timeline_bar(entity.clone(), true, cx))),
-            )
+            ))
             .into_any_element()
     }
 
@@ -1354,12 +1391,13 @@ impl Editor {
         let mixer_semantics = Surface::Mixer.semantics(locale);
         self.playback.clear_bottom_anchors();
         let slot_count = self.integrations.lanes.len().max(1);
+        let lanes_h = if self.on_side { SIDE_LANE_H } else { self.layout.lane_height };
         // Lanes keep usable drawing heights inside one bounded vertical viewport.
-        let each_lane_h = if slot_count == 1 { self.layout.lane_height } else { (self.layout.lane_height / slot_count as f32).max(72.0) };
+        let each_lane_h = if slot_count == 1 { lanes_h } else { (lanes_h / slot_count as f32).max(72.0) };
 
         let phone = self.width_class == WidthClass::Phone;
         // The tray stands on the bottom of the page, so it covers the strip and the end of the roll.
-        let tray_height = 22.0 + 40.0 + self.layout.lane_height;
+        let tray_height = 22.0 + 40.0 + lanes_h;
         let covered = |below: f32| px(if phone && self.lane_tray { (tray_height - below).max(0.0) } else { 0.0 });
         // While its own text is edited the strip stays.
         let phonemes = self.layout.show_phoneme_lane && (!self.typing_low
@@ -1424,7 +1462,7 @@ impl Editor {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .when(!self.typing_low, |d| d.child(self.editor_header(cx)))
+                    .when(!self.typing_low && !self.on_side, |d| d.child(self.editor_header(cx)))
                     // Optional decoupled Global BPM Tempo Strip
                     .when(self.layout.show_tempo_lane && !self.typing_low, |d| {
                         d.child(
@@ -1604,7 +1642,7 @@ impl Editor {
             .size_full()
             .flex()
             .flex_col()
-            .when(!self.typing_low, |d| d.child(cached_view(&self.chrome.control_bar, StyleRefinement::default().w_full().h(px(crate::ui_controls::bar_height(self.touch_ui))).flex_none(), a11y)))
+            .when(!self.typing_low, |d| d.child(cached_view(&self.chrome.control_bar, StyleRefinement::default().w_full().h(px(self.bar_height())).flex_none(), a11y)))
             .children(self.recovered.as_ref().map(|text| {
                 crate::ui::adw::banner("recovery")
                     .child(div().flex_1().min_w_0().child(text.clone()))
@@ -1649,9 +1687,15 @@ impl Editor {
             .when(phone && has_track, |d| d
                 .child(crate::ui::sheet::scrim("sheet-scrim", drawer_open).inset_0().corners(crate::window_chrome::corner_radii(self.window_chrome))
                     .on_close(close_drawer(&entity)))
-                .child(crate::ui::sheet::bottom("property-sheet", drawer_open).left_0().right_0().bottom_0().h(gpui::relative(0.72)).corners(floor)
-                    .on_close(close_drawer(&entity))
-                    .child(cached_view(&self.chrome.property_dock, StyleRefinement::default().flex_1().w_full(), a11y))))
+                // It comes from the long edge: from below, or from the right of a phone on its side.
+                .map(|d| if self.on_side {
+                    d.child(crate::ui::sheet::side("property-side-sheet", drawer_open).top_0().bottom_0().right_0().w(px(360.0)).max_w(gpui::relative(0.7)).corners(floor)
+                        .child(cached_view(&self.chrome.property_dock, StyleRefinement::default().size_full(), a11y)))
+                } else {
+                    d.child(crate::ui::sheet::bottom("property-sheet", drawer_open).left_0().right_0().bottom_0().h(gpui::relative(0.72)).corners(floor)
+                        .on_close(close_drawer(&entity))
+                        .child(cached_view(&self.chrome.property_dock, StyleRefinement::default().flex_1().w_full(), a11y)))
+                }))
             // No status bar, as in GNOME apps: transient messages are an
             // AdwToast at the bottom centre; project facts live in the title
             // and the system tab.
@@ -1893,6 +1937,29 @@ mod right_dock_tests {
         window.update(cx, |ed, _, _| {
             assert!(ed.drawer.is_none(), "Escape lowers the panels");
             assert!(ed.lane_tray, "and leaves the lanes below them");
+        }).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_phone_on_its_side_has_one_bar_and_panels_from_the_right(cx: &mut TestAppContext) {
+        let window = cx.open_window(size(px(740.0), px(360.0)), |window, cx| Editor::for_native_test(instrument_project(), window, cx));
+        window.update(cx, |ed, window, cx| {
+            window.activate_window();
+            ed.show_bottom(Bottom::Editor, window, cx);
+        }).unwrap();
+        frames(window, cx);
+        window.update(cx, |ed, window, cx| {
+            assert!(ed.on_side);
+            for (role, label) in [(Role::Switch, "参数"), (Role::Button, "网格与显示")] {
+                let tool = action_bounds(window, role, label, cx);
+                assert!(tool.bottom() <= px(crate::ui_controls::SIDE_BAR_HEIGHT) && tool.right() <= px(740.0), "{label} stands in the one bar: {tool:?}");
+            }
+            ed.open_right_dock(RightDockTab::Dictionary, cx);
+        }).unwrap();
+        frames(window, cx);
+        window.update(cx, |_, window, cx| {
+            let tab = action_bounds(window, Role::Tab, "词典", cx);
+            assert!(tab.left() >= px(370.0) && tab.right() <= px(740.0) && tab.top() >= px(4.0), "panels come from the right: {tab:?}");
         }).unwrap();
     }
 

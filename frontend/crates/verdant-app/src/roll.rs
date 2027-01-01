@@ -1439,7 +1439,27 @@ fn native_ruler(editor:Entity<Editor>,arrange:bool,input:gesture_surface::Input)
                     let right = left + label_width(&bar, 11.0);
                     if taken.iter().any(|&(from, to)| left < to && right > from) { continue; }
                     texts.push((bar, gpui::point(o.x + px(left as f32), o.y + px(3.)), 11., th.text_secondary));
+                    taken.push((left, right + 6.0));
                     last_label = left;
+                }
+                // Between bars that stand far apart the beats tell the place.
+                let beat = meter.next_beat(t0.max(0.0) as i64) - meter.beat_start(t0.max(0.0) as i64);
+                if beat as f64 * vp.px_per_tick >= 56.0 {
+                    let mut tick = meter.beat_start(t0.max(0.0) as i64);
+                    while (tick as f64) < t1 {
+                        let place = meter.position_at(tick);
+                        let x = vp.tick_to_x(tick as f64);
+                        if place.beat > 1 && x >= 0.0 {
+                            window.paint_quad(fill(b(x, hgt * 0.7, 1., hgt * 0.3, o), th.grid_bar));
+                            let left = x + LABEL_INSET;
+                            let label = format!("{}.{}", place.bar, place.beat);
+                            let right = left + label_width(&label, 10.0);
+                            if !taken.iter().any(|&(from, to)| left < to && right > from) {
+                                texts.push((label, gpui::point(o.x + px(left as f32), o.y + px(4.)), 10., th.text_tertiary));
+                            }
+                        }
+                        tick = meter.next_beat(tick);
+                    }
                 }
 
                 let transport=ed.playback_settings();

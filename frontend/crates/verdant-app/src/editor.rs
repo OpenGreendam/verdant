@@ -959,7 +959,9 @@ impl Editor {
             return;
         }
         let rows = (hi - lo + 1) as f64 + 8.0;
-        vp.row_height = (vp.height / rows).clamp(14.0, 30.0);
+        // A finger needs a taller note than a pointer.
+        let least = if self.touch_ui { 20.0 } else { 14.0 };
+        vp.row_height = (vp.height / rows).clamp(least, 30.0);
         vp.top_pitch = hi as f64 + 1.0 + ((vp.height / vp.row_height) - (hi - lo + 1) as f64) / 2.0;
         if self.width_class == crate::ui_controls::WidthClass::Phone {
             // The whole song on a phone would leave no room for a syllable in a note, so begin at the
@@ -970,7 +972,9 @@ impl Editor {
             let common = lengths[lengths.len() / 2].max(1) as f64;
             let (leading, trailing) = (24.0, 24.0);
             let shown = common * (vp.width - leading - trailing).max(1.0) / 44.0;
-            vp.fit_ticks(start, (end as f64).min(start + shown), leading, trailing);
+            // A lone short note keeps a bar around it.
+            let bar = (project.ppq.max(1) * 4) as f64;
+            vp.fit_ticks(start, (end as f64).min(start + shown).max(start + bar), leading, trailing);
         } else {
             vp.fit_ticks(0.0, end as f64, 40.0, 80.0);
         }

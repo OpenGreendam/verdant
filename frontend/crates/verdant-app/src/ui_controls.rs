@@ -83,6 +83,8 @@ pub enum Drawer { Right }
 
 /// Toolbar control size: 28 px for a pointer, 36 px once touch input is seen
 /// (close to the 44 pt / 48 dp platform guidance within a dense toolbar).
+/// A phone on its side has one bar, and no height to give away.
+pub const SIDE_BAR_HEIGHT: f32 = 48.0;
 pub fn bar_height(touch: bool) -> f32 { if touch { 56.0 } else { 48.0 } }
 pub fn rem_size(touch: bool) -> f32 { if touch { 18.0 } else { 16.0 } }
 
@@ -482,16 +484,21 @@ pub(crate) fn cancel_numeric_scrub(editor: gpui::EntityId, cx: &mut App) {
 /// An authored SpinButton with native Adwaita content and project-unit callbacks.
 pub fn numeric_pill(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
     compact: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
-    numeric_control(ed, id, arg, key, compact, true, cx)
+    numeric_control(ed, id, arg, key, compact, true, true, cx)
+}
+
+/// The number beside its own slider: it shows the value and takes a typed one.
+pub fn numeric_readout(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
+    numeric_control(ed, id, arg, key, false, false, false, cx)
 }
 
 /// The value alone, where the head of the column names it.
 pub fn numeric_cell(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>, cx: &mut Context<Editor>) -> Stateful<Div> {
-    numeric_control(ed, id, arg, key, false, false, cx)
+    numeric_control(ed, id, arg, key, false, false, true, cx)
 }
 
 fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
-    compact: bool, named: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
+    compact: bool, named: bool, steps: bool, cx: &mut Context<Editor>) -> Stateful<Div> {
     use crate::ui::scalar::{EventKind, Sample, Spec, scalar};
     let key: SharedString = key.into();
     let spec = controls::numeric(id);
@@ -539,9 +546,10 @@ fn numeric_control(ed: &Editor, id: Num, arg: Arg, key: impl Into<SharedString>,
             crate::ui::adw::spin("spin", compact, display.active || display.focus_visible).plain(!named)
                 .child(div().h_full().px(px(if !named { 0.0 } else if compact { 8.0 } else { 10.0 }))
                     .min_w(px(if compact { 76.0 } else { 64.0 })).flex_1().flex().items_center()
-                    .when(compact, |d| d.justify_center()).text_sm()
+                    .when(compact || !steps, |d| d.justify_center()).text_sm()
                     .text_color(if disabled { th.text_tertiary } else { th.text }).child(text))
-                .child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()).into_any_element()
+                .when(steps, |spin| spin.child(stepper(-1.0, "minus")).child(stepper(1.0, "plus")).child(div().w(px(3.0)).flex_none()))
+                .into_any_element()
         },
         move |ed, event, window, cx| {
             if cx.try_global::<NumericScrubState>().is_none() { cx.set_global(NumericScrubState::default()); }

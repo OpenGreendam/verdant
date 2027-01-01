@@ -441,7 +441,8 @@ fn paint_regions(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut W
                     RegionKind::Phrase(phrase) => {
                         let state = ed.phrase_slots.get(&(track.id.clone(), phrase)).and_then(|i| ed.scheduler.slot_status(*i));
                         let label = match state {
-                            Some(SlotStatus::Ready { rendered_revision, .. }) => format!("就绪 · r{rendered_revision}"),
+                            // The wave says it.
+                            Some(SlotStatus::Ready { .. }) => String::new(),
                             Some(SlotStatus::Rendering { .. }) => "渲染中".into(), Some(SlotStatus::Verifying { .. }) => "校验中".into(),
                             Some(SlotStatus::Failed { .. }) => "渲染失败".into(), _ => "等待渲染".into(),
                         };
