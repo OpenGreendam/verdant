@@ -683,8 +683,6 @@ pub struct Editor {
     /// Calendar sampling stays independent of autosave and the frame clock.
     last_pride_check: Instant,
     #[cfg(target_os = "android")]
-    pub(crate) android_save_uri: Option<String>,
-    #[cfg(target_os = "android")]
     pub(crate) pending_saf_audio_export: Option<(PathBuf, String)>,
     #[cfg(target_os = "android")]
     pub(crate) pending_saf_project_export: Option<(PathBuf, String)>,
@@ -905,8 +903,6 @@ impl Editor {
             recovered,
             last_slow: Instant::now(),
             last_pride_check: Instant::now(),
-            #[cfg(target_os = "android")]
-            android_save_uri: None,
             #[cfg(target_os = "android")]
             pending_saf_audio_export: None,
             #[cfg(target_os = "android")]
@@ -1368,14 +1364,16 @@ impl Editor {
                     self.prefs_dirty = true;
                 }
                 #[cfg(target_os = "android")]
-                if let Some(uri) = self.android_save_uri.clone() {
+                crate::files::remember_current_document(&crate::files::state_dir(), &path);
+                #[cfg(target_os = "android")]
+                if let Some(uri) = crate::files::linked_document(&path) {
                     if let Err(err) = crate::android::write_path_to_saf_uri(&path, &uri) {
                         self.notice(format!("已保存本地副本，但同步至系统位置失败：{err}"));
                         cx.notify();
                         return;
                     }
                 }
-                self.notice(format!("已保存 {}", path.display()));
+                self.notice(format!("已保存 {}", crate::files::shown_path(&path)));
             }
             Err(e) => self.notice(format!("保存失败：{e}")),
         }
@@ -1440,7 +1438,7 @@ impl Editor {
                 return;
             }
             Err(e) => {
-                self.notice(format!("无法打开 {}：{e}", path.display()));
+                self.notice(format!("无法打开 {}：{e}", crate::files::shown_path(&path)));
                 return;
             }
         };
@@ -1453,7 +1451,7 @@ impl Editor {
             self.prefs_dirty = true;
         }
         self.remember_project(&path);
-        self.notice(format!("已打开 {}", path.display()));
+        self.notice(format!("已打开 {}", crate::files::shown_path(&path)));
         cx.notify();
     }
 
@@ -1504,7 +1502,7 @@ impl Editor {
         self.document_generation = self.document_generation.wrapping_add(1);
         #[cfg(target_os = "android")]
         {
-            self.android_save_uri = None;
+            crate::files::remember_current_document(&crate::files::state_dir(), self.persistence.project_path());
             self.pending_saf_audio_export = None;
             self.pending_saf_project_export = None;
         }

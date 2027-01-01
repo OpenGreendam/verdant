@@ -97,6 +97,11 @@ pub fn create_document(
     })
 }
 
+/// What the system calls a document.
+pub fn document_name(uri: &str) -> Option<String> {
+    with_platform(|p| Ok(p.saf_display_name(uri))).ok().flatten()
+}
+
 /// Streams a SAF `content://` URI into an app-private path via `ContentResolver`.
 pub fn read_saf_uri_to_path(uri: &str, dest_path: &Path) -> Result<u64, String> {
     with_platform(|p| p.read_saf_uri_to_path(uri, dest_path).map_err(|e| format!("{e:#}")))
@@ -266,7 +271,13 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
     };
 
     let open = || crate::files::open_startup_document(None, &state_dir, &audition_projects, None);
-    let document = open()
+    let document = crate::files::current_document(&state_dir)
+        .ok_or_else(String::new)
+        .and_then(|path| crate::files::open_startup_document(Some(&path), &state_dir, &audition_projects, None))
+        .or_else(|error| {
+            if !error.is_empty() { log::error!("failed to open the last project: {error}"); }
+            open()
+        })
         .or_else(|error| {
             // A project that does not open must not keep the app from opening. It stays beside.
             log::error!("failed to open the startup project: {error}");
@@ -289,9 +300,13 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
         *slot.borrow_mut() = Some(platform.clone());
     });
 
-    gpui::Application::with_platform(platform)
-        .with_assets(crate::assets::Assets)
-        .run(move |cx: &mut App| {
+    // Documents that another app, such as the file manager, asks to open.
+    let (document_tx, document_rx) = async_channel::unbounded::<String>();
+    let application = gpui::Application::with_platform(platform).with_assets(crate::assets::Assets);
+    application.on_open_urls(move |urls| {
+        for url in urls { let _ = document_tx.try_send(url); }
+    });
+    application.run(move |cx: &mut App| {
             crate::open_editor_window(
                 cx,
                 state_dir,
@@ -300,6 +315,20 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
                 startup,
                 WindowOptions::default(),
             );
+
+            cx.spawn(async move |cx| {
+                while let Ok(uri) = document_rx.recv().await {
+                    cx.update(|cx| {
+                        let Some(window) = cx.windows().into_iter().next() else { return };
+                        let _ = window.update(cx, |_, window, cx| {
+                            let Some(shell) = window.root::<AndroidShell>().flatten() else { return };
+                            let editor = shell.read(cx).editor.clone();
+                            editor.update(cx, |ed, cx| crate::files::open_linked_document(ed, &uri, window, cx));
+                        });
+                    });
+                }
+            })
+            .detach();
 
             // Intercept Android hardware/gesture back key (`Keycode::Back` -> `"back"`)
             // so open menus, text prompts, modal dialogs, lyric editors, and drawers

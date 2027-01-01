@@ -351,8 +351,8 @@ pub fn numeric_label_zh(id: Num) -> &'static str {
     match id {
         Num::TrackGainDb => "增益",
         Num::TrackPan => "声像",
-        Num::MasterGainDb => "主推子",
-        Num::MasterPan => "主声像",
+        Num::MasterGainDb => "增益",
+        Num::MasterPan => "声像",
         Num::TempoBpm => "速度",
         Num::SnapGridTicks => "网格",
         Num::DefaultNoteTicks => "新音符",

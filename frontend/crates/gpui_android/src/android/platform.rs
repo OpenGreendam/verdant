@@ -132,7 +132,10 @@ impl AndroidPlatform {
             gestures: Rc::new(AndroidGestures),
             clipboard_fallback: FallbackClipboard::default(),
             keep_screen_on_guards: Arc::new(AtomicUsize::new(0)),
-            next_saf_stage_id: AtomicU64::new(1),
+            // The copies of an earlier run may still be in use.
+            next_saf_stage_id: AtomicU64::new(
+                std::time::UNIX_EPOCH.elapsed().map_or(1, |time| time.as_millis() as u64),
+            ),
             app,
         }
     }
@@ -205,6 +208,11 @@ impl AndroidPlatform {
         mime_type: &str,
     ) -> oneshot::Receiver<Result<Option<String>>> {
         jni_bridge::create_document(&self.app, default_name, mime_type)
+    }
+
+    /// The name that the provider of a `content://` URI shows for it.
+    pub fn saf_display_name(&self, uri: &str) -> Option<String> {
+        jni_bridge::query_saf_display_name(&self.app, uri)
     }
 
     /// Streams a SAF `content://` URI into an app-private file path via `ContentResolver`.

@@ -474,9 +474,9 @@ impl Editor {
     }
 
     fn file_open_dialog(&mut self, expected: Option<Format>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(expected) = expected else { return crate::files::open_project_dialog(self, window, cx) };
         self.end_lyric(true, None, window, cx);
-        let prompt = expected.map(|format| format!("导入 {} 乐谱", format.extension().to_uppercase()))
-            .unwrap_or_else(|| "打开 Verdant 工程（.verp）".into());
+        let prompt = format!("导入 {} 乐谱", expected.extension().to_uppercase());
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(prompt.into()) });
         cx.spawn_in(window, async move |this, cx| {
             let picked = rx.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
@@ -485,12 +485,8 @@ impl Editor {
                     if let Some(mut paths) = picked? {
                         if let Some(path) = paths.pop() {
                             let actual = file_format(&path)?;
-                            if let Some(expected) = expected {
-                                if actual != Some(expected) { return Err(format!("请选择 .{} 文件；所选文件为 {}", expected.extension(), path.display())); }
-                                ed.import_project_path(path, window, cx);
-                            } else {
-                                ed.open_project_path(path, window, cx);
-                            }
+                            if actual != Some(expected) { return Err(format!("请选择 .{} 文件；所选文件为 {}", expected.extension(), crate::files::shown_path(&path))); }
+                            ed.import_project_path(path, window, cx);
                         }
                     }
                     Ok(())

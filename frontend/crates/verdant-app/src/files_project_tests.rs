@@ -548,3 +548,18 @@ fn a_project_that_does_not_open_stays_beside_a_new_one() {
     assert_eq!(std::fs::read(kept.join("project.verp")).unwrap(), b"not a project");
     std::fs::remove_dir_all(state).unwrap();
 }
+
+#[test]
+fn a_linked_copy_keeps_its_name_and_document() {
+    let state = std::env::temp_dir().join(format!("verdant-linked-{}", verdant_domain::NoteId::generate()));
+    let first = crate::files::create_linked_copy(&state, "歌.verp", "content://a").unwrap();
+    let second = crate::files::create_linked_copy(&state, "歌.verp", "content://b").unwrap();
+    assert_ne!(first, second);
+    assert_eq!(first.file_name().unwrap(), "歌.verp");
+    assert_eq!(crate::files::linked_document(&second).as_deref(), Some("content://b"));
+    crate::files::remember_current_document(&state, &first);
+    assert_eq!(crate::files::current_document(&state), None, "a missing copy is not opened");
+    std::fs::write(&first, b"").unwrap();
+    assert_eq!(crate::files::current_document(&state), Some(first));
+    std::fs::remove_dir_all(state).unwrap();
+}

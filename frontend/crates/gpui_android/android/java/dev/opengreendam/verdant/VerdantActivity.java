@@ -218,6 +218,7 @@ public class VerdantActivity extends NativeActivity {
             intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, allowMultiple);
             intent.addFlags(
                     Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                             | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             try {
                 startActivityForResult(intent, requestCode);
@@ -281,13 +282,13 @@ public class VerdantActivity extends NativeActivity {
                     for (int i = 0; i < clip.getItemCount(); i++) {
                         Uri uri = clip.getItemAt(i).getUri();
                         if (uri != null) {
-                            takePersistablePermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            takePersistablePermission(uri);
                             uris.add(uri.toString());
                         }
                     }
                 } else if (data.getData() != null) {
                     Uri uri = data.getData();
-                    takePersistablePermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    takePersistablePermission(uri);
                     uris.add(uri.toString());
                 }
             }
@@ -296,21 +297,23 @@ public class VerdantActivity extends NativeActivity {
             String uriString = null;
             if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
                 Uri uri = data.getData();
-                takePersistablePermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                takePersistablePermission(uri);
                 uriString = uri.toString();
             }
             safeNativeSafCreated(request.requestId, uriString);
         }
     }
 
-    private void takePersistablePermission(Uri uri, int modeFlags) {
-        try {
-            getContentResolver().takePersistableUriPermission(uri, modeFlags);
-        } catch (SecurityException ignored) {
-            // Transient SAF grants do not always allow persistable permissions.
+    /** Keeps the access over a restart: with writing, or else for reading only. */
+    private void takePersistablePermission(Uri uri) {
+        final int read = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        for (int flags : new int[] {read | Intent.FLAG_GRANT_WRITE_URI_PERMISSION, read}) {
+            try {
+                getContentResolver().takePersistableUriPermission(uri, flags);
+                return;
+            } catch (SecurityException ignored) {
+                // Not every provider grants this.
+            }
         }
     }
 
