@@ -1234,18 +1234,18 @@ fn roll_context_menu(ed: &mut Editor, position: gpui::Point<Pixels>, x: f64, y: 
         Hit::Body(id) | Hit::Handle(id, _) => {
             let id = id.clone();
             vec![
-                MenuItem::action("编辑歌词", AppCommand::EditLyric(id)).with_hint("Enter"),
-                MenuItem::action("属性", AppCommand::ShowProperties).with_hint("I"),
+                MenuItem::action("编辑歌词", AppCommand::EditLyric(id)).with_keys("Enter"),
+                MenuItem::action("属性", AppCommand::ShowProperties).with_keys("I"),
                 MenuItem::separator(),
                 MenuItem::action("剪切", AppCommand::Cut).with_keys("Ctrl+X"),
                 MenuItem::action("复制", AppCommand::Copy).with_keys("Ctrl+C"),
                 MenuItem::action("粘贴", AppCommand::PasteAtTick(snapped)).with_keys("Ctrl+V").enabled(has_notes),
                 MenuItem::action("重复", AppCommand::Duplicate).with_keys("Ctrl+D"),
-                MenuItem::action("删除", AppCommand::DeleteSelection).with_hint("Del"),
+                MenuItem::action("删除", AppCommand::DeleteSelection).with_keys("Del"),
                 MenuItem::separator(),
                 MenuItem::action("在此分割", AppCommand::SplitAt(snapped)),
                 MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_keys("Ctrl+J").enabled(count >= 2),
-                MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_hint("Q"),
+                MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_keys("Q"),
                 MenuItem::action("静音 / 取消静音", AppCommand::MuteNotes),
                 MenuItem::separator(),
                 MenuItem::submenu("歌词", vec![

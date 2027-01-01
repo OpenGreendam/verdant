@@ -720,13 +720,6 @@ impl Editor {
         let focus_lyric = cx.focus_handle();
         let focus_table = cx.focus_handle();
         let focus_devices = cx.focus_handle();
-        cx.on_blur(&focus_roll, window, |this: &mut Self, window, cx| {
-            if this.session.pointer_owner().is_some() || this.interaction.note_creation().is_some()
-                || this.interaction.lane_stroke().is_some_and(|stroke| stroke.roll)
-                || crate::roll::has_note_mod_drag(cx.entity_id(), cx) {
-                this.cancel_edits(verdant_session::CancelReason::FocusLost, window, cx);
-            }
-        }).detach();
         cx.on_blur(&focus_devices, window, |this: &mut Self, window, cx| this.cancel_device_drag_in(window.window_handle(), cx)).detach();
         cx.observe_window_activation(window, |this: &mut Self, window, cx| {
             if !window.is_window_active() {

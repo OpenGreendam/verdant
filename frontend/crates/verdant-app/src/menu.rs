@@ -147,14 +147,14 @@ pub(crate) fn main_menu_items(class: crate::ui_controls::WidthClass, bottom: cra
     if class <= W2::Phone {
         items.extend([
             MenuItem::separator(),
-            MenuItem::action("音符表", AppCommand::ShowBottom(B::Table)).with_hint("T").checked(bottom == B::Table),
+            MenuItem::action("音符表", AppCommand::ShowBottom(B::Table)).with_keys("T").checked(bottom == B::Table),
             MenuItem::action("立即渲染", AppCommand::RenderNow),
         ]);
     }
     items.extend([
         MenuItem::separator(),
-        MenuItem::action("键盘快捷键", AppCommand::ShowShortcuts).with_hint("F1"),
-        MenuItem::action("开源软件与研究引用", AppCommand::ShowDisclosures).with_hint("Shift+F1"),
+        MenuItem::action("键盘快捷键", AppCommand::ShowShortcuts).with_keys("F1"),
+        MenuItem::action("开源软件与研究引用", AppCommand::ShowDisclosures).with_keys("Shift+F1"),
     ]);
     items
 }
@@ -227,7 +227,10 @@ impl MenuItem {
     }
     pub fn with_hint(mut self, hint: impl Into<SharedString>) -> Self { self.hint = hint.into(); self }
     /// The keys that do the same, in the words of the platform.
-    pub fn with_keys(self, keys: &'static str) -> Self { self.with_hint(crate::shortcuts::platform_keys(keys)) }
+    /// The keys of a command. A phone has none to press.
+    pub fn with_keys(self, keys: &'static str) -> Self {
+        if cfg!(target_os = "android") { self } else { self.with_hint(crate::shortcuts::platform_keys(keys)) }
+    }
     pub fn enabled(mut self, enabled: bool) -> Self { self.enabled = enabled; self }
     pub fn checked(mut self, on: bool) -> Self { self.checked = Some(on); self }
     pub fn disabled(label: impl Into<SharedString>) -> Self { Self::new(label, None) }
@@ -583,15 +586,15 @@ impl Editor {
             MenuItem::action("复制", AppCommand::Copy).with_keys("Ctrl+C").enabled(has_sel),
             MenuItem::action("粘贴", AppCommand::Paste).with_keys("Ctrl+V").enabled(!self.note_clipboard.is_empty()),
             MenuItem::action("重复选区", AppCommand::Duplicate).with_keys("Ctrl+D").enabled(has_sel),
-            MenuItem::action("删除", AppCommand::DeleteSelection).with_hint("Del").enabled(has_sel),
+            MenuItem::action("删除", AppCommand::DeleteSelection).with_keys("Del").enabled(has_sel),
             MenuItem::action("全选", AppCommand::SelectAll).with_keys("Ctrl+A"),
             MenuItem::separator(),
             MenuItem::header("音符"),
             MenuItem::action("在播放头分割", AppCommand::SplitAt(tick)).with_keys("Ctrl+Shift+J").enabled(has_sel),
             MenuItem::action("连接相邻音符", AppCommand::JoinNotes).with_keys("Ctrl+J").enabled(has_sel),
-            MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_hint("Q").enabled(has_sel),
+            MenuItem::action("量化到网格", AppCommand::QuantizeNotes).with_keys("Q").enabled(has_sel),
             MenuItem::action("闭合一格内间隙", AppCommand::CloseGaps).with_keys("Alt+Q").enabled(has_sel),
-            MenuItem::action("消除重叠", AppCommand::RemoveOverlaps).with_hint("Shift+Q").enabled(has_sel),
+            MenuItem::action("消除重叠", AppCommand::RemoveOverlaps).with_keys("Shift+Q").enabled(has_sel),
             MenuItem::action("静音 / 取消静音", AppCommand::MuteNotes).enabled(has_sel),
             MenuItem::action("试听所选音高", AppCommand::Integration(I::AuditionSelection)).enabled(has_sel),
             MenuItem::separator(),
@@ -622,7 +625,7 @@ impl Editor {
         items.extend([
             MenuItem::separator(),
             MenuItem::header("自动化"),
-            MenuItem::boolean_command("当前轨道自动化泳道", AppCommand::ToggleTrackAutomation(track), auto_on).with_hint("A"),
+            MenuItem::boolean_command("当前轨道自动化泳道", AppCommand::ToggleTrackAutomation(track), auto_on).with_keys("A"),
             MenuItem::boolean_command("主总线自动化泳道", AppCommand::ToggleMasterAutomation, self.automation_ui.show_master),
             MenuItem::action("自动化曲线", AppCommand::Integration(I::Automation)),
             MenuItem::separator(),

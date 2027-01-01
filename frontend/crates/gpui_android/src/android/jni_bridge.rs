@@ -16,7 +16,7 @@ use std::{
     time::Duration,
 };
 
-use android_activity::{AndroidApp, WindowManagerFlags};
+use android_activity::AndroidApp;
 use anyhow::{Result, anyhow};
 use futures::channel::oneshot;
 use jni::{
@@ -436,12 +436,9 @@ pub(crate) fn native_lib_dir(app: &AndroidApp) -> Option<PathBuf> {
     .ok()
 }
 
+/// `AndroidApp::set_window_flags` is not used here. It waits for a lock that the event loop holds
+/// while it gives a touch or a key to the application, so that call would never return.
 pub(crate) fn set_keep_screen_on(app: &AndroidApp, keep_on: bool) {
-    if keep_on {
-        app.set_window_flags(WindowManagerFlags::KEEP_SCREEN_ON, WindowManagerFlags::empty());
-    } else {
-        app.set_window_flags(WindowManagerFlags::empty(), WindowManagerFlags::KEEP_SCREEN_ON);
-    }
     let _ = with_activity(app, |env, activity| {
         if let Some(verdant) = try_verdant_activity(env, activity) {
             verdant

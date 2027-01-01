@@ -531,3 +531,17 @@ fn two_taps_on_a_note_edit_its_lyric(cx: &mut TestAppContext) {
     }
     window.update(cx, |host, _, cx| assert!(host.editor.read(cx).interaction.lyric().is_some())).unwrap();
 }
+
+#[gpui::test]
+fn the_first_drag_after_the_roll_had_the_focus_goes_on(cx: &mut TestAppContext) {
+    let window = open(cx, false);
+    window.update(cx, |host, window, cx| {
+        let roll = host.editor.read(cx).focus_roll.clone();
+        window.focus(&roll, cx);
+    }).unwrap();
+    crate::native_test_support::frames(window, cx);
+    window.update(cx, |_, window, cx| mouse_down(window, cx, point(px(150.0), px(90.0)))).unwrap();
+    crate::native_test_support::frames(window, cx);
+    window.update(cx, |_, window, cx| mouse_up(window, cx, point(px(210.0), px(90.0)))).unwrap();
+    window.update(cx, |host, _, cx| assert_eq!(note(host, cx).start_tick, 160)).unwrap();
+}
