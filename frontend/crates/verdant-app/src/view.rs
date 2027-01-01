@@ -1361,7 +1361,10 @@ impl Editor {
         // The tray stands on the bottom of the page, so it covers the strip and the end of the roll.
         let tray_height = 22.0 + 40.0 + self.layout.lane_height;
         let covered = |below: f32| px(if phone && self.lane_tray { (tray_height - below).max(0.0) } else { 0.0 });
-        let strip = if self.layout.show_phoneme_lane { PHONEME_LANE_H } else { 0.0 };
+        // While its own text is edited the strip stays.
+        let phonemes = self.layout.show_phoneme_lane && (!self.typing_low
+            || self.interaction.lyric().is_some_and(|lyric| lyric.target == verdant_session::LyricTarget::Phonemes));
+        let strip = if phonemes { PHONEME_LANE_H } else { 0.0 };
         let bottom = match self.bottom {
             Bottom::Editor => Some({
                 let lanes = scroll::viewport("parameter-lanes-scroll", "参数泳道", crate::ui::scroll::ScrollAxis::Vertical)
@@ -1421,9 +1424,9 @@ impl Editor {
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(self.editor_header(cx))
+                    .when(!self.typing_low, |d| d.child(self.editor_header(cx)))
                     // Optional decoupled Global BPM Tempo Strip
-                    .when(self.layout.show_tempo_lane, |d| {
+                    .when(self.layout.show_tempo_lane && !self.typing_low, |d| {
                         d.child(
                             div()
                                 .h(px(46.0))
@@ -1498,7 +1501,7 @@ impl Editor {
                             ),
                     )
                     // Inline SVS Phoneme Timing Strip (1:1 aligned with Piano Roll!)
-                    .when(self.layout.show_phoneme_lane, |d| {
+                    .when(phonemes, |d| {
                         d.child(
                             div()
                                 .h(px(PHONEME_LANE_H))
@@ -1572,13 +1575,14 @@ impl Editor {
             self.playback.clear_bottom_anchors();
         }
         let phone = self.width_class == WidthClass::Phone;
-        let rail = self.on_side;
+        let rail = self.on_side && !self.typing_low;
+        if self.typing_low { self.playback.clear_lcd_anchor(); }
         let center = if phone {
             if fixed_arrangement { self.playback.clear_arrangement_anchors(); }
             let full = StyleRefinement::default().size_full();
             let view = if fixed_arrangement { cached_view(&self.static_view, full, a11y) } else { cached_view(&self.chrome.arrangement, full, a11y) };
             div().relative().flex_1().min_w_0().min_h_0().overflow_hidden().child(
-                crate::ui::sheet::page(SharedString::from(format!("page-{:?}", self.bottom)), self.page_from).vertical(rail).inset_0()
+                crate::ui::sheet::page(SharedString::from(format!("page-{:?}", self.bottom)), self.page_from).vertical(self.on_side).inset_0()
                     .child(view))
         } else {
             div().flex_1().min_w_0().min_h_0().flex().flex_col()
@@ -1600,7 +1604,7 @@ impl Editor {
             .size_full()
             .flex()
             .flex_col()
-            .child(cached_view(&self.chrome.control_bar, StyleRefinement::default().w_full().h(px(crate::ui_controls::bar_height(self.touch_ui))).flex_none(), a11y))
+            .when(!self.typing_low, |d| d.child(cached_view(&self.chrome.control_bar, StyleRefinement::default().w_full().h(px(crate::ui_controls::bar_height(self.touch_ui))).flex_none(), a11y)))
             .children(self.recovered.as_ref().map(|text| {
                 crate::ui::adw::banner("recovery")
                     .child(div().flex_1().min_w_0().child(text.clone()))
@@ -1641,7 +1645,7 @@ impl Editor {
                     })
                     .when(rail, |d| d.child(self.view_switcher(Switcher::Rail, cx)))
             )
-            .when(phone && !rail, |d| d.child(self.view_switcher(Switcher::BottomBar, cx)))
+            .when(phone && !self.on_side, |d| d.child(self.view_switcher(Switcher::BottomBar, cx)))
             .when(phone && has_track, |d| d
                 .child(crate::ui::sheet::scrim("sheet-scrim", drawer_open).inset_0().corners(crate::window_chrome::corner_radii(self.window_chrome))
                     .on_close(close_drawer(&entity)))
@@ -1686,6 +1690,13 @@ impl Render for Editor {
         self.dock_column_max = self.layout.dock_columns(width).1;
         let class = WidthClass::of(width, height);
         let on_side = class == WidthClass::Phone && width > height;
+        let insets = window.insets().effective();
+        let typing_low = class == WidthClass::Phone && insets.bottom > px(100.0)
+            && height - (insets.top + insets.bottom).as_f32() < 300.0;
+        if typing_low != self.typing_low {
+            self.typing_low = typing_low;
+            cx.notify();
+        }
         if (class, on_side) != (self.width_class, self.on_side) {
             // Drawers belong to narrow layouts; docked panels keep their prefs.
             self.width_class = class;

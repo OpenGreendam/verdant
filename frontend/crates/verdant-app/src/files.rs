@@ -277,7 +277,7 @@ pub(crate) fn recovery_prompt_detail(path: &Path, report: &verdant_domain::Recov
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string());
     let edits = report.recovered_revision.saturating_sub(report.saved_revision);
     format!(
-        "「{name}」有一份较新的自动保存（{}），比手动保存的版本多 {edits} 步编辑。\n\n恢复：继续自动保存的内容，撤销历史也会保留。\n放弃：打开上次手动保存的版本。\n\n两种选择都不会覆盖已保存的文件。",
+        "「{name}」的自动保存（{}）比上次手动保存多 {edits} 步编辑。放弃则回到手动保存的版本。",
         relative_time_text(report.recovered_at_ms, now_ms),
     )
 }
@@ -285,6 +285,14 @@ pub(crate) fn recovery_prompt_detail(path: &Path, report: &verdant_domain::Recov
 pub fn prompt_recovery(ed: &mut Editor, window: &mut Window, cx: &mut Context<Editor>) {
     let Some(report) = ed.persistence.pending_recovery() else { return };
     let path = ed.persistence.project_path().to_path_buf();
+    // Android ends an app whenever it likes, so there its own copy simply goes on where it was.
+    if cfg!(target_os = "android") && path == untitled_working_path(&state_dir()) {
+        ed.persistence.accept_recovery();
+        ed.recovered = None;
+        ed.ensure_vowel_onset_alignment(cx);
+        cx.notify();
+        return;
+    }
     let generation = ed.document_generation;
     let revision = ed.revision();
     let detail = recovery_prompt_detail(&path, report, chrono::Utc::now().timestamp_millis());
@@ -327,7 +335,9 @@ pub fn open_project_dialog(ed: &mut Editor, window: &mut Window, cx: &mut Contex
             let picked = task.await;
             let _ = cx.update(|window, cx| this.update(cx, |ed, cx| match picked {
                 Ok(Some(uri)) => {
-                    let staged = crate::android::staged_cache_path("saf-import", "project.verp");
+                    // The system may empty the cache, and edits that are not saved yet are beside
+                    // this copy. The menu of recoverable projects lists it.
+                    let staged = state_dir().join("documents").join(format!("{}-project.verp", chrono::Utc::now().timestamp_millis()));
                     match crate::android::read_saf_uri_to_path(&uri, &staged) {
                         Ok(_) => {
                             ed.open_project_path(staged.clone(), window, cx);

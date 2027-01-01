@@ -33,9 +33,6 @@ use crate::saf;
 /// GPUI skips frames that have nothing to draw.
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// Android's system UI font; `CosmicTextSystem` falls back to it for missing glyphs.
-const SYSTEM_FONT: &str = "Roboto";
-
 struct AndroidGestures;
 
 impl PlatformGestures for AndroidGestures {
@@ -113,7 +110,9 @@ pub struct AndroidPlatform {
 }
 
 impl AndroidPlatform {
-    pub fn new(app: AndroidApp) -> Self {
+    /// `default_font` is a family that the application registers. Text that names no family takes
+    /// it. The fonts of the system are not loaded, and GPUI stops the process without a face.
+    pub fn new(app: AndroidApp, default_font: &str) -> Self {
         jni_bridge::register_verdant_activity_natives(&app);
         jni_bridge::set_wakers(&app);
         let (dispatcher, main_queue) = AndroidDispatcher::new(app.create_waker());
@@ -123,7 +122,7 @@ impl AndroidPlatform {
             background_executor: BackgroundExecutor::new(dispatcher.clone()),
             foreground_executor: ForegroundExecutor::new(dispatcher),
             main_queue,
-            text_system: Arc::new(CosmicTextSystem::new(SYSTEM_FONT)),
+            text_system: Arc::new(CosmicTextSystem::new(default_font)),
             gpu_context: Rc::new(RefCell::new(None)),
             display: Rc::new(AndroidDisplay { size: Cell::default() }),
             native_window: RefCell::default(),

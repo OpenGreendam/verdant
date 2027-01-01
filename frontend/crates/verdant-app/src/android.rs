@@ -45,7 +45,8 @@ pub fn cache_dir() -> PathBuf {
 
 /// Allocates a unique staging path under `cache_dir()/<subdir>/<id>-<leaf>`.
 pub fn staged_cache_path(subdir: &str, filename: &str) -> PathBuf {
-    let id = NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed);
+    // A file of an earlier run must not be taken for this one.
+    let id = format!("{}-{}", chrono::Utc::now().timestamp_millis(), NEXT_STAGE_ID.fetch_add(1, Ordering::Relaxed));
     let leaf = Path::new(filename)
         .file_name()
         .and_then(|n| n.to_str())
@@ -199,6 +200,8 @@ fn configure_android_paths(app: &gpui_android::AndroidApp) -> (PathBuf, PathBuf,
     // SAFETY: `android_main` executes on the single Activity entry thread before
     // `AndroidPlatform::new` spawns any background threads.
     unsafe {
+        // The log of the device is all that tells of a crash there.
+        std::env::set_var("RUST_BACKTRACE", "1");
         if std::env::var_os("VERDANT_STATE_DIR").is_none() {
             std::env::set_var("VERDANT_STATE_DIR", &state_dir);
         }
@@ -281,7 +284,7 @@ pub extern "C" fn android_main(app: gpui_android::AndroidApp) {
         silent_audio: false,
     };
 
-    let platform = Rc::new(AndroidPlatform::new(app));
+    let platform = Rc::new(AndroidPlatform::new(app, crate::theme::EMBEDDED_UI));
     ANDROID_PLATFORM.with(|slot| {
         *slot.borrow_mut() = Some(platform.clone());
     });

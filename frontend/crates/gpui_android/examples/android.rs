@@ -50,7 +50,7 @@ impl Render for AndroidExample {
 #[unsafe(no_mangle)]
 fn android_main(app: gpui_android::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info).with_tag("gpui"));
-    gpui_android::application(app).run(|cx| {
+    gpui_android::application(app, "Roboto").run(|cx| {
         let window = cx.open_window(WindowOptions::default(), |_, cx| cx.new(|_| AndroidExample { tap_count: 0 }));
         cx.spawn(async move |_| {
             if let Err(error) = window.await {

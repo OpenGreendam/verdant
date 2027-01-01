@@ -44,6 +44,8 @@ public class VerdantActivity extends NativeActivity {
     }
 
     private VerdantInputView inputView;
+    /** A field has the input. Without one the system must not open the keyboard by itself. */
+    private boolean typing;
     private final Editable editable = new SpannableStringBuilder();
     private int imeInputType = InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
     private int imeOptions =
@@ -113,6 +115,7 @@ public class VerdantActivity extends NativeActivity {
             if (inputView == null) {
                 return;
             }
+            typing = true;
             inputView.requestFocus();
             InputMethodManager imm =
                     (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -131,6 +134,10 @@ public class VerdantActivity extends NativeActivity {
             if (imm != null) {
                 View target = inputView != null ? inputView : getWindow().getDecorView();
                 imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+                if (typing && inputView != null) {
+                    typing = false;
+                    imm.restartInput(inputView);
+                }
             }
         });
     }
@@ -319,11 +326,14 @@ public class VerdantActivity extends NativeActivity {
 
         @Override
         public boolean onCheckIsTextEditor() {
-            return true;
+            return typing;
         }
 
         @Override
         public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+            if (!typing) {
+                return null;
+            }
             outAttrs.inputType = imeInputType;
             outAttrs.imeOptions = imeOptions;
             int selStart = Selection.getSelectionStart(editable);

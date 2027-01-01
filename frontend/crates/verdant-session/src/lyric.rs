@@ -14,6 +14,9 @@ use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
 use verdant_domain::{NoteId, TrackId};
 
+/// The words of a new note, so that it sings at once as in other editors of voices.
+pub const NEW_LYRIC: &str = "la";
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextEditState {
     pub text: String,

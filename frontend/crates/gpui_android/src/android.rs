@@ -12,8 +12,8 @@ use std::{path::PathBuf, rc::Rc};
 ///
 /// Call it on the `android_main` thread: that thread becomes GPUI's main thread and
 /// `Application::run` drives the activity's event loop until it is destroyed.
-pub fn application(app: AndroidApp) -> gpui::Application {
-    gpui::Application::with_platform(Rc::new(AndroidPlatform::new(app)))
+pub fn application(app: AndroidApp, default_font: &str) -> gpui::Application {
+    gpui::Application::with_platform(Rc::new(AndroidPlatform::new(app, default_font)))
 }
 
 /// Returns the app-private files directory (`internal_data_path` or `Context.getFilesDir()`).

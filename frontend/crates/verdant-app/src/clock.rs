@@ -52,6 +52,11 @@ impl PlaybackViews {
         self.anchors.borrow_mut().retain(|anchor| !is_arrangement_anchor(anchor.surface));
     }
 
+    /// For a window without its bar.
+    pub fn clear_lcd_anchor(&self) {
+        self.anchors.borrow_mut().retain(|anchor| anchor.surface != Surface::Lcd);
+    }
+
     pub fn clear_bottom_anchors(&self) {
         self.anchors.borrow_mut().retain(|anchor| anchor.surface == Surface::Lcd || is_arrangement_anchor(anchor.surface));
     }

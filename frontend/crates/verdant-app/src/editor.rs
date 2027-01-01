@@ -599,6 +599,8 @@ pub struct Editor {
     pub width_class: crate::ui_controls::WidthClass,
     /// A phone that lies on its side. Its views are laid out as in GarageBand.
     pub on_side: bool,
+    /// The keyboard of the screen leaves so little height that the roll takes all of it.
+    pub typing_low: bool,
     /// The widest a panel of the dock may be in this window.
     pub dock_column_max: f32,
     /// The side panel open as a drawer while panels are not docked.
@@ -845,6 +847,7 @@ impl Editor {
             bottom: Bottom::Editor,
             width_class: Default::default(),
             on_side: false,
+            typing_low: false,
             dock_column_max: f32::MAX,
             drawer: None,
             lane_tray: false,
@@ -1973,11 +1976,12 @@ impl Editor {
                 }
             }
             C::AddNoteAt(tick, midi) => {
-                let n = Note::new(
+                let mut n = Note::new(
                     self.session.snap.floor(tick as f64).max(0),
                     self.session.default_note_ticks,
                     midi.clamp(0, 127),
                 );
+                n.lyric = verdant_session::NEW_LYRIC.into();
                 let id = n.id.clone();
                 let track = self.session.track.clone();
                 if self.commit(

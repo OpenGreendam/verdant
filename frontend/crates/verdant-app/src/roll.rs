@@ -343,7 +343,14 @@ fn native_piano_roll(editor: Entity<Editor>, input: gesture_surface::Input) -> i
                 }
                 ed.roll_surface = Some(surface.clone());
                 ed.session.viewport.width = bounds.size.width.as_f32() as f64;
-                ed.session.viewport.height = bounds.size.height.as_f32() as f64;
+                let height = bounds.size.height.as_f32() as f64;
+                let lower = height < std::mem::replace(&mut ed.session.viewport.height, height);
+                // The keyboard of the screen must not cover the note whose lyric is typed.
+                if lower && let Some(note) = ed.interaction.lyric()
+                    .and_then(|lyric| ed.project().track(&lyric.track)?.note(&lyric.note_id)).cloned()
+                {
+                    ed.session.viewport.reveal(&note);
+                }
                 if ed.needs_fit {
                     ed.needs_fit = false;
                     ed.fit_view();
@@ -663,7 +670,8 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
                 });
                 let mut row = 0;
                 for (slot, kind, color) in [(0, F0Kind::NativeTarget, th.text_secondary), (1, F0Kind::NeuralSupplied, th.accent), (2, F0Kind::NeuralEstimate, th.warning)] {
-                    if visible_kinds[slot] {
+                    // One line needs no name.
+                    if visible_kinds[slot] && visible_kinds.iter().filter(|shown| **shown).count() > 1 {
                         texts.push((kind.label().to_string(), gpui::point(o.x + px(8.0), o.y + px(7.0 + row as f32 * 15.0)), 10.0, color));
                         row += 1;
                     }
@@ -741,7 +749,7 @@ fn paint_roll(editor: &Entity<Editor>, bounds: Bounds<Pixels>, window: &mut Wind
 
     if track.notes.is_empty() {
         texts.push((
-            "用铅笔工具（2）拖动绘制音符，或双击空白处添加音符".into(),
+            "用铅笔拖动绘制音符，或双击空白处添加音符".into(),
             gpui::point(o.x + px(20.0), o.y + px(18.0)),
             13.0,
             th.text_tertiary,
@@ -1121,7 +1129,8 @@ fn pointer_down(
             let origin = meter.signature_at(music.tick.max(0.) as i64).tick;
             let start = if intent.snap { origin + ed.session.snap.snap(music.tick-origin as f64) } else { music.tick.round() as i64 }.max(0);
             // Zero is an armed preview only; finish_note_draw refuses it.
-            let note = Note::new(start, 0, (music.pitch.floor() as i32).clamp(0,127));
+            let mut note = Note::new(start, 0, (music.pitch.floor() as i32).clamp(0,127));
+            note.lyric = verdant_session::NEW_LYRIC.into();
             ed.interaction.set(ActiveInteraction::NoteCreation(crate::editor::workflow::NoteCreation { pointer, base: ed.revision(), origin_tick: start, note }));
             if pointer == PointerId::Mouse { ed.capture_roll_pointer(h.id, window, cx); }
             cx.notify(); return true;
