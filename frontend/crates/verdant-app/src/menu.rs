@@ -939,6 +939,7 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
     // Reserve a check column only in menus that contain toggles.
     let checks = menu.items.iter().any(|item| item.checked.is_some());
     let selected = menu.selected;
+    let finger = window.last_input_was_touch();
     let glyph = |name, color| gpui::svg().path(crate::assets::icon(name)).size(px(14.0)).text_color(color);
     let hover = {
         let editor = cx.weak_entity();
@@ -1001,9 +1002,9 @@ fn native_context_menu_layer(ed: &Editor, menu: &OpenMenu, path: &[usize], outsi
                 }
                 cx.stop_propagation();
             };
-            // The keyboard stays in the list; the row only tells which one it is at.
+            // The keyboard stays in the list; the row only tells which one it is at. A finger is at none.
             let row = crate::ui::adw::row(id, crate::ui::adw::List::Menu, item.label.clone()).kind(role)
-                .current((i == selected && enabled) || expanded).disabled(!enabled).w_full()
+                .current((i == selected && enabled && !finger) || expanded).disabled(!enabled).w_full()
                 .when(submenu, |d| d.aria_expanded(expanded))
                 .on_mouse_move(move |_, window, cx| hover(i, enabled, submenu, window, cx))
                 .on_press(press);

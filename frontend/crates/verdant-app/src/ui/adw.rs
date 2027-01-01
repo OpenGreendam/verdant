@@ -29,12 +29,15 @@ pub(crate) const FADER_AT: f32 = 0.58;
 thread_local! {
     static THEME: Cell<Theme> = Cell::new(Theme::dark());
     static TOUCH: Cell<bool> = const { Cell::new(false) };
+    static FINGER: Cell<bool> = const { Cell::new(false) };
 }
 
-/// What every control draws with. The editor sets it before it renders.
-pub(crate) fn set_theme(theme: Theme, touch: bool) {
+/// What every control draws with. The editor sets it before it renders. `finger` says that the last
+/// input was a touch: a finger hovers over nothing, and what it touched last would stay lit.
+pub(crate) fn set_theme(theme: Theme, touch: bool, finger: bool) {
     THEME.set(theme);
     TOUCH.set(touch);
+    FINGER.set(finger);
 }
 
 /// The theme of the editor, for its other windows. They follow the look the user chose,
@@ -46,6 +49,7 @@ pub(crate) fn theme() -> Theme {
 /// Heights, radii and type of libadwaita. Measures follow the root font size,
 /// which is larger for touch.
 pub(crate) fn resolve(token: &str, style: &mut StyleRefinement) {
+    if FINGER.get() && token.ends_with("-hover") { return; }
     let th = THEME.get();
     let fill = |alpha: f32| with_alpha(th.text, alpha);
     let rem = |px: f32| gpui::rems(px / 16.);
@@ -133,7 +137,7 @@ pub(crate) fn resolve(token: &str, style: &mut StyleRefinement) {
         "bg-control" => s.bg(fill(0.10)),
         "bg-control-hover" => s.bg(fill(0.15)),
         "bg-control-active" => s.bg(fill(0.30)),
-        "bg-flat-hover" => s.bg(fill(0.07)),
+        "bg-flat-hover" | "bg-flat-current" => s.bg(fill(0.07)),
         "bg-flat-selected" => s.bg(fill(0.13)),
         "bg-flat-active" => s.bg(fill(0.19)),
         // In the light the chosen one is a white card; in the dark a shadow does not show.
