@@ -256,10 +256,7 @@ fn native_track_headers(
                 select.select_and_focus(i, false, &select_auth, window, cx);
                 window.prevent_default(); cx.stop_propagation();
             })
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                menu.context_at(i, Some(event.position), false, &menu_auth, window, cx);
-                window.prevent_default(); cx.stop_propagation();
-            })
+            .on_context_menu(move |position, window, cx| { menu.context_at(i, Some(position), false, &menu_auth, window, cx); })
             .child(div().flex().items_center().gap(px(5.0))
                 .when(!phone, |d| d.child(div().text_size(px(10.5)).text_color(th.text_tertiary).w(px(15.0)).flex_none().child(format!("{:02}", i + 1))))
                 .child(crate::ui::adw::bare(SharedString::from(format!("color-{}", track.id)), "切换轨道颜色").tooltip("切换轨道颜色")

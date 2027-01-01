@@ -582,7 +582,16 @@ pub(crate) struct Row {
     current: bool,
     disabled: bool,
     press: Option<RowPress>,
+    context: Option<Context>,
     children: Vec<AnyElement>,
+}
+
+/// Calls what opens the menu of a control, outside of the borrow: it can draw the control again.
+fn open_menu(context: &RefCell<Option<Context>>, x: f64, y: f64, window: &mut Window, cx: &mut App) {
+    let open = context.borrow().clone();
+    if let Some(open) = open {
+        open(gpui::point(px(x as f32), px(y as f32)), window, cx);
+    }
 }
 
 type RowPress = Rc<dyn Fn(&gpui::ClickEvent, &mut Window, &mut App)>;
@@ -611,6 +620,7 @@ pub(crate) fn row(id: impl Into<ElementId>, list: List, label: impl Into<SharedS
         current: false,
         disabled: false,
         press: None,
+        context: None,
         children: Vec::new(),
     }
 }
@@ -628,6 +638,11 @@ impl Row {
     /// Heard for the pointer and for assistive technology. The keys go to the list.
     pub(crate) fn on_press(self, press: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         Self { press: Some(Rc::new(press)), ..self }
+    }
+
+    /// Opens a menu where the row is pressed with the secondary button or for long.
+    pub(crate) fn on_context_menu(self, open: impl Fn(gpui::Point<Pixels>, &mut Window, &mut App) + 'static) -> Self {
+        Self { context: Some(Rc::new(open)), ..self }
     }
 }
 
@@ -648,11 +663,13 @@ impl ParentElement for Row {
 struct RowState {
     control: Entity<adw_row::AdwRow>,
     children: Rc<RefCell<Vec<AnyElement>>>,
+    context: Rc<RefCell<Option<Context>>>,
+    _menus: Subscription,
 }
 
 impl RenderOnce for Row {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        use adw_row::{AdwRow, AdwRowProps};
+        use adw_row::{AdwRow, AdwRowProps, AdwRowSignal};
         let list = self.list;
         let props = AdwRowProps {
             variant: match list {
@@ -666,8 +683,9 @@ impl RenderOnce for Row {
             selected: self.selected.unwrap_or(false) && list != List::Menu,
             current: self.current,
             disabled: self.disabled,
+            menu: self.context.is_some(),
         };
-        let state = window.use_keyed_state((self.id.clone(), "row"), cx, |_, cx| {
+        let state = window.use_keyed_state((self.id.clone(), "row"), cx, |window, cx| {
             let children = Rc::<RefCell<Vec<AnyElement>>>::default();
             let content = children.clone();
             thread_local! {
@@ -693,10 +711,17 @@ impl RenderOnce for Row {
                     .into_any_element()
                 }, cx);
             });
-            RowState { control, children }
+            let context = Rc::<RefCell<Option<Context>>>::default();
+            let open = context.clone();
+            let menus = window.subscribe(&control, cx, move |_, signal: &AdwRowSignal, window, cx| {
+                let AdwRowSignal::menuAsked(at) = signal;
+                open_menu(&open, at.x, at.y, window, cx);
+            });
+            RowState { control, children, context, _menus: menus }
         });
         let (control, children) = {
             let state = state.read(cx);
+            state.context.replace(self.context);
             (state.control.clone(), state.children.clone())
         };
         control.update(cx, |control, cx| control.set_props(props, cx));
@@ -942,6 +967,7 @@ type Press = Rc<dyn Fn(&Activation, &mut Window, &mut App)>;
 struct Shared {
     children: RefCell<Vec<AnyElement>>,
     press: RefCell<Option<Press>>,
+    context: RefCell<Option<Context>>,
     authority: RefCell<UiAuthority>,
     /// How the press under way began, and what the editor showed at that time.
     began: RefCell<Option<(ActivationOrigin, UiAuthority)>>,
@@ -966,6 +992,7 @@ struct Props {
     disabled: bool,
     popup_open: bool,
     tab_stop: bool,
+    menu: bool,
 }
 
 /// The generated controls differ in what they tell assistive technology and where the state shows.
@@ -993,6 +1020,7 @@ macro_rules! generated {
             disabled: $props.disabled,
             popupOpen: $props.popup_open,
             tabStop: $props.tab_stop,
+            menu: $props.menu,
         }
     };
 }
@@ -1028,8 +1056,10 @@ macro_rules! mount {
         });
         let shared = $shared.clone();
         let presses = $window.subscribe(&control, $cx, move |_, signal: &$crate_::$Signal, window, cx| {
-            let $crate_::$Signal::activated(event) = signal;
-            press(&shared, event.selected, window, cx);
+            match signal {
+                $crate_::$Signal::activated(event) => press(&shared, event.selected, window, cx),
+                $crate_::$Signal::menuAsked(at) => open_menu(&shared.context, at.x, at.y, window, cx),
+            }
         });
         (control, presses)
     }};
@@ -1500,6 +1530,7 @@ impl RenderOnce for Button {
             disabled: self.disabled,
             popup_open: false,
             tab_stop: self.tab_stop,
+            menu: self.context.is_some(),
         };
         let key = ElementId::from((self.id.clone(), if selectable { "toggle" } else { "button" }));
         let state = window.use_keyed_state(key, cx, |window, cx| State::new(props.clone(), selectable, window, cx));
@@ -1534,6 +1565,7 @@ impl RenderOnce for Button {
         shared.gap.set(px(if self.size == Size::Row { 12. } else { 6. }));
         let open = super::is_popup_owner(Rc::as_ptr(&shared) as usize);
         shared.press.replace(self.press);
+        shared.context.replace(self.context);
         shared.authority.replace(self.authority);
 
         #[cfg(test)]
@@ -1563,7 +1595,6 @@ impl RenderOnce for Button {
         let pointer = shared.clone();
         let released = shared.clone();
         let keyboard = shared.clone();
-        let below = shared.clone();
         #[cfg(test)]
         let (test_id, window_id) = (self.id.clone(), window.window_handle().window_id());
         self.place
@@ -1597,23 +1628,6 @@ impl RenderOnce for Button {
                         _ => return,
                     };
                     go(next, window, cx);
-                    window.prevent_default();
-                    cx.stop_propagation();
-                })
-            })
-            .when_some(self.context.filter(|_| !self.disabled), |d, open| {
-                let menu_key = open.clone();
-                d.on_mouse_down(gpui::MouseButton::Right, move |event, window, cx| {
-                    open(event.position, window, cx);
-                    cx.stop_propagation();
-                })
-                .on_key_down(move |event, window, cx| {
-                    let key = event.keystroke.key.as_str();
-                    if key != "contextmenu" && !(key == "f10" && event.keystroke.modifiers.shift) {
-                        return;
-                    }
-                    let Some(bounds) = below.bounds.get() else { return };
-                    menu_key(bounds.bottom_left(), window, cx);
                     window.prevent_default();
                     cx.stop_propagation();
                 })

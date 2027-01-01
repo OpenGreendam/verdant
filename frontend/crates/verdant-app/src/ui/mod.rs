@@ -350,6 +350,11 @@ pub(crate) fn set_popup_owner(owner: Option<usize>) {
     POPUP_OWNER.with(|current| current.set(owner));
 }
 
+/// The menu key, which GPUI calls `menu`, and Shift+F10.
+pub(crate) fn asks_for_menu(stroke: &gpui::Keystroke) -> bool {
+    stroke.key == "menu" || (stroke.key == "f10" && stroke.modifiers.shift)
+}
+
 pub(crate) fn is_popup_owner(owner_id: usize) -> bool {
     POPUP_OWNER.with(|current| current.get() == Some(owner_id))
 }

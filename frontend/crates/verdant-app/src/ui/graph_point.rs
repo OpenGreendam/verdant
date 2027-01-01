@@ -702,9 +702,7 @@ impl Render for GraphPointEntity {
                     } else if key == " " || key.eq_ignore_ascii_case("space") {
                         st.switch_axis(cx);
                         true
-                    } else if key.eq_ignore_ascii_case("contextmenu")
-                        || (key.eq_ignore_ascii_case("f10") && ks.modifiers.shift)
-                    {
+                    } else if super::asks_for_menu(ks) {
                         st.context_menu(cx);
                         true
                     } else if key.eq_ignore_ascii_case("backspace") {

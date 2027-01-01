@@ -12,7 +12,7 @@
 )]
 mod __pui_generated {
     use ::gpui as g;
-    use ::proto_ui_gpui_support::{self as p, context as pc, ActionOutcome};
+    use ::proto_ui_gpui_support::{self as p, anatomy as an, context as pc, ActionOutcome};
 
     type Cx<'a, T> = g::Context<'a, T>;
     type Str = g::SharedString;
@@ -20,11 +20,24 @@ mod __pui_generated {
 
     #[derive(Clone, Debug, PartialEq)]
     pub struct AdwToggleData0 {
-        pub selected: bool,
+        pub x: f64,
+        pub y: f64,
     }
 
     #[derive(Clone, Debug, PartialEq)]
     pub struct AdwToggleData1 {
+        pub origin: String,
+        pub x: f64,
+        pub y: f64,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct AdwToggleData2 {
+        pub selected: bool,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct AdwToggleData3 {
         pub altKey: bool,
         pub code: String,
         pub ctrlKey: bool,
@@ -33,6 +46,9 @@ mod __pui_generated {
         pub repeat: bool,
         pub shiftKey: bool,
     }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct __PuiPart0_0 {}
 
     pub use pc::MissingContext;
 
@@ -59,6 +75,7 @@ mod __pui_generated {
         pub disabled: bool,
         pub popupOpen: bool,
         pub tabStop: bool,
+        pub menu: bool,
     }
 
     impl AdwToggleProps {
@@ -72,6 +89,7 @@ mod __pui_generated {
                 disabled: false,
                 popupOpen: false,
                 tabStop: true,
+                menu: false,
             }
         }
     }
@@ -105,7 +123,8 @@ mod __pui_generated {
 
     #[derive(Clone, Debug)]
     pub enum AdwToggleSignal {
-        activated(AdwToggleData0),
+        menuAsked(AdwToggleData0),
+        activated(AdwToggleData2),
     }
 
     impl g::EventEmitter<AdwToggleSignal> for AdwToggle {}
@@ -128,6 +147,8 @@ mod __pui_generated {
         focus_events: p::FocusEvents,
         scope: ContextScope,
         retired: bool,
+        tree: an::Tree,
+        parts_0_0: g::Entity<an::Parts<__PuiPart0_0>>,
     }
 
     pub struct AdwToggleActions<'a, 'app> {
@@ -148,14 +169,15 @@ mod __pui_generated {
 
     enum AdwToggleCommand {
         Sync(Option<ContextScope>, Option<AdwToggleProps>),
-        Unmounted6,
-        Action13,
-        Action6,
-        Action14,
-        Action15,
-        Action7,
-        Action16,
-        Action82(bool, bool),
+        Unmounted10,
+        Action17,
+        Action10,
+        Action18,
+        Action19,
+        Action11,
+        Action20,
+        Value2(AdwToggleData1, p::ValueReply<bool>),
+        Action86(bool, bool),
     }
 
     impl AdwToggle {
@@ -176,7 +198,7 @@ mod __pui_generated {
 
         fn __pui_queue_unmounted(&mut self, cx: &mut Cx<Self>) {
             self.cleanup_pending -= 1;
-            self.publication.q.push_back(AdwToggleCommand::Unmounted6);
+            self.publication.q.push_back(AdwToggleCommand::Unmounted10);
             if !self.publication.publishing {
                 self.__pui_resume(cx);
             }
@@ -219,8 +241,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3668,
-                    end: 3745,
+                    start: 3908,
+                    end: 3985,
                 });
             }
             Ok(Self::__pui_mount(props, scope, app))
@@ -238,6 +260,8 @@ mod __pui_generated {
                 let field_2 = false;
                 let field_3 = false;
                 let observer_value_0 = props.disabled;
+                let tree = an::Tree::default();
+                let parts_0_0 = cx.new(|_| an::Parts::new(&tree));
                 Self::__pui_observe_release(cx);
                 let owner = Self {
                     props,
@@ -257,6 +281,8 @@ mod __pui_generated {
                     focus_events: p::FocusEvents::default(),
                     scope: scope.clone(),
                     retired: false,
+                    tree,
+                    parts_0_0,
                 };
                 owner
             })
@@ -290,7 +316,9 @@ mod __pui_generated {
         }
 
         pub fn child_scope(&self) -> ContextScope {
-            self.scope.clone()
+            let mut s = self.scope.clone();
+            s.shared = self.scope.shared.with(&self.parts_0_0);
+            s
         }
 
         pub fn rebind(
@@ -302,8 +330,8 @@ mod __pui_generated {
                 return Err(MissingContext {
                     key: MissingContext::GPUI_STYLE_RESOLVER,
                     file: "proto-ui-04/src/adw-pressable.ts",
-                    start: 3668,
-                    end: 3745,
+                    start: 3908,
+                    end: 3985,
                 });
             }
             if !self.retired && !self.ending {
@@ -340,7 +368,8 @@ mod __pui_generated {
                     || self.props.selected != props.selected
                     || self.props.disabled != props.disabled
                     || self.props.popupOpen != props.popupOpen
-                    || self.props.tabStop != props.tabStop;
+                    || self.props.tabStop != props.tabStop
+                    || self.props.menu != props.menu;
                 self.props = props;
                 moved || c
             } else {
@@ -355,7 +384,7 @@ mod __pui_generated {
                     changed
                 };
                 if observer_changed_0 {
-                    self.publication.q.push_back(AdwToggleCommand::Action6);
+                    self.publication.q.push_back(AdwToggleCommand::Action10);
                 }
                 self.__pui_refresh(moved, cx);
                 cx.notify();
@@ -371,8 +400,8 @@ mod __pui_generated {
 
         pub fn projection(&self) -> AdwToggleProjection {
             AdwToggleProjection {
-                held: Self::__pui_fn_4(self.props.disabled, self.field_3, self.props.popupOpen),
-                hovered: Self::__pui_fn_5(self.props.disabled, self.field_2),
+                held: Self::__pui_fn_8(self.props.disabled, self.field_3, self.props.popupOpen),
+                hovered: Self::__pui_fn_9(self.props.disabled, self.field_2),
                 focused: self.field_0,
             }
         }
@@ -421,18 +450,22 @@ mod __pui_generated {
                     self.__pui_sync(s.as_ref(), p, cx);
                     ActionOutcome::Committed
                 }
-                AdwToggleCommand::Unmounted6 => self.__pui_action_6(cx),
-                AdwToggleCommand::Action13 => self.__pui_action_13(cx),
-                AdwToggleCommand::Action6 => self.__pui_action_6(cx),
-                AdwToggleCommand::Action14 => self.__pui_action_14(cx),
-                AdwToggleCommand::Action15 => self.__pui_action_15(cx),
-                AdwToggleCommand::Action7 => self.__pui_action_7(cx),
-                AdwToggleCommand::Action16 => self.__pui_action_16(cx),
-                AdwToggleCommand::Action82(arg_0, arg_1) => self.__pui_action_82(cx, arg_0, arg_1),
+                AdwToggleCommand::Unmounted10 => self.__pui_action_10(cx),
+                AdwToggleCommand::Action17 => self.__pui_action_17(cx),
+                AdwToggleCommand::Action10 => self.__pui_action_10(cx),
+                AdwToggleCommand::Action18 => self.__pui_action_18(cx),
+                AdwToggleCommand::Action19 => self.__pui_action_19(cx),
+                AdwToggleCommand::Action11 => self.__pui_action_11(cx),
+                AdwToggleCommand::Action20 => self.__pui_action_20(cx),
+                AdwToggleCommand::Value2(arg_0, reply) => {
+                    reply.complete(self.__pui_value_2(cx, arg_0));
+                    ActionOutcome::Committed
+                }
+                AdwToggleCommand::Action86(arg_0, arg_1) => self.__pui_action_86(cx, arg_0, arg_1),
             }
         }
 
-        fn __pui_action_13(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_17(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -452,7 +485,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_6(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_10(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -478,7 +511,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_14(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_18(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -498,7 +531,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_15(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_19(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -518,7 +551,7 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_7(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_11(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
@@ -527,7 +560,7 @@ mod __pui_generated {
                 return ActionOutcome::Committed;
             }
             pending_3.write(false);
-            let local_1: AdwToggleData0 = AdwToggleData0 {
+            let local_1: AdwToggleData2 = AdwToggleData2 {
                 selected: !self.props.selected,
             };
             let mut changed = false;
@@ -545,14 +578,51 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
-        fn __pui_action_16(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
+        fn __pui_action_20(&mut self, cx: &mut Cx<Self>) -> ActionOutcome {
             if self.retired {
                 return ActionOutcome::Disposed;
             }
             ActionOutcome::Committed
         }
 
-        fn __pui_action_82(
+        fn __pui_value_2(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: AdwToggleData1,
+        ) -> p::ValueCompletion<bool> {
+            if self.retired || self.ending {
+                return p::ValueCompletion::Disposed;
+            }
+            let local_1: AdwToggleData0 = AdwToggleData0 {
+                x: arg_0.x,
+                y: arg_0.y,
+            };
+            p::begin_delivery(cx);
+            cx.emit(AdwToggleSignal::menuAsked(local_1));
+            self.publication.mark(cx, true, Self::__pui_resume);
+            p::ValueCompletion::Committed(true)
+        }
+
+        fn __pui_submit_value_2(
+            &mut self,
+            cx: &mut Cx<Self>,
+            arg_0: AdwToggleData1,
+            reply: p::ValueReply<bool>,
+        ) {
+            if self.retired {
+                reply.complete(p::ValueCompletion::Disposed);
+                return;
+            }
+            if self.publication.publishing {
+                self.publication
+                    .q
+                    .push_back(AdwToggleCommand::Value2(arg_0, reply));
+                return;
+            }
+            reply.complete(self.__pui_value_2(cx, arg_0));
+        }
+
+        fn __pui_action_86(
             &mut self,
             cx: &mut Cx<Self>,
             arg_0: bool,
@@ -583,6 +653,27 @@ mod __pui_generated {
             ActionOutcome::Committed
         }
 
+        fn __pui_context_menu_intent(
+            &mut self,
+            cx: &mut Cx<Self>,
+            sample: p::context_menu::ContextMenuIntent,
+        ) -> bool {
+            if self.retired || self.ending {
+                return false;
+            }
+            let sample = AdwToggleData1 {
+                origin: String::from(sample.origin),
+                x: sample.x,
+                y: sample.y,
+            };
+            let (reply, receipt) = p::value_reply();
+            self.__pui_submit_value_2(cx, sample, reply);
+            match receipt.outcome().unwrap_or(p::ValueCompletion::Disposed) {
+                p::ValueCompletion::Committed(taken) => taken,
+                _ => false,
+            }
+        }
+
         fn __pui_focus_changed(&mut self, focused: bool, visible: bool, cx: &mut Cx<Self>) {
             if self.retired || self.ending {
                 return;
@@ -592,21 +683,21 @@ mod __pui_generated {
                 self,
                 cx,
                 move |__pui_v, __pui_c| {
-                    __pui_v.__pui_submit(AdwToggleCommand::Action82(focused, visible), __pui_c)
+                    __pui_v.__pui_submit(AdwToggleCommand::Action86(focused, visible), __pui_c)
                 },
                 |_, _| {},
             );
         }
 
-        fn __pui_fn_4(p5: bool, f3: bool, p6: bool) -> bool {
+        fn __pui_fn_8(p5: bool, f3: bool, p6: bool) -> bool {
             !p5 && (f3 || p6)
         }
 
-        fn __pui_fn_5(p5: bool, f2: bool) -> bool {
+        fn __pui_fn_9(p5: bool, f2: bool) -> bool {
             !p5 && f2
         }
 
-        fn __pui_fn_57(p2: &str, p4: bool) -> bool {
+        fn __pui_fn_61(p2: &str, p4: bool) -> bool {
             p2 == "flat" || p2 == "segment" && !p4
         }
     }
@@ -623,6 +714,11 @@ mod __pui_generated {
             }
             self.focus_events
                 .watch(&self.focus_handle, window, cx, Self::__pui_focus_changed);
+            let __pui_context_menu = p::context_menu::ContextMenuInput::new(
+                !(self.props.menu && !self.props.disabled),
+                cx.weak_entity(),
+                Self::__pui_context_menu_intent,
+            );
             let __pui_role = self.props.role.as_str();
             let __pui_role = match __pui_role {
                 "button" => g::Role::Button,
@@ -702,7 +798,7 @@ mod __pui_generated {
                 node.style(),
             );
             let __pui_cse_1 = self.props.variant.as_str();
-            let __pui_cse_3 = Self::__pui_fn_57(__pui_cse_1, self.props.selected);
+            let __pui_cse_3 = Self::__pui_fn_61(__pui_cse_1, self.props.selected);
             p::style_rules(
                 &[
                     (
@@ -712,12 +808,12 @@ mod __pui_generated {
                     (__pui_cse_1 == "default", &["bg-control", "font-control"]),
                     (
                         __pui_cse_1 == "default"
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                            && Self::__pui_fn_9(self.props.disabled, self.field_2),
                         &["bg-control-hover"],
                     ),
                     (
                         __pui_cse_1 == "default"
-                            && (Self::__pui_fn_4(
+                            && (Self::__pui_fn_8(
                                 self.props.disabled,
                                 self.field_3,
                                 self.props.popupOpen,
@@ -740,12 +836,12 @@ mod __pui_generated {
                         &["bg-raised", "shadow-raised"],
                     ),
                     (
-                        __pui_cse_3 && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                        __pui_cse_3 && Self::__pui_fn_9(self.props.disabled, self.field_2),
                         &["bg-flat-hover"],
                     ),
                     (
                         __pui_cse_3
-                            && Self::__pui_fn_4(
+                            && Self::__pui_fn_8(
                                 self.props.disabled,
                                 self.field_3,
                                 self.props.popupOpen,
@@ -754,7 +850,7 @@ mod __pui_generated {
                     ),
                     (
                         __pui_cse_1 == "close"
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                            && Self::__pui_fn_9(self.props.disabled, self.field_2),
                         &["bg-close", "text-accent-foreground"],
                     ),
                     (
@@ -767,12 +863,12 @@ mod __pui_generated {
                     ),
                     (
                         __pui_cse_1 == "suggested"
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                            && Self::__pui_fn_9(self.props.disabled, self.field_2),
                         &["bg-accent-hover"],
                     ),
                     (
                         __pui_cse_1 == "suggested"
-                            && Self::__pui_fn_4(
+                            && Self::__pui_fn_8(
                                 self.props.disabled,
                                 self.field_3,
                                 self.props.popupOpen,
@@ -781,12 +877,12 @@ mod __pui_generated {
                     ),
                     (
                         __pui_cse_1 == "destructive"
-                            && Self::__pui_fn_5(self.props.disabled, self.field_2),
+                            && Self::__pui_fn_9(self.props.disabled, self.field_2),
                         &["bg-destructive-hover"],
                     ),
                     (
                         __pui_cse_1 == "destructive"
-                            && Self::__pui_fn_4(
+                            && Self::__pui_fn_8(
                                 self.props.disabled,
                                 self.field_3,
                                 self.props.popupOpen,
@@ -818,7 +914,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwToggleCommand::Action7, __pui_c)
+                                __pui_v.__pui_submit(AdwToggleCommand::Action11, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -834,7 +930,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwToggleCommand::Action14, __pui_c)
+                                __pui_v.__pui_submit(AdwToggleCommand::Action18, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -850,13 +946,14 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwToggleCommand::Action15, __pui_c)
+                                __pui_v.__pui_submit(AdwToggleCommand::Action19, __pui_c)
                             },
                             |_, _| {},
                         );
                     },
                 ));
             }
+            node = node.on_key_down(__pui_context_menu.keys());
             node = node.children(
                 self.content
                     .as_ref()
@@ -878,7 +975,7 @@ mod __pui_generated {
                                         cx,
                                         move |__pui_v, __pui_c| {
                                             __pui_v
-                                                .__pui_submit(AdwToggleCommand::Action13, __pui_c)
+                                                .__pui_submit(AdwToggleCommand::Action17, __pui_c)
                                         },
                                         |_, _| {},
                                     );
@@ -888,7 +985,8 @@ mod __pui_generated {
                                         view,
                                         cx,
                                         move |__pui_v, __pui_c| {
-                                            __pui_v.__pui_submit(AdwToggleCommand::Action6, __pui_c)
+                                            __pui_v
+                                                .__pui_submit(AdwToggleCommand::Action10, __pui_c)
                                         },
                                         |_, _| {},
                                     );
@@ -906,7 +1004,7 @@ mod __pui_generated {
                                 view,
                                 cx,
                                 move |__pui_v, __pui_c| {
-                                    __pui_v.__pui_submit(AdwToggleCommand::Action6, __pui_c)
+                                    __pui_v.__pui_submit(AdwToggleCommand::Action10, __pui_c)
                                 },
                                 |_, _| {},
                             );
@@ -916,7 +1014,7 @@ mod __pui_generated {
                             view,
                             cx,
                             move |__pui_v, __pui_c| {
-                                __pui_v.__pui_submit(AdwToggleCommand::Action6, __pui_c)
+                                __pui_v.__pui_submit(AdwToggleCommand::Action10, __pui_c)
                             },
                             |_, _| {},
                         );
@@ -927,7 +1025,7 @@ mod __pui_generated {
                     if view.retired || view.ending || view.props.disabled {
                         return;
                     }
-                    let input_0 = AdwToggleData1 {
+                    let input_0 = AdwToggleData3 {
                         altKey: ev.keystroke.modifiers.alt,
                         code: String::new(),
                         ctrlKey: ev.keystroke.modifiers.control,
@@ -946,7 +1044,7 @@ mod __pui_generated {
                         view,
                         cx,
                         move |__pui_v, __pui_c| {
-                            __pui_v.__pui_submit(AdwToggleCommand::Action16, __pui_c)
+                            __pui_v.__pui_submit(AdwToggleCommand::Action20, __pui_c)
                         },
                         |_, _| {},
                     );
@@ -956,7 +1054,15 @@ mod __pui_generated {
                 view.into_any_element()
             } else {
                 p::view_epoch::view_epoch(
-                    view,
+                    __pui_context_menu.place(an::root(
+                        an::part(
+                            view,
+                            Some(self.parts_0_0.clone()),
+                            cx.entity_id(),
+                            __PuiPart0_0 {},
+                        ),
+                        &self.tree,
+                    )),
                     self.view_epoch.clone(),
                     cx.entity(),
                     Self::__pui_unmounted,

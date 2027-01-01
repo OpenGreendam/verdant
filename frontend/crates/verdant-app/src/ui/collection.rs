@@ -376,7 +376,7 @@ impl CollectionHandle {
             let cur = origin_index.unwrap_or_else(|| state.cursor(cx));
             if cur >= props.count { return false; }
             let menu = props.mode == CollectionMode::Menu;
-            if key == "contextmenu" || (key == "f10" && shift) {
+            if super::asks_for_menu(&event.keystroke) {
                 self.context_at(cur, state.bounds.get().map(|b| b.center()), true, &authority, window, cx);
             } else if matches!(key, "enter" | "space") {
                 self.dispatch(&authority, Some(cur), window, cx, |a, auth| a.activate(cur as f64, shift, auth));

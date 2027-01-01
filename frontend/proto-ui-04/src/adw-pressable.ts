@@ -6,6 +6,7 @@ import {
   type ReadContext,
   tw,
 } from '@proto.ui/core/authoring';
+import { setupMenuRequest } from './adw-menu-request';
 
 const VARIANTS = ['bare', 'default', 'suggested', 'destructive', 'caution', 'flat', 'segment', 'close'] as const;
 const SIZES = ['bare', 'default', 'compact', 'icon', 'icon-compact', 'mini', 'tile', 'row', 'card', 'inline', 'strip', 'caption', 'caption-wide'] as const;
@@ -25,7 +26,7 @@ const ROLES = [
  *
  * `variant` is what the press means, `size` is where it sits, and `selected` is whether the thing
  * it stands for is on. The `bare` choices leave paint or measure to the caller, for controls that
- * are part of a drawing. With `disc` the state shows on a round part inside the control.
+ * are part of a drawing. With `menu` the control has a context menu as well. With `disc` the state shows on a round part inside the control.
  */
 export function setupPressable(def: Definition, selectable: boolean, disc = false) {
   asTrigger();
@@ -38,7 +39,9 @@ export function setupPressable(def: Definition, selectable: boolean, disc = fals
     disabled: { type: 'boolean', default: false },
     popupOpen: { type: 'boolean', default: false },
     tabStop: { type: 'boolean', default: true },
+    menu: { type: 'boolean', default: false },
   });
+  setupMenuRequest(def, (read) => read.get(props.menu) && !read.get(props.disabled));
 
   const hovered = def.state.define<boolean>('hovered', { initialize: () => false });
   const pressed = def.state.define<boolean>('pressed', { initialize: () => false });
